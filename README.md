@@ -1,0 +1,23 @@
+# Postkeep
+
+Postkeep is a self-hostable event inbox and job runner for Go.
+
+It takes in events from webhooks (and later Kafka, NATS and similar sources), keeps them in a retained log, turns them into jobs with routing rules, and lets you replay any event later. You can see exactly what arrived, which jobs it produced, and how every attempt went.
+
+- **Events first.** Most Go queues start from a job. Postkeep starts from what arrives.
+- **Replay.** Every event is kept, so you can re-run it through your routing rules whenever you need to.
+- **Library first.** Embed Postkeep in your Go app, or run the standalone `postkeepd` server with its built-in UI.
+- **Small footprint.** SQLite first (Postgres later), one binary, and it runs well on a Raspberry Pi 5.
+- **Free.** MIT licensed, with no paid tier for core features.
+
+> **Status:** early design. There is no usable code yet.
+
+## Clean-room note
+
+Postkeep is inspired by the ideas behind job queues such as [River](https://riverqueue.com), but it is an independent, clean-room implementation. It is not a fork of River and is not API-compatible with River or River Pro.
+
+No River or River Pro source code, schema, UI layout or documentation wording is copied or used. Postkeep is built only from public, high-level descriptions and general patterns, and contributors must follow the same rule (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Licence
+
+[MIT](LICENSE) © 2026 Stefan Wellhoner
