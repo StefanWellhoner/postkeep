@@ -1,0 +1,48 @@
+package store
+
+import (
+	"context"
+	"time"
+)
+
+// JobStore persists jobs and their attempts.
+type JobStore interface {
+	// EnqueueJob inserts a job in JobStatePending (or pending-until ScheduledAt).
+	EnqueueJob(ctx context.Context, j NewJob) (Job, error)
+
+	// ClaimJobs atomically leases up to Limit pending jobs on Queue for WorkerID.
+	// Returns ErrQueuePaused when the queue is paused. May return fewer than Limit
+	// (including an empty slice) when nothing is claimable.
+	ClaimJobs(ctx context.Context, opts ClaimOpts) ([]Job, error)
+
+	// ExtendLease pushes LeaseExpiresAt forward for a running job owned by WorkerID.
+	// Returns ErrNotFound or ErrConflict when the lease is not held by WorkerID.
+	ExtendLease(ctx context.Context, opts ExtendLeaseOpts) (Job, error)
+
+	// CompleteJob marks the job completed and appends a successful Attempt with Output.
+	CompleteJob(ctx context.Context, opts CompleteOpts) (Job, error)
+
+	// FailJob records a failed Attempt. When RetryAt is set (and MaxAttempt is false),
+	// the job returns to JobStatePending with ScheduledAt = *RetryAt; otherwise it
+	// becomes JobStateFailed.
+	FailJob(ctx context.Context, opts FailOpts) (Job, error)
+
+	// CancelJob moves a pending or running job to JobStateCancelled.
+	CancelJob(ctx context.Context, id int64) (Job, error)
+
+	// GetJob returns one job by ID, or ErrNotFound.
+	GetJob(ctx context.Context, id int64) (Job, error)
+
+	// ListJobs returns jobs newest-first using a keyset cursor.
+	ListJobs(ctx context.Context, opts ListJobsOpts) ([]Job, error)
+
+	// ListJobsByEvent returns jobs linked to eventID, oldest-first (timeline order).
+	ListJobsByEvent(ctx context.Context, eventID int64) ([]Job, error)
+
+	// ListAttempts returns attempts for jobID, oldest-first (timeline order).
+	ListAttempts(ctx context.Context, jobID int64) ([]Attempt, error)
+
+	// RescueExpired reclaims jobs whose lease has expired: returns them to
+	// JobStatePending (ready to claim again) and returns how many were rescued.
+	RescueExpired(ctx context.Context, now time.Time) (int64, error)
+}

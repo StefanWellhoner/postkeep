@@ -1,0 +1,155 @@
+package store
+
+import "time"
+
+// JobState is the lifecycle state of a job. Names are Postkeep-owned.
+type JobState string
+
+const (
+	JobStatePending   JobState = "pending"   // ready to claim (includes retry-due)
+	JobStateRunning   JobState = "running"   // claimed under an active lease
+	JobStateCompleted JobState = "completed" // finished successfully
+	JobStateFailed    JobState = "failed"    // exhausted retries or permanently failed
+	JobStateCancelled JobState = "cancelled" // cancelled by operator or API
+)
+
+// Event is a retained ingested event in the event log.
+type Event struct {
+	ID          int64
+	CreatedAt   time.Time
+	Source      string // e.g. "webhook"
+	Endpoint    string // named input endpoint
+	ContentType string
+	Headers     map[string]string // flattened; multi-value headers joined by the source
+	Body        []byte
+	DedupeKey   string // optional; stored only — no suppress until Next
+}
+
+// NewEvent is the insert payload for EventStore.Insert.
+type NewEvent struct {
+	Source      string
+	Endpoint    string
+	ContentType string
+	Headers     map[string]string
+	Body        []byte
+	DedupeKey   string
+	// CreatedAt is optional; zero means the driver sets it at insert time.
+	CreatedAt time.Time
+}
+
+// EventCursor is a keyset cursor for listing events newest-first.
+// A page continues with rows where (CreatedAt, ID) is strictly before this cursor.
+type EventCursor struct {
+	CreatedAt time.Time
+	ID        int64
+}
+
+// ListEventsOpts controls EventStore.List. Limit <= 0 means the driver default.
+type ListEventsOpts struct {
+	Before *EventCursor // nil = start from newest
+	Limit  int
+}
+
+// Job is a unit of work on a named queue.
+type Job struct {
+	ID             int64
+	Queue          string
+	Kind           string // worker kind name
+	Args           []byte // opaque JSON/bytes for the worker
+	State          JobState
+	EventID        *int64 // nil when enqueued without an event
+	Attempt        int    // current attempt number (1-based while running/after)
+	MaxAttempts    int
+	ScheduledAt    time.Time // when the job becomes claimable
+	LeaseOwner     string
+	LeaseExpiresAt *time.Time
+	LastError      string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// NewJob is the insert payload for JobStore.Enqueue.
+type NewJob struct {
+	Queue       string
+	Kind        string
+	Args        []byte
+	EventID     *int64
+	MaxAttempts int
+	// ScheduledAt zero means claimable immediately (driver uses now).
+	ScheduledAt time.Time
+}
+
+// ClaimOpts controls JobStore.Claim.
+type ClaimOpts struct {
+	Queue    string
+	WorkerID string
+	Lease    time.Duration
+	Limit    int // max jobs to claim; <= 0 means 1
+}
+
+// CompleteOpts is the payload for JobStore.Complete.
+type CompleteOpts struct {
+	JobID  int64
+	Output []byte // optional worker output recorded on the attempt
+}
+
+// FailOpts is the payload for JobStore.Fail.
+type FailOpts struct {
+	JobID      int64
+	Error      string
+	RetryAt    *time.Time // nil = no more retries (move to failed)
+	MaxAttempt bool       // if true, force JobStateFailed regardless of RetryAt
+}
+
+// ExtendLeaseOpts is the payload for JobStore.ExtendLease.
+type ExtendLeaseOpts struct {
+	JobID    int64
+	WorkerID string
+	Lease    time.Duration
+}
+
+// JobCursor is a keyset cursor for listing jobs newest-first by CreatedAt, ID.
+type JobCursor struct {
+	CreatedAt time.Time
+	ID        int64
+}
+
+// ListJobsOpts controls JobStore.List.
+type ListJobsOpts struct {
+	Queue  string     // empty = all queues
+	State  JobState   // empty = all states
+	Before *JobCursor // nil = start from newest
+	Limit  int
+}
+
+// Attempt is one execution attempt of a job (appended on Complete/Fail).
+type Attempt struct {
+	ID         int64
+	JobID      int64
+	Number     int // 1-based attempt number
+	StartedAt  time.Time
+	FinishedAt time.Time
+	Error      string
+	Output     []byte
+}
+
+// Queue is a named work queue.
+type Queue struct {
+	ID        int64
+	Name      string
+	Paused    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// QueueCursor is a keyset cursor for listing queues by Name, ID.
+type QueueCursor struct {
+	Name string
+	ID   int64
+}
+
+// ListQueuesOpts controls QueueStore.List.
+type ListQueuesOpts struct {
+	After *QueueCursor // nil = start from first name; exclusive lower bound
+	Limit int
+}
