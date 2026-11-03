@@ -67,7 +67,16 @@ type DB struct {
 	session
 }
 
-var _ store.Store = (*DB)(nil)
+// Compile-time checks that the concrete types satisfy the store contracts.
+// *session is what WithTx hands to callers; *DB embeds it for the root handle.
+var (
+	_ store.Store      = (*DB)(nil)
+	_ store.Store      = (*session)(nil)
+	_ store.EventStore = (*session)(nil)
+	_ store.JobStore   = (*session)(nil)
+	_ store.QueueStore = (*session)(nil)
+	_ store.Notifier   = (*session)(nil)
+)
 
 // core is the state shared by a DB and every transaction scope derived from it.
 type core struct {
