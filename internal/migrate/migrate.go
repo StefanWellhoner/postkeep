@@ -1,0 +1,232 @@
+// Package migrate is Postkeep's small in-house schema migrator. Drivers embed
+// versioned SQL under their own trees and apply them at startup; this package
+// tracks applied versions without depending on goose or similar tools.
+//
+// Only "up" migrations exist: a migration is identified by a positive Version,
+// applied once in ascending order, and recorded in a version table. Each
+// migration runs in its own transaction together with its version row, so a
+// failure leaves the database at the previous version. The package uses only
+// portable SQL; drivers whose placeholders are not "?" pass WithDollarPlaceholders.
+package migrate
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// DefaultTable is the name of the table that records applied versions.
+const DefaultTable = "schema_migrations"
+
+// Migration is one versioned, forward-only schema change.
+type Migration struct {
+	Version int64  // positive and unique; applied in ascending order
+	Name    string // human label, e.g. "init"
+	SQL     string // one or more statements the driver can Exec in one call
+}
+
+// ErrUnknownVersion means the database records a version newer than any
+// migration this binary knows, i.e. it was migrated by a newer release.
+var ErrUnknownVersion = errors.New("migrate: database has unknown newer version")
+
+// Option configures Apply.
+type Option func(*config)
+
+type config struct {
+	table  string
+	dollar bool
+	now    func() time.Time
+}
+
+// WithTable overrides the version table name (default DefaultTable). The name
+// must be a plain SQL identifier.
+func WithTable(name string) Option { return func(c *config) { c.table = name } }
+
+// WithDollarPlaceholders switches bind parameters from "?" to "$1, $2…"
+// (Postgres-style drivers).
+func WithDollarPlaceholders() Option { return func(c *config) { c.dollar = true } }
+
+var identRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// Apply creates the version table if needed and applies every migration whose
+// Version is not yet recorded, in ascending Version order. It returns
+// ErrUnknownVersion (wrapped) when the database is ahead of migrations.
+func Apply(ctx context.Context, db *sql.DB, migrations []Migration, opts ...Option) error {
+	cfg := config{table: DefaultTable, now: time.Now}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	if !identRE.MatchString(cfg.table) {
+		return fmt.Errorf("migrate: invalid table name %q", cfg.table)
+	}
+	migs, err := sorted(migrations)
+	if err != nil {
+		return err
+	}
+
+	create := "CREATE TABLE IF NOT EXISTS " + cfg.table + ` (
+	version    BIGINT PRIMARY KEY,
+	name       TEXT   NOT NULL,
+	applied_at BIGINT NOT NULL
+)`
+	if _, err := db.ExecContext(ctx, create); err != nil {
+		return fmt.Errorf("migrate: create %s: %w", cfg.table, err)
+	}
+
+	applied, err := Applied(ctx, db, opts...)
+	if err != nil {
+		return err
+	}
+	if len(applied) > 0 {
+		newest := applied[len(applied)-1]
+		if len(migs) == 0 || newest > migs[len(migs)-1].Version {
+			return fmt.Errorf("migrate: database at version %d: %w", newest, ErrUnknownVersion)
+		}
+	}
+
+	for _, m := range migs {
+		if _, ok := slices.BinarySearch(applied, m.Version); ok {
+			continue
+		}
+		if err := applyOne(ctx, db, cfg, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Applied returns the recorded versions in ascending order. The version table
+// must already exist (Apply creates it).
+func Applied(ctx context.Context, db *sql.DB, opts ...Option) ([]int64, error) {
+	cfg := config{table: DefaultTable}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	if !identRE.MatchString(cfg.table) {
+		return nil, fmt.Errorf("migrate: invalid table name %q", cfg.table)
+	}
+	rows, err := db.QueryContext(ctx, "SELECT version FROM "+cfg.table+" ORDER BY version")
+	if err != nil {
+		return nil, fmt.Errorf("migrate: read versions: %w", err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("migrate: scan version: %w", err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("migrate: read versions: %w", err)
+	}
+	return out, nil
+}
+
+func applyOne(ctx context.Context, db *sql.DB, cfg config, m Migration) (err error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("migrate: begin %d_%s: %w", m.Version, m.Name, err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	// Re-check under the transaction so concurrent starters do not double-apply
+	// (SQLite drivers begin write transactions IMMEDIATE, serializing this).
+	var n int
+	q := "SELECT COUNT(*) FROM " + cfg.table + " WHERE version = " + ph(cfg, 1)
+	if err = tx.QueryRowContext(ctx, q, m.Version).Scan(&n); err != nil {
+		return fmt.Errorf("migrate: check %d_%s: %w", m.Version, m.Name, err)
+	}
+	if n > 0 {
+		return tx.Rollback()
+	}
+
+	if _, err = tx.ExecContext(ctx, m.SQL); err != nil {
+		return fmt.Errorf("migrate: apply %d_%s: %w", m.Version, m.Name, err)
+	}
+	ins := "INSERT INTO " + cfg.table + " (version, name, applied_at) VALUES (" +
+		ph(cfg, 1) + ", " + ph(cfg, 2) + ", " + ph(cfg, 3) + ")"
+	if _, err = tx.ExecContext(ctx, ins, m.Version, m.Name, cfg.now().UTC().UnixNano()); err != nil {
+		return fmt.Errorf("migrate: record %d_%s: %w", m.Version, m.Name, err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("migrate: commit %d_%s: %w", m.Version, m.Name, err)
+	}
+	return nil
+}
+
+func ph(cfg config, i int) string {
+	if cfg.dollar {
+		return "$" + strconv.Itoa(i)
+	}
+	return "?"
+}
+
+func sorted(in []Migration) ([]Migration, error) {
+	out := slices.Clone(in)
+	slices.SortFunc(out, func(a, b Migration) int {
+		switch {
+		case a.Version < b.Version:
+			return -1
+		case a.Version > b.Version:
+			return 1
+		}
+		return 0
+	})
+	for i, m := range out {
+		if m.Version <= 0 {
+			return nil, fmt.Errorf("migrate: version %d (%q) must be positive", m.Version, m.Name)
+		}
+		if i > 0 && out[i-1].Version == m.Version {
+			return nil, fmt.Errorf("migrate: duplicate version %d (%q, %q)", m.Version, out[i-1].Name, m.Name)
+		}
+		if strings.TrimSpace(m.SQL) == "" {
+			return nil, fmt.Errorf("migrate: version %d (%q) has empty SQL", m.Version, m.Name)
+		}
+	}
+	return out, nil
+}
+
+var fileRE = regexp.MustCompile(`^(\d+)_([A-Za-z0-9_-]+)\.sql$`)
+
+// FromFS loads migrations from files named "<version>_<name>.sql" in dir of
+// fsys (typically an embed.FS). Other files are ignored.
+func FromFS(fsys fs.FS, dir string) ([]Migration, error) {
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return nil, fmt.Errorf("migrate: read %s: %w", dir, err)
+	}
+	var out []Migration
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		m := fileRE.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		v, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("migrate: parse version in %s: %w", e.Name(), err)
+		}
+		b, err := fs.ReadFile(fsys, path.Join(dir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("migrate: read %s: %w", e.Name(), err)
+		}
+		out = append(out, Migration{Version: v, Name: m[2], SQL: string(b)})
+	}
+	return sorted(out)
+}
