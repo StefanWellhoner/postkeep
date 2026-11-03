@@ -5,7 +5,8 @@ import "context"
 // Notifier wakes claim loops when new work may be available.
 // It is not a UI/SSE fanout; live updates stay above the store.
 //
-// SQLite drivers may implement Wait by polling; Postgres may use LISTEN/NOTIFY.
+// The SQLite driver uses an in-process broadcast (sync.Cond, no DB polling);
+// Postgres may use LISTEN/NOTIFY.
 type Notifier interface {
 	// Notify signals that waiters should wake (typically after Enqueue).
 	Notify(ctx context.Context) error
