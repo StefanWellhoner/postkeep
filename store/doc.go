@@ -1,4 +1,8 @@
-// Package store defines the storage interfaces used by the Postkeep library
-// (events, jobs, queues, and notifications). Drivers implement these contracts;
-// the library must not import a concrete driver.
+// Package store defines the dialect-neutral storage contracts used by the
+// Postkeep library: EventStore, JobStore, QueueStore, and Notifier, plus the
+// Store facade and domain types.
+//
+// Drivers (store/sqlite today; Postgres later) implement Store. The library
+// core must depend only on this package — never on a concrete driver, and never
+// on sqlc-generated types (those stay private to each driver package).
 package store
