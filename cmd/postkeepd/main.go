@@ -8,6 +8,10 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	fmt.Fprintln(os.Stderr, "postkeepd: scaffold only — not yet implemented")
-	os.Exit(0)
+	return 0
 }
