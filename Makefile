@@ -30,7 +30,7 @@ generate:
 
 ui:
 	@test -f ui/web/package.json || { echo "make ui: ui/web not set up yet (Node only needed for UI contributors)"; exit 1; }
-	cd ui/web && npm ci && npm run build
+	cd ui/web && pnpm install --frozen-lockfile && pnpm run build
 
 lint:
 	@command -v golangci-lint >/dev/null || { echo "golangci-lint not found"; exit 1; }
@@ -58,7 +58,7 @@ help:
 		'test               go test -race ./...' \
 		'run                build and run postkeepd' \
 		'generate           sqlc generate (skips until queries exist)' \
-		'ui                 npm ci && build in ui/web → ui/web/dist' \
+		'ui                 pnpm install && build in ui/web → ui/web/dist' \
 		'lint               golangci-lint run ./...' \
 		'build-linux-amd64  cross-build linux/amd64' \
 		'build-linux-arm64  cross-build linux/arm64' \
