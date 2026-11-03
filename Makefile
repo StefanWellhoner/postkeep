@@ -21,9 +21,8 @@ run: build
 	./$(BINARY)
 
 generate:
-	@command -v sqlc >/dev/null || { echo "sqlc not found; install with: go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest"; exit 1; }
 	@if ls store/sqlite/queries/*.sql >/dev/null 2>&1; then \
-		cd store/sqlite && sqlc generate; \
+		cd store/sqlite && $(GO) tool sqlc generate; \
 	else \
 		echo "make generate: no store/sqlite/queries/*.sql yet; skipping"; \
 	fi
@@ -57,7 +56,7 @@ help:
 		'build              build bin/postkeepd (CGO_ENABLED=0 by default)' \
 		'test               go test -race ./...' \
 		'run                build and run postkeepd' \
-		'generate           sqlc generate (skips until queries exist)' \
+		'generate           go tool sqlc generate (skips until queries exist)' \
 		'ui                 pnpm install && build in ui/web → ui/web/dist' \
 		'lint               golangci-lint run ./...' \
 		'build-linux-amd64  cross-build linux/amd64' \
