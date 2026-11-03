@@ -10,7 +10,15 @@ It takes in events from webhooks (and later Kafka, NATS and similar sources), ke
 - **Small footprint.** SQLite first (Postgres later), one binary, and it runs well on a Raspberry Pi 5.
 - **Free.** MIT licensed, with no paid tier for core features.
 
-> **Status:** early design. There is no usable code yet.
+> **Status:** early design. There is no usable code yet. MVP work is tracked in the Postkeep (PK) Jira project (epics for bootstrap, library/store, ingest, jobs, HTTP targets, replay/timeline, UI, and deploy).
+
+## Developing
+
+Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).
+
+`go get` / `go build ./...` need no Node — the built-in web UI is prebuilt and committed, then embedded in `postkeepd`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for DCO sign-off and clean-room rules.
 
 ## Clean-room note
 
