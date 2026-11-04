@@ -1,0 +1,321 @@
+package postkeep
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/retention"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
+)
+
+// DefaultQueue is used when a rule or EnqueueOpts leaves Queue empty.
+const DefaultQueue = "default"
+
+// Defaults applied by New when the matching Options field is zero.
+const (
+	DefaultWorkers        = 4
+	DefaultLease          = 5 * time.Minute
+	DefaultPollInterval   = time.Second
+	DefaultRescueInterval = time.Minute
+)
+
+// instrumentationName scopes the meters this package creates.
+const instrumentationName = "gitea.wellhoner.com/stefan.wellhoner/postkeep"
+
+// MetricJobAttempts counts finished job attempts, with attributes kind,
+// queue and outcome (completed, retry, failed).
+const MetricJobAttempts = "postkeep_job_attempts"
+
+// Errors returned by the Client.
+var (
+	// ErrStarted is returned by Start when the Client is already running or
+	// has been stopped (a Client is not restartable).
+	ErrStarted = errors.New("postkeep: client already started")
+
+	// ErrNotStarted is returned by Stop when Start was never called.
+	ErrNotStarted = errors.New("postkeep: client not started")
+
+	// ErrDuplicateKind is returned by Register when a kind is already registered.
+	ErrDuplicateKind = errors.New("postkeep: worker kind already registered")
+)
+
+// Options configures a Client. The zero value is valid.
+type Options struct {
+	// Logger receives the Client's (and retention's) structured logs. The zero
+	// value logs nothing.
+	Logger zerolog.Logger
+
+	// MeterProvider supplies OTel meters. Nil means a no-op provider; the
+	// library never starts an exporter.
+	MeterProvider metric.MeterProvider
+
+	// DisableRetention stops Start from running the 7-day retention purge
+	// (retention.Runner). Retention is on by default.
+	DisableRetention bool
+
+	// Queues are claimed by Start in addition to DefaultQueue, every rule's
+	// queue, and any queue passed to Enqueue on this Client.
+	Queues []string
+
+	// Workers caps how many jobs run at once. Zero means DefaultWorkers.
+	Workers int
+
+	// Lease is how long a claimed job is held before RescueExpired may hand
+	// it to another worker; handlers run with a context deadline of Lease.
+	// Zero means DefaultLease.
+	Lease time.Duration
+
+	// PollInterval bounds how long the claim loop sleeps between claims when
+	// idle (it also wakes on store.Notifier). Zero means DefaultPollInterval.
+	PollInterval time.Duration
+
+	// RescueInterval is how often Start calls store.RescueExpired. Zero
+	// means DefaultRescueInterval.
+	RescueInterval time.Duration
+
+	// WorkerID identifies this process in job leases. Empty means
+	// "<hostname>-<pid>".
+	WorkerID string
+
+	// RetryBackoff returns how long to wait before retrying after the given
+	// failed attempt (1-based). Nil means DefaultRetryBackoff.
+	RetryBackoff func(attempt int) time.Duration
+
+	// Now overrides the clock used for retry scheduling and rescue (tests).
+	Now func() time.Time
+}
+
+// Client is the embeddable Postkeep API. Create one with New, register
+// workers and rules, then call Start. All methods are safe for concurrent use.
+type Client struct {
+	store    store.Store
+	log      zerolog.Logger
+	attempts metric.Int64Counter
+	opts     Options
+
+	mu      sync.RWMutex
+	workers map[string]worker
+	rules   []Rule
+	queues  map[string]struct{}
+
+	runMu   sync.Mutex
+	state   int                // 0 new, 1 running, 2 stopped
+	cancel  context.CancelFunc // stops claiming, rescue and retention
+	hard    context.CancelFunc // cancels running handlers
+	loops   sync.WaitGroup     // dispatcher, rescue, retention
+	running sync.WaitGroup     // in-flight handlers
+	kick    chan struct{}
+}
+
+// New builds a Client over s. It does not touch the store or start any
+// goroutines; call Start for that.
+func New(s store.Store, opts Options) (*Client, error) {
+	if s == nil {
+		return nil, errors.New("postkeep: nil store")
+	}
+	if opts.MeterProvider == nil {
+		opts.MeterProvider = noop.NewMeterProvider()
+	}
+	if opts.Workers <= 0 {
+		opts.Workers = DefaultWorkers
+	}
+	if opts.Lease <= 0 {
+		opts.Lease = DefaultLease
+	}
+	if opts.PollInterval <= 0 {
+		opts.PollInterval = DefaultPollInterval
+	}
+	if opts.RescueInterval <= 0 {
+		opts.RescueInterval = DefaultRescueInterval
+	}
+	if opts.WorkerID == "" {
+		host, _ := os.Hostname()
+		if host == "" {
+			host = "postkeep"
+		}
+		opts.WorkerID = host + "-" + strconv.Itoa(os.Getpid())
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.RetryBackoff == nil {
+		opts.RetryBackoff = DefaultRetryBackoff
+	}
+	meter := opts.MeterProvider.Meter(instrumentationName)
+	attempts, err := meter.Int64Counter(MetricJobAttempts,
+		metric.WithDescription("Finished job attempts by kind, queue and outcome."),
+		metric.WithUnit("{attempt}"))
+	if err != nil {
+		return nil, fmt.Errorf("postkeep: create counter: %w", err)
+	}
+	c := &Client{
+		store:    s,
+		log:      opts.Logger,
+		attempts: attempts,
+		opts:     opts,
+		workers:  map[string]worker{},
+		queues:   map[string]struct{}{DefaultQueue: {}},
+		kick:     make(chan struct{}, 1),
+	}
+	for _, q := range opts.Queues {
+		if q != "" {
+			c.queues[q] = struct{}{}
+		}
+	}
+	return c, nil
+}
+
+// Store returns the store the Client was built with, e.g. to load the event
+// behind an EventArgs job.
+func (c *Client) Store() store.Store { return c.store }
+
+// EnqueueOpts controls Enqueue. The zero value enqueues on DefaultQueue,
+// claimable now, with the store's default MaxAttempts.
+type EnqueueOpts struct {
+	Queue       string
+	MaxAttempts int
+	ScheduledAt time.Time
+}
+
+// Enqueue JSON-encodes args and inserts a job of kind. The queue is added to
+// the set this Client claims from.
+func (c *Client) Enqueue(ctx context.Context, kind string, args any, opts EnqueueOpts) (store.Job, error) {
+	if kind == "" {
+		return store.Job{}, errors.New("postkeep: enqueue: kind is required")
+	}
+	b, err := json.Marshal(args)
+	if err != nil {
+		return store.Job{}, fmt.Errorf("postkeep: enqueue %s: encode args: %w", kind, err)
+	}
+	q := opts.Queue
+	if q == "" {
+		q = DefaultQueue
+	}
+	c.addQueue(q)
+	j, err := c.store.EnqueueJob(ctx, store.NewJob{
+		Queue:       q,
+		Kind:        kind,
+		Args:        b,
+		MaxAttempts: opts.MaxAttempts,
+		ScheduledAt: opts.ScheduledAt,
+	})
+	if err != nil {
+		return store.Job{}, fmt.Errorf("postkeep: enqueue %s: %w", kind, err)
+	}
+	c.log.Debug().Ctx(ctx).Int64("job_id", j.ID).Str("kind", kind).Str("queue", q).Msg("job enqueued")
+	return j, nil
+}
+
+func (c *Client) addQueue(q string) {
+	c.mu.RLock()
+	_, ok := c.queues[q]
+	c.mu.RUnlock()
+	if ok {
+		return
+	}
+	c.mu.Lock()
+	c.queues[q] = struct{}{}
+	c.mu.Unlock()
+	c.wake()
+}
+
+func (c *Client) queueNames() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]string, 0, len(c.queues))
+	for q := range c.queues {
+		out = append(out, q)
+	}
+	return out
+}
+
+// wake nudges the claim loop without blocking.
+func (c *Client) wake() {
+	select {
+	case c.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Start launches the claim loop, lease rescue and (unless disabled) the
+// retention purge, then returns. Cancelling ctx is a hard stop: claiming
+// stops and running handlers are cancelled. Use Stop for a graceful
+// shutdown. A Client can be started once.
+func (c *Client) Start(ctx context.Context) error {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	if c.state != 0 {
+		return ErrStarted
+	}
+	var rn *retention.Runner
+	if !c.opts.DisableRetention {
+		var err error
+		rn, err = retention.New(c.store, retention.Options{
+			Logger: c.log.With().Str("component", "retention").Logger(),
+			Meter:  c.opts.MeterProvider.Meter(instrumentationName + "/retention"),
+		})
+		if err != nil {
+			return fmt.Errorf("postkeep: start retention: %w", err)
+		}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	workCtx, hard := context.WithCancel(context.WithoutCancel(ctx))
+	stopHard := context.AfterFunc(ctx, hard) // parent cancel = hard stop
+	c.cancel, c.hard = cancel, func() { stopHard(); hard() }
+	c.state = 1
+
+	c.loops.Add(2)
+	go func() { defer c.loops.Done(); c.dispatch(runCtx, workCtx) }()
+	go func() { defer c.loops.Done(); c.rescueLoop(runCtx) }()
+	if rn != nil {
+		c.loops.Add(1)
+		go func() { defer c.loops.Done(); _ = rn.Run(runCtx) }()
+	}
+	c.log.Info().Ctx(ctx).Str("worker_id", c.opts.WorkerID).Int("workers", c.opts.Workers).
+		Bool("retention", rn != nil).Msg("postkeep client started")
+	return nil
+}
+
+// Stop stops claiming new jobs and waits for running handlers to return.
+// If ctx is done first, running handlers are cancelled and Stop returns
+// ctx.Err() once they have returned. Jobs whose handlers were cancelled
+// follow the normal failure/retry policy.
+func (c *Client) Stop(ctx context.Context) error {
+	c.runMu.Lock()
+	if c.state != 1 {
+		st := c.state
+		c.runMu.Unlock()
+		if st == 2 {
+			return nil
+		}
+		return ErrNotStarted
+	}
+	c.state = 2
+	c.runMu.Unlock()
+
+	c.cancel()
+	c.loops.Wait()
+	done := make(chan struct{})
+	go func() { c.running.Wait(); close(done) }()
+	var err error
+	select {
+	case <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+		c.hard()
+		<-done
+	}
+	c.hard()
+	c.log.Info().Ctx(ctx).Msg("postkeep client stopped")
+	return err
+}

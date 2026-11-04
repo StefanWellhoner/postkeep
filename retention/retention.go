@@ -1,15 +1,16 @@
 // Package retention runs the fixed 7-day event retention purge against any
 // store.Store driver.
 //
-// postkeepd (and embedders) will start a Runner alongside the worker pool;
-// that wiring lands in a later ticket.
+// The root postkeep.Client starts a Runner by default; embedders that do not
+// use the Client can start one themselves with Run.
 package retention
 
 import (
 	"context"
-	"log/slog"
+	"errors"
 	"time"
 
+	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 
@@ -35,7 +36,7 @@ type Vacuumer interface {
 // Options configures a Runner. Zero values select defaults.
 type Options struct {
 	Interval time.Duration    // default DefaultInterval
-	Logger   *slog.Logger     // default slog.Default()
+	Logger   zerolog.Logger   // zero value logs nothing
 	Meter    metric.Meter     // default noop meter
 	Now      func() time.Time // default time.Now
 }
@@ -44,7 +45,7 @@ type Options struct {
 type Runner struct {
 	store    store.Store
 	interval time.Duration
-	log      *slog.Logger
+	log      zerolog.Logger
 	now      func() time.Time
 	purged   metric.Int64Counter
 }
@@ -53,9 +54,6 @@ type Runner struct {
 func New(s store.Store, opts Options) (*Runner, error) {
 	if opts.Interval <= 0 {
 		opts.Interval = DefaultInterval
-	}
-	if opts.Logger == nil {
-		opts.Logger = slog.Default()
 	}
 	if opts.Meter == nil {
 		opts.Meter = noop.NewMeterProvider().Meter("postkeep/retention")
@@ -89,17 +87,21 @@ func (r *Runner) RunOnce(ctx context.Context) (int64, error) {
 	if n > 0 {
 		r.purged.Add(ctx, n)
 	}
-	attrs := []any{
-		slog.Int64("events_purged", n),
-		slog.Time("cutoff", cutoff),
-		slog.Bool("vacuumed", vacuumed),
-		slog.Duration("took", r.now().Sub(start)),
-	}
-	if err != nil {
-		r.log.ErrorContext(ctx, "retention purge failed", append(attrs, slog.Any("err", err))...)
+	took := r.now().Sub(start)
+	if err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		// Shutdown mid-run is not a failure worth an error line.
+		r.log.Debug().Ctx(ctx).Err(err).Int64("events_purged", n).Msg("retention purge cancelled")
 		return n, err
 	}
-	r.log.InfoContext(ctx, "retention purge", attrs...)
+	if err != nil {
+		r.log.Error().Ctx(ctx).Err(err).
+			Int64("events_purged", n).Time("cutoff", cutoff).Bool("vacuumed", vacuumed).Dur("took", took).
+			Msg("retention purge failed")
+		return n, err
+	}
+	r.log.Info().Ctx(ctx).
+		Int64("events_purged", n).Time("cutoff", cutoff).Bool("vacuumed", vacuumed).Dur("took", took).
+		Msg("retention purge")
 	return n, nil
 }
 

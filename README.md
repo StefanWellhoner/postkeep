@@ -12,6 +12,10 @@ It takes in events from webhooks (and later Kafka, NATS and similar sources), ke
 
 > **Status:** early design. There is no usable code yet. MVP work is tracked in the Postkeep (PK) Jira project (epics for bootstrap, library/store, ingest, jobs, HTTP targets, replay/timeline, UI, and deploy).
 
+## Embedding
+
+The root `postkeep` package is the embeddable API: build a `Client` over a store driver (SQLite today), register typed workers, add routing rules, and `Start` it. Logging uses [zerolog](https://github.com/rs/zerolog) and metrics use an OTel `MeterProvider` you pass in; the library never starts an HTTP server or exporter. See [`examples/embed`](examples/embed) (`go run ./examples/embed`) and the package godoc examples.
+
 ## Developing
 
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).

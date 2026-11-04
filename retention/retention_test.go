@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -51,7 +51,7 @@ var now = time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 func newRunner(t *testing.T, s store.Store, buf *bytes.Buffer, r sdkmetric.Reader) *retention.Runner {
 	t.Helper()
 	opts := retention.Options{
-		Logger: slog.New(slog.NewTextHandler(buf, nil)),
+		Logger: zerolog.New(buf),
 		Now:    func() time.Time { return now },
 	}
 	if r != nil {
@@ -101,7 +101,7 @@ func TestRunOnceCutoffMetricAndLog(t *testing.T) {
 	if lines := strings.Count(buf.String(), "\n"); lines != 1 {
 		t.Fatalf("want 1 log line, got %d: %s", lines, buf.String())
 	}
-	if !strings.Contains(buf.String(), "events_purged=3") || !strings.Contains(buf.String(), "vacuumed=false") {
+	if !strings.Contains(buf.String(), `"events_purged":3`) || !strings.Contains(buf.String(), `"vacuumed":false`) {
 		t.Fatalf("log = %s", buf.String())
 	}
 }
@@ -115,7 +115,7 @@ func TestRunOnceVacuumsWhenSupported(t *testing.T) {
 	if len(vs.pages) != 1 || vs.pages[0] != 0 {
 		t.Fatalf("vacuum calls = %v, want [0]", vs.pages)
 	}
-	if !strings.Contains(buf.String(), "vacuumed=true") {
+	if !strings.Contains(buf.String(), `"vacuumed":true`) {
 		t.Fatalf("log = %s", buf.String())
 	}
 }
@@ -130,7 +130,7 @@ func TestRunOncePurgeErrorSkipsVacuum(t *testing.T) {
 	if len(vs.pages) != 0 {
 		t.Fatal("vacuum ran after failed purge")
 	}
-	if !strings.Contains(buf.String(), "level=ERROR") || strings.Count(buf.String(), "\n") != 1 {
+	if !strings.Contains(buf.String(), `"level":"error"`) || strings.Count(buf.String(), "\n") != 1 {
 		t.Fatalf("log = %s", buf.String())
 	}
 }
@@ -153,7 +153,6 @@ func TestRunFirstTickImmediateAndStops(t *testing.T) {
 	fs := &fakeStore{}
 	rn, err := retention.New(fs, retention.Options{
 		Interval: time.Hour,
-		Logger:   slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +175,7 @@ func TestRunFirstTickImmediateAndStops(t *testing.T) {
 
 func TestRunRepeatsOnInterval(t *testing.T) {
 	fs := &fakeStore{}
-	rn, _ := retention.New(fs, retention.Options{Interval: 5 * time.Millisecond, Logger: slog.New(slog.DiscardHandler)})
+	rn, _ := retention.New(fs, retention.Options{Interval: 5 * time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- rn.Run(ctx) }()
@@ -188,5 +187,18 @@ func TestRunRepeatsOnInterval(t *testing.T) {
 	<-done
 	if fs.calls() < 3 {
 		t.Fatalf("calls = %d, want >= 3", fs.calls())
+	}
+}
+
+func TestRunOnceCancelledLogsDebugNotError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fs := &fakeStore{err: context.Canceled}
+	var buf bytes.Buffer
+	if _, err := newRunner(t, fs, &buf, nil).RunOnce(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(buf.String(), `"level":"debug"`) || strings.Contains(buf.String(), `"level":"error"`) {
+		t.Fatalf("log = %s", buf.String())
 	}
 }

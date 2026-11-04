@@ -1,0 +1,478 @@
+package postkeep_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
+)
+
+// syncBuf is a goroutine-safe log sink.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+func openDB(t *testing.T) *sqlite.DB {
+	t.Helper()
+	db, err := sqlite.OpenDB(context.Background(), filepath.Join(t.TempDir(), "pk.db"), sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func newClient(t *testing.T, db store.Store, opts postkeep.Options) *postkeep.Client {
+	t.Helper()
+	if opts.PollInterval == 0 {
+		opts.PollInterval = 10 * time.Millisecond
+	}
+	if opts.RetryBackoff == nil {
+		opts.RetryBackoff = func(int) time.Duration { return 0 }
+	}
+	c, err := postkeep.New(db, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func start(t *testing.T, c *postkeep.Client) {
+	t.Helper()
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Stop(context.Background()) })
+}
+
+// waitState polls until job id reaches state.
+func waitState(t *testing.T, db store.Store, id int64, want store.JobState) store.Job {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		j, err := db.GetJob(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.State == want {
+			return j
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job %d state = %s, want %s (last error %q)", id, j.State, want, j.LastError)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+type args struct {
+	N int `json:"n"`
+}
+
+func TestNewRejectsNilStore(t *testing.T) {
+	if _, err := postkeep.New(nil, postkeep.Options{}); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestEnqueueRunsTypedWorker(t *testing.T) {
+	db := openDB(t)
+	reader := sdkmetric.NewManualReader()
+	c := newClient(t, db, postkeep.Options{
+		MeterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)),
+	})
+	got := make(chan int, 1)
+	var seen store.Job
+	if err := postkeep.Register(c, "double", func(ctx context.Context, a args) error {
+		seen, _ = postkeep.JobFromContext(ctx)
+		got <- a.N * 2
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	start(t, c)
+	j, err := c.Enqueue(context.Background(), "double", args{N: 21}, postkeep.EnqueueOpts{Queue: "math"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := <-got; v != 42 {
+		t.Fatalf("handler got %d", v)
+	}
+	waitState(t, db, j.ID, store.JobStateCompleted)
+	if seen.ID != j.ID || seen.Queue != "math" || seen.Attempt != 1 {
+		t.Fatalf("JobFromContext = %+v", seen)
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name == postkeep.MetricJobAttempts {
+				for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+					total += dp.Value
+				}
+			}
+		}
+	}
+	if total != 1 {
+		t.Fatalf("%s = %d, want 1", postkeep.MetricJobAttempts, total)
+	}
+}
+
+func TestPicksUpJobsEnqueuedBeforeStart(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{Queues: []string{"pre"}})
+	var ran atomic.Int32
+	_ = postkeep.Register(c, "k", func(context.Context, args) error { ran.Add(1); return nil })
+	ids := []int64{}
+	for range 3 {
+		j, err := db.EnqueueJob(context.Background(), store.NewJob{Queue: "pre", Kind: "k", Args: []byte(`{}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, j.ID)
+	}
+	start(t, c)
+	for _, id := range ids {
+		waitState(t, db, id, store.JobStateCompleted)
+	}
+	if ran.Load() != 3 {
+		t.Fatalf("ran = %d", ran.Load())
+	}
+}
+
+func TestRetryThenSucceed(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	var calls atomic.Int32
+	_ = postkeep.Register(c, "flaky", func(context.Context, args) error {
+		if calls.Add(1) == 1 {
+			return errors.New("first try fails")
+		}
+		return nil
+	})
+	start(t, c)
+	j, _ := c.Enqueue(context.Background(), "flaky", args{}, postkeep.EnqueueOpts{MaxAttempts: 3})
+	j = waitState(t, db, j.ID, store.JobStateCompleted)
+	if j.Attempt != 2 {
+		t.Fatalf("attempt = %d, want 2", j.Attempt)
+	}
+	atts, _ := db.ListAttempts(context.Background(), j.ID)
+	if len(atts) != 2 || atts[0].Error != "first try fails" || atts[1].Error != "" {
+		t.Fatalf("attempts = %+v", atts)
+	}
+}
+
+func TestFailsAfterMaxAttempts(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	var calls atomic.Int32
+	_ = postkeep.Register(c, "bad", func(context.Context, args) error { calls.Add(1); return errors.New("nope") })
+	start(t, c)
+	j, _ := c.Enqueue(context.Background(), "bad", args{}, postkeep.EnqueueOpts{MaxAttempts: 2})
+	j = waitState(t, db, j.ID, store.JobStateFailed)
+	if calls.Load() != 2 || j.LastError != "nope" {
+		t.Fatalf("calls = %d, last error %q", calls.Load(), j.LastError)
+	}
+}
+
+func TestPermanentFailures(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	var calls atomic.Int32
+	_ = postkeep.Register(c, "typed", func(context.Context, args) error { calls.Add(1); return nil })
+	_ = postkeep.Register(c, "panics", func(context.Context, args) error { panic("kaboom") })
+	start(t, c)
+	ctx := context.Background()
+
+	// Undecodable args never reach the handler and are not retried.
+	bad, _ := db.EnqueueJob(ctx, store.NewJob{Queue: postkeep.DefaultQueue, Kind: "typed", Args: []byte(`{"n":"x"}`), MaxAttempts: 5})
+	// Unknown kinds fail permanently.
+	unk, _ := c.Enqueue(ctx, "nobody", args{}, postkeep.EnqueueOpts{MaxAttempts: 5})
+	// Panics become errors.
+	pan, _ := c.Enqueue(ctx, "panics", args{}, postkeep.EnqueueOpts{})
+
+	if j := waitState(t, db, bad.ID, store.JobStateFailed); j.Attempt != 1 || !strings.Contains(j.LastError, "decode args") {
+		t.Fatalf("bad args job = %+v", j)
+	}
+	if j := waitState(t, db, unk.ID, store.JobStateFailed); j.Attempt != 1 || !strings.Contains(j.LastError, `no worker registered for kind "nobody"`) {
+		t.Fatalf("unknown kind job = %+v", j)
+	}
+	if j := waitState(t, db, pan.ID, store.JobStateFailed); !strings.Contains(j.LastError, "panic: kaboom") {
+		t.Fatalf("panic job = %+v", j)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("handler ran with bad args")
+	}
+}
+
+func TestRegisterValidation(t *testing.T) {
+	c := newClient(t, openDB(t), postkeep.Options{})
+	fn := func(context.Context, args) error { return nil }
+	if err := postkeep.Register(c, "", fn); err == nil {
+		t.Fatal("empty kind accepted")
+	}
+	if err := postkeep.Register[args](c, "k", nil); err == nil {
+		t.Fatal("nil handler accepted")
+	}
+	if err := postkeep.Register(c, "k", fn); err != nil {
+		t.Fatal(err)
+	}
+	if err := postkeep.Register(c, "k", fn); !errors.Is(err, postkeep.ErrDuplicateKind) {
+		t.Fatalf("dup = %v", err)
+	}
+	if _, err := c.Enqueue(context.Background(), "", args{}, postkeep.EnqueueOpts{}); err == nil {
+		t.Fatal("enqueue without kind accepted")
+	}
+	if _, err := c.Enqueue(context.Background(), "k", make(chan int), postkeep.EnqueueOpts{}); err == nil {
+		t.Fatal("unencodable args accepted")
+	}
+}
+
+func TestStartStopLifecycle(t *testing.T) {
+	c := newClient(t, openDB(t), postkeep.Options{DisableRetention: true})
+	ctx := context.Background()
+	if err := c.Stop(ctx); !errors.Is(err, postkeep.ErrNotStarted) {
+		t.Fatalf("Stop before Start = %v", err)
+	}
+	if err := c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(ctx); !errors.Is(err, postkeep.ErrStarted) {
+		t.Fatalf("second Start = %v", err)
+	}
+	if err := c.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stop(ctx); err != nil {
+		t.Fatalf("second Stop = %v", err)
+	}
+	if err := c.Start(ctx); !errors.Is(err, postkeep.ErrStarted) {
+		t.Fatalf("Start after Stop = %v", err)
+	}
+}
+
+func TestStopWaitsForRunningHandler(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	started := make(chan struct{})
+	release := make(chan struct{})
+	_ = postkeep.Register(c, "slow", func(context.Context, args) error {
+		close(started)
+		<-release
+		return nil
+	})
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	j, _ := c.Enqueue(context.Background(), "slow", args{}, postkeep.EnqueueOpts{})
+	<-started
+	stopped := make(chan error)
+	go func() { stopped <- c.Stop(context.Background()) }()
+	select {
+	case <-stopped:
+		t.Fatal("Stop returned while handler running")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(release)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if j, _ = db.GetJob(context.Background(), j.ID); j.State != store.JobStateCompleted {
+		t.Fatalf("state = %s", j.State)
+	}
+}
+
+func TestStopDeadlineCancelsHandler(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	started := make(chan struct{})
+	_ = postkeep.Register(c, "stuck", func(ctx context.Context, _ args) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	j, _ := c.Enqueue(context.Background(), "stuck", args{}, postkeep.EnqueueOpts{})
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := c.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Stop = %v", err)
+	}
+	if j, _ = db.GetJob(context.Background(), j.ID); j.State != store.JobStateFailed {
+		t.Fatalf("state = %s", j.State)
+	}
+}
+
+func TestRoutingAndReplay(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	ctx := context.Background()
+	for _, r := range []postkeep.Rule{
+		{Name: "all webhooks", Source: "webhook", Kind: "audit"},
+		{Name: "gh push", Source: "webhook", Endpoint: "github", Headers: map[string]string{"X-GitHub-Event": "push"}, Kind: "deploy", Queue: "deploys", MaxAttempts: 3},
+		{Name: "kafka", Source: "kafka", Kind: "never"},
+	} {
+		if err := c.AddRule(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.AddRule(postkeep.Rule{Kind: "x"}); err == nil {
+		t.Fatal("rule without source accepted")
+	}
+	if err := c.AddRule(postkeep.Rule{Source: "x"}); err == nil {
+		t.Fatal("rule without kind accepted")
+	}
+
+	var mu sync.Mutex
+	seen := map[string][]int64{}
+	for _, k := range []string{"audit", "deploy"} {
+		_ = postkeep.Register(c, k, func(ctx context.Context, a postkeep.EventArgs) error {
+			j, _ := postkeep.JobFromContext(ctx)
+			if j.EventID == nil || *j.EventID != a.EventID {
+				return errors.New("event id mismatch")
+			}
+			if _, err := c.Store().GetEvent(ctx, a.EventID); err != nil {
+				return err
+			}
+			mu.Lock()
+			seen[k] = append(seen[k], a.EventID)
+			mu.Unlock()
+			return nil
+		})
+	}
+
+	push, jobs, err := c.Ingest(ctx, store.NewEvent{Source: "webhook", Endpoint: "github", ContentType: "application/json",
+		Headers: map[string]string{"x-github-event": "push"}, Body: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 2 || jobs[0].Kind != "audit" || jobs[0].Queue != postkeep.DefaultQueue ||
+		jobs[1].Kind != "deploy" || jobs[1].Queue != "deploys" || jobs[1].MaxAttempts != 3 {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	_, jobs, _ = c.Ingest(ctx, store.NewEvent{Source: "webhook", Endpoint: "github", ContentType: "application/json",
+		Headers: map[string]string{"X-GitHub-Event": "issues"}, Body: []byte(`{}`)})
+	if len(jobs) != 1 || jobs[0].Kind != "audit" {
+		t.Fatalf("header mismatch jobs = %+v", jobs)
+	}
+	_, jobs, _ = c.Ingest(ctx, store.NewEvent{Source: "manual", ContentType: "text/plain", Body: []byte(`x`)})
+	if len(jobs) != 0 {
+		t.Fatalf("unmatched jobs = %+v", jobs)
+	}
+
+	replayed, err := c.Replay(ctx, push.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(replayed) != 2 {
+		t.Fatalf("replay jobs = %+v", replayed)
+	}
+	all, _ := db.ListJobsByEvent(ctx, push.ID)
+	if len(all) != 4 {
+		t.Fatalf("event jobs = %d, want 4", len(all))
+	}
+	if _, err := c.Replay(ctx, 9999); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("replay unknown = %v", err)
+	}
+
+	start(t, c)
+	for _, j := range all {
+		waitState(t, db, j.ID, store.JobStateCompleted)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen["audit"]) != 3 || len(seen["deploy"]) != 2 {
+		t.Fatalf("seen = %v", seen)
+	}
+}
+
+func TestRuleMatches(t *testing.T) {
+	r := postkeep.Rule{Source: "webhook", Endpoint: "e", Headers: map[string]string{"A": "1"}}
+	ev := store.Event{Source: "webhook", Endpoint: "e", Headers: map[string]string{"a": "1"}}
+	if !r.Matches(ev) {
+		t.Fatal("want match")
+	}
+	for _, e := range []store.Event{
+		{Source: "other", Endpoint: "e", Headers: map[string]string{"A": "1"}},
+		{Source: "webhook", Endpoint: "f", Headers: map[string]string{"A": "1"}},
+		{Source: "webhook", Endpoint: "e", Headers: map[string]string{"A": "2"}},
+		{Source: "webhook", Endpoint: "e"},
+	} {
+		if r.Matches(e) {
+			t.Fatalf("unexpected match %+v", e)
+		}
+	}
+}
+
+func TestStartRunsRetentionByDefault(t *testing.T) {
+	ctx := context.Background()
+	for _, disable := range []bool{false, true} {
+		db := openDB(t)
+		old, err := db.InsertEvent(ctx, store.NewEvent{Source: "webhook", ContentType: "text/plain",
+			Body: []byte(`x`), CreatedAt: time.Now().Add(-8 * 24 * time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var logs syncBuf
+		c := newClient(t, db, postkeep.Options{Logger: zerolog.New(&logs), DisableRetention: disable})
+		if err := c.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for !strings.Contains(logs.String(), `"retention purge"`) && time.Now().Before(deadline) && !disable {
+			time.Sleep(2 * time.Millisecond)
+		}
+		if disable {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err := c.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.GetEvent(ctx, old.ID)
+		purged := errors.Is(err, store.ErrNotFound)
+		if purged == disable {
+			t.Fatalf("disable=%v: purged=%v (err %v) logs=%s", disable, purged, err, logs.String())
+		}
+		if !disable && !strings.Contains(logs.String(), `"component":"retention"`) {
+			t.Fatalf("retention log missing component: %s", logs.String())
+		}
+	}
+}
+
+func TestRescueExpiredLease(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	j, _ := db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", Args: []byte(`{}`), MaxAttempts: 2})
+	// A dead worker claimed the job with a short lease.
+	if _, err := db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "dead", Lease: time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(t, db, postkeep.Options{Queues: []string{"q"}, RescueInterval: 5 * time.Millisecond})
+	_ = postkeep.Register(c, "k", func(context.Context, args) error { return nil })
+	start(t, c)
+	if j = waitState(t, db, j.ID, store.JobStateCompleted); j.Attempt != 2 {
+		t.Fatalf("attempt = %d", j.Attempt)
+	}
+}
