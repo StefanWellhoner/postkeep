@@ -18,6 +18,8 @@ The root `postkeep` package is the embeddable API: build a `Client` over a store
 
 Events (`store.Event` / `store.NewEvent`, passed to `Client.Ingest`) carry an optional `DedupeKey`, such as a sender's delivery ID. It is stored and indexed per source and endpoint, but duplicates are not suppressed yet; that comes later.
 
+Inputs implement `source.Source` (package [`source`](source)). The rule is ack after commit: a Source calls `Client.Ingest` (or the `source.Deliver` helper) and acks its sender only when that returns nil. If the commit fails it does not ack, so the sender retries. Sink (outbound delivery) comes later with outbound targets.
+
 ## Developing
 
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).
