@@ -1,0 +1,88 @@
+package sqlite
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
+)
+
+// InsertEvent implements store.EventStore.
+func (s *session) InsertEvent(ctx context.Context, e store.NewEvent) (store.Event, error) {
+	if max := s.c.opts.MaxBodyBytes; max > 0 && int64(len(e.Body)) > max {
+		return store.Event{}, fmt.Errorf("sqlite: insert event: body is %d bytes, cap is %d: %w",
+			len(e.Body), max, store.ErrBodyTooLarge)
+	}
+	headers, err := encodeHeaders(e.Headers)
+	if err != nil {
+		return store.Event{}, fmt.Errorf("sqlite: insert event: encode headers: %w", err)
+	}
+	createdAt := e.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = s.now()
+	}
+	var out store.Event
+	err = s.write(ctx, func(q *Queries, _ *bool) error {
+		r, err := q.InsertEvent(ctx, InsertEventParams{
+			CreatedAt:   toNanos(createdAt),
+			Source:      e.Source,
+			Endpoint:    e.Endpoint,
+			ContentType: e.ContentType,
+			Headers:     headers,
+			Body:        nonNilBytes(e.Body),
+			DedupeKey:   e.DedupeKey,
+		})
+		if err != nil {
+			return mapErr("insert event", err)
+		}
+		out, err = toEvent(r)
+		return err
+	})
+	return out, err
+}
+
+// GetEvent implements store.EventStore.
+func (s *session) GetEvent(ctx context.Context, id int64) (store.Event, error) {
+	r, err := s.read().GetEvent(ctx, id)
+	if err != nil {
+		return store.Event{}, mapErr(fmt.Sprintf("get event %d", id), err)
+	}
+	return toEvent(r)
+}
+
+// ListEvents implements store.EventStore (newest first, keyset on CreatedAt, ID).
+func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]store.Event, error) {
+	limit := listLimit(opts.Limit)
+	var (
+		rs  []Event
+		err error
+	)
+	if c := opts.Before; c != nil {
+		rs, err = s.read().ListEventsBefore(ctx, ListEventsBeforeParams{
+			CursorCreatedAt: toNanos(c.CreatedAt),
+			CursorID:        c.ID,
+			Limit:           limit,
+		})
+	} else {
+		rs, err = s.read().ListEvents(ctx, limit)
+	}
+	if err != nil {
+		return nil, mapErr("list events", err)
+	}
+	return toEvents(rs)
+}
+
+// PurgeOlderThan implements store.EventStore. Events created before cutoff
+// are deleted together with their finished jobs and those jobs' attempts (ON
+// DELETE CASCADE). Events that still have pending or running jobs are kept
+// until that work finishes, so retention never deletes live work.
+func (s *session) PurgeOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
+	var n int64
+	err := s.write(ctx, func(q *Queries, _ *bool) error {
+		var err error
+		n, err = q.PurgeEventsOlderThan(ctx, toNanos(cutoff))
+		return mapErr("purge events", err)
+	})
+	return n, err
+}
