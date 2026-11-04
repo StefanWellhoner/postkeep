@@ -3,7 +3,6 @@ package retention_test
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"path/filepath"
 	"testing"
 	"time"
@@ -37,7 +36,7 @@ func TestSqliteSevenDayPurge(t *testing.T) {
 	old := ins("old", now.Add(-8*24*time.Hour))
 	fresh := ins("fresh", now.Add(-6*24*time.Hour))
 
-	rn, err := retention.New(db, retention.Options{Logger: slog.New(slog.DiscardHandler),
+	rn, err := retention.New(db, retention.Options{
 		Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
