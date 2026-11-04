@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/retention"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
@@ -107,6 +108,7 @@ type Client struct {
 	workers map[string]worker
 	rules   []Rule
 	queues  map[string]struct{}
+	sources []source.Source
 
 	runMu   sync.Mutex
 	state   int                // 0 new, 1 running, 2 stopped
@@ -281,8 +283,13 @@ func (c *Client) Start(ctx context.Context) error {
 		c.loops.Add(1)
 		go func() { defer c.loops.Done(); _ = rn.Run(runCtx) }()
 	}
+	srcs := c.registeredSources()
+	c.loops.Add(len(srcs))
+	for _, s := range srcs {
+		go func() { defer c.loops.Done(); c.runSource(runCtx, s) }()
+	}
 	c.log.Info().Ctx(ctx).Str("worker_id", c.opts.WorkerID).Int("workers", c.opts.Workers).
-		Bool("retention", rn != nil).Msg("postkeep client started")
+		Bool("retention", rn != nil).Int("sources", len(srcs)).Msg("postkeep client started")
 	return nil
 }
 
