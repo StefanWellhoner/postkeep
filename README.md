@@ -22,6 +22,17 @@ Inputs implement `source.Source` (package [`source`](source)). The rule is ack a
 
 To run an input inside the library, register it before `Start` with `Client.RegisterSource(src)`. `Start` runs each registered Source with the Client as its `source.Ingester`, so every input goes through the same `Ingest` and routing rules; `Stop` cancels and waits for them. A new input needs no core changes, only a `source.Source` implementation.
 
+The built-in HTTP input is [`source/webhook`](source/webhook). Configure named endpoints and senders post to `/in/{name}`; each request is stored as it arrived (method, path, headers, raw body) and answered `202` only after the commit. An endpoint with a `Secret` requires a `Postkeep-Signature` header holding the lowercase hex HMAC-SHA256 of the raw body; without a secret the endpoint is open. `DedupeHeader` names the request header that supplies the event's dedupe key.
+
+```go
+src, err := webhook.New(webhook.Config{
+	Addr:      ":8080",
+	Endpoints: []webhook.Endpoint{{Name: "orders", Secret: secret, DedupeHeader: "Delivery-Id"}},
+})
+// handle err
+err = client.RegisterSource(src)
+```
+
 ## Developing
 
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).
