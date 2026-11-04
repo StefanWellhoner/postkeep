@@ -408,6 +408,36 @@ func TestRoutingAndReplay(t *testing.T) {
 	}
 }
 
+func TestIngestRoundTripsDedupeKey(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	ctx := context.Background()
+	in := store.NewEvent{Source: "webhook", Endpoint: "github", ContentType: "application/json",
+		Body: []byte(`{}`), DedupeKey: "delivery-42"}
+	ev, _, err := c.Ingest(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.DedupeKey != "delivery-42" {
+		t.Fatalf("returned DedupeKey = %q", ev.DedupeKey)
+	}
+	got, err := c.Store().GetEvent(ctx, ev.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DedupeKey != "delivery-42" {
+		t.Fatalf("stored DedupeKey = %q", got.DedupeKey)
+	}
+	// Duplicates are stored, not suppressed (suppression is later work).
+	dup, _, err := c.Ingest(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dup.ID == ev.ID || dup.DedupeKey != "delivery-42" {
+		t.Fatalf("duplicate = %+v", dup)
+	}
+}
+
 func TestRuleMatches(t *testing.T) {
 	r := postkeep.Rule{Source: "webhook", Endpoint: "e", Headers: map[string]string{"A": "1"}}
 	ev := store.Event{Source: "webhook", Endpoint: "e", Headers: map[string]string{"a": "1"}}
