@@ -20,6 +20,8 @@ Events (`store.Event` / `store.NewEvent`, passed to `Client.Ingest`) carry an op
 
 Inputs implement `source.Source` (package [`source`](source)). The rule is ack after commit: a Source calls `Client.Ingest` (or the `source.Deliver` helper) and acks its sender only when that returns nil. If the commit fails it does not ack, so the sender retries. Sink (outbound delivery) comes later with outbound targets.
 
+To run an input inside the library, register it before `Start` with `Client.RegisterSource(src)`. `Start` runs each registered Source with the Client as its `source.Ingester`, so every input goes through the same `Ingest` and routing rules; `Stop` cancels and waits for them. A new input needs no core changes, only a `source.Source` implementation.
+
 ## Developing
 
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).
