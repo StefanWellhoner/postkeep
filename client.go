@@ -218,6 +218,43 @@ func (c *Client) Enqueue(ctx context.Context, kind string, args any, opts Enqueu
 	return j, nil
 }
 
+// Cancel moves a pending or running job to JobStateCancelled. Finished jobs
+// return the store's ErrConflict (wrapped). Wakes the claim loop so a freed
+// worker slot can be reused promptly after a running job is cancelled.
+func (c *Client) Cancel(ctx context.Context, id int64) (store.Job, error) {
+	j, err := c.store.CancelJob(ctx, id)
+	if err != nil {
+		return store.Job{}, fmt.Errorf("postkeep: cancel job %d: %w", id, err)
+	}
+	c.log.Info().Ctx(ctx).Int64("job_id", id).Msg("job cancelled")
+	c.wake()
+	return j, nil
+}
+
+// PauseQueue marks the named queue paused so ClaimJobs returns ErrQueuePaused
+// and this Client's claim loop skips it until ResumeQueue. The queue must
+// already exist (Enqueue / EnsureQueue create it).
+func (c *Client) PauseQueue(ctx context.Context, name string) (store.Queue, error) {
+	q, err := c.store.PauseQueue(ctx, name)
+	if err != nil {
+		return store.Queue{}, fmt.Errorf("postkeep: pause queue %q: %w", name, err)
+	}
+	c.log.Info().Ctx(ctx).Str("queue", name).Msg("queue paused")
+	return q, nil
+}
+
+// ResumeQueue clears the paused flag on the named queue. The store notifies
+// waiters; wake also nudges the local claim loop.
+func (c *Client) ResumeQueue(ctx context.Context, name string) (store.Queue, error) {
+	q, err := c.store.ResumeQueue(ctx, name)
+	if err != nil {
+		return store.Queue{}, fmt.Errorf("postkeep: resume queue %q: %w", name, err)
+	}
+	c.log.Info().Ctx(ctx).Str("queue", name).Msg("queue resumed")
+	c.wake()
+	return q, nil
+}
+
 func (c *Client) addQueue(q string) {
 	c.mu.RLock()
 	_, ok := c.queues[q]
