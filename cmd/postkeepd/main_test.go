@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
@@ -38,10 +40,16 @@ func sign(secret string, body []byte) string {
 // path, and a stop func that cancels and returns run's error.
 func startServer(t *testing.T, endpoints string) (string, string, func() error) {
 	t.Helper()
+	return startServerWith(t, endpoints, "")
+}
+
+// startServerWith is startServer with extra top-level YAML (e.g. routing).
+func startServerWith(t *testing.T, endpoints, extra string) (string, string, func() error) {
+	t.Helper()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "pk.db")
 	cfg := writeConfig(t, "postkeepd.yaml", fmt.Sprintf(
-		"listen: 127.0.0.1:0\ndb: %q\nlog_level: debug\nwebhook:\n  endpoints:\n%s", dbPath, endpoints))
+		"listen: 127.0.0.1:0\ndb: %q\nlog_level: debug\n%swebhook:\n  endpoints:\n%s", dbPath, extra, endpoints))
 	ctx, cancel := context.WithCancel(context.Background())
 	addrc := make(chan string, 1)
 	errc := make(chan error, 1)
@@ -174,5 +182,116 @@ func TestRunListenError(t *testing.T) {
 	err := run(context.Background(), []string{"-config", p}, io.Discard, nil)
 	if err == nil || !strings.Contains(err.Error(), "listen") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPostkeepdRoutesWebhooksToJobs(t *testing.T) {
+	base, dbPath, stop := startServerWith(t,
+		"    - name: gh\n      secret: s3cret\n    - name: other\n",
+		"routing:\n  rules:\n"+
+			"    - name: gh-push\n      source: webhook\n      endpoint: gh\n      headers:\n        X-GitHub-Event: push\n        \":path\": /in/gh\n      kind: gh.push\n      queue: github\n      max_attempts: 1\n"+
+			"    - name: gh-any\n      source: webhook\n      endpoint: gh\n      kind: gh.any\n      max_attempts: 1\n")
+
+	post := func(path, body, event string, signed bool) int64 {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, base+path, strings.NewReader(body))
+		if event != "" {
+			req.Header.Set("X-GitHub-Event", event)
+		}
+		if signed {
+			req.Header.Set(webhook.SignatureHeader, sign("s3cret", []byte(body)))
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out struct {
+			EventID int64 `json:"event_id"`
+		}
+		if resp.StatusCode != http.StatusAccepted {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("POST %s: %d %s", path, resp.StatusCode, b)
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.EventID == 0 {
+			t.Fatalf("decode event id: %v %+v", err, out)
+		}
+		return out.EventID
+	}
+	push := post("/in/gh", `{"ref":"main"}`, "push", true)       // both rules
+	issue := post("/in/gh", `{"issue":1}`, "issues", true)       // gh-any only
+	none := post("/in/other", `nobody routes me`, "push", false) // no rule
+
+	if err := stop(); err != nil {
+		t.Fatalf("graceful stop: %v", err)
+	}
+	db, err := sqlite.OpenDB(context.Background(), dbPath, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ctx := context.Background()
+
+	jobsFor := func(id int64) map[string]store.Job {
+		t.Helper()
+		if _, err := db.GetEvent(ctx, id); err != nil {
+			t.Fatalf("event %d not stored: %v", id, err)
+		}
+		js, err := db.ListJobsByEvent(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]store.Job{}
+		for _, j := range js {
+			if j.EventID == nil || *j.EventID != id {
+				t.Fatalf("job %d not linked to event %d: %+v", j.ID, id, j)
+			}
+			var a postkeep.EventArgs
+			if err := json.Unmarshal(j.Args, &a); err != nil || a.EventID != id {
+				t.Fatalf("job %d args %s", j.ID, j.Args)
+			}
+			m[j.Kind] = j
+		}
+		return m
+	}
+
+	got := jobsFor(push)
+	if len(got) != 2 || got["gh.push"].Queue != "github" || got["gh.any"].Queue != postkeep.DefaultQueue {
+		t.Fatalf("push jobs: %+v", got)
+	}
+	got = jobsFor(issue)
+	if _, ok := got["gh.any"]; len(got) != 1 || !ok {
+		t.Fatalf("issue jobs: %+v", got)
+	}
+	if got := jobsFor(none); len(got) != 0 {
+		t.Fatalf("unrouted event got jobs: %+v", got)
+	}
+}
+
+func TestPostkeepdZeroRulesStoresWithoutJobs(t *testing.T) {
+	base, dbPath, stop := startServer(t, "    - name: open\n")
+	resp, err := http.Post(base+"/in/open", "text/plain", strings.NewReader("hi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlite.OpenDB(context.Background(), dbPath, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	evs, err := db.ListEvents(context.Background(), store.ListEventsOpts{Limit: 10})
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("events: %v %+v", err, evs)
+	}
+	js, err := db.ListJobs(context.Background(), store.ListJobsOpts{Limit: 10})
+	if err != nil || len(js) != 0 {
+		t.Fatalf("jobs: %v %+v", err, js)
 	}
 }

@@ -73,6 +73,63 @@ func TestLoadConfig(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "no routing section means zero rules",
+			file: "c.yaml",
+			body: "webhook:\n  endpoints:\n    - name: a\n",
+			check: func(t *testing.T, c Config) {
+				if len(c.Routing.Rules) != 0 {
+					t.Fatalf("rules: %+v", c.Routing.Rules)
+				}
+			},
+		},
+		{
+			name: "empty rules list ok",
+			file: "c.yaml",
+			body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules: []\n",
+			check: func(t *testing.T, c Config) {
+				if len(c.Routing.Rules) != 0 {
+					t.Fatalf("rules: %+v", c.Routing.Rules)
+				}
+			},
+		},
+		{
+			name: "rules with headers",
+			file: "c.yaml",
+			body: "webhook:\n  endpoints:\n    - name: gh\nrouting:\n  rules:\n" +
+				"    - name: push\n      source: webhook\n      endpoint: gh\n      headers:\n        X-GitHub-Event: push\n        \":path\": /in/gh\n      kind: gh.push\n      queue: github\n      max_attempts: 3\n" +
+				"    - source: webhook\n      kind: any\n",
+			check: func(t *testing.T, c Config) {
+				if len(c.Routing.Rules) != 2 {
+					t.Fatalf("rules: %+v", c.Routing.Rules)
+				}
+				r := c.Routing.Rules[0].Rule()
+				if r.Name != "push" || r.Source != "webhook" || r.Endpoint != "gh" || r.Kind != "gh.push" ||
+					r.Queue != "github" || r.MaxAttempts != 3 || len(r.Headers) != 2 {
+					t.Fatalf("rule 0: %+v", r)
+				}
+				// Viper lowercases map keys; Rule.Matches compares names case-insensitively.
+				if r.Headers["x-github-event"] != "push" || r.Headers[":path"] != "/in/gh" {
+					t.Fatalf("headers: %+v", r.Headers)
+				}
+				if r1 := c.Routing.Rules[1]; r1.Queue != "" || r1.Endpoint != "" || r1.Headers != nil {
+					t.Fatalf("rule 1: %+v", r1)
+				}
+			},
+		},
+		{
+			name: "toml rules",
+			file: "c.toml",
+			body: "[[webhook.endpoints]]\nname = \"t\"\n[[routing.rules]]\nsource = \"webhook\"\nkind = \"k\"\n[routing.rules.headers]\n\"X-A\" = \"1\"\n",
+			check: func(t *testing.T, c Config) {
+				if len(c.Routing.Rules) != 1 || c.Routing.Rules[0].Kind != "k" || c.Routing.Rules[0].Headers["x-a"] != "1" {
+					t.Fatalf("rules: %+v", c.Routing.Rules)
+				}
+			},
+		},
+		{name: "rule missing source", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - name: r1\n      kind: k\n", wantErr: "routing rule r1: source is required"},
+		{name: "rule missing kind", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - source: webhook\n", wantErr: "routing rule #0: kind is required"},
+		{name: "rule negative max_attempts", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - source: webhook\n      kind: k\n      max_attempts: -1\n", wantErr: "max_attempts"},
 		{name: "zero endpoints refused", file: "c.yaml", body: "listen: :1\n", wantErr: "no webhook endpoints"},
 		{name: "empty endpoint list refused", file: "c.yaml", body: "webhook:\n  endpoints: []\n", wantErr: "no webhook endpoints"},
 		{name: "duplicate names", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\n    - name: a\n", wantErr: "duplicate endpoint"},
@@ -123,5 +180,8 @@ func TestExampleConfigLoads(t *testing.T) {
 	}
 	if len(c.Webhook.Endpoints) != 2 {
 		t.Fatalf("endpoints: %+v", c.Webhook.Endpoints)
+	}
+	if len(c.Routing.Rules) != 2 {
+		t.Fatalf("rules: %+v", c.Routing.Rules)
 	}
 }

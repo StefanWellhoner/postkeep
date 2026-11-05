@@ -18,3 +18,26 @@ webhook:
       dedupe_header: "X-GitHub-Delivery"
     - name: open-demo
       # No secret: open endpoint, anyone who can reach it can store events.
+
+routing:
+  # Optional. Every rule that matches an event enqueues one job (fan-out).
+  # No rules = events are stored, nothing is enqueued.
+  # source and kind are required; endpoint, headers, queue (default
+  # "default") and max_attempts are optional. Headers are exact matches
+  # (names case-insensitive); ":path" and ":method" match the request line.
+  rules:
+    - name: github-push
+      source: webhook
+      endpoint: github
+      headers:
+        X-GitHub-Event: push
+      kind: github.push
+      queue: github
+      max_attempts: 5
+    - name: open-demo-post
+      source: webhook
+      endpoint: open-demo
+      headers:
+        ":method": POST
+        ":path": /in/open-demo
+      kind: demo.received
