@@ -1,0 +1,20 @@
+# postkeepd example config. Run: postkeepd -config postkeepd.example.yaml
+# Scalar keys can be overridden by env, e.g. POSTKEEP_LISTEN=:9090,
+# POSTKEEP_DB=/data/postkeep.db, POSTKEEP_LOG_LEVEL=debug.
+
+listen: ":8080"          # one HTTP server; webhooks at /in/{name}, plus /healthz
+db: "postkeep.db"        # SQLite file (created if missing)
+log_level: "info"        # zerolog level: debug, info, warn, error
+shutdown_timeout: "10s"  # graceful stop on SIGINT/SIGTERM
+
+webhook:
+  max_body_bytes: 1048576  # 0 = default (1 MiB)
+  # At least one endpoint is required; postkeepd refuses to start without.
+  endpoints:
+    - name: github
+      # Postkeep-Signature: lowercase hex HMAC-SHA256 of the raw body.
+      secret: "change-me"
+      # Optional: request header whose value becomes the event's dedupe key.
+      dedupe_header: "X-GitHub-Delivery"
+    - name: open-demo
+      # No secret: open endpoint, anyone who can reach it can store events.

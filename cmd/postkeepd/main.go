@@ -1,20 +1,110 @@
-// Command postkeepd is the standalone Postkeep server (ingest, retention,
-// replay, UI, and the minimal HTTP forwarding worker).
+// Command postkeepd is the standalone Postkeep server.
 //
-// postkeepd is meant to be built only on the public postkeep.Client API, the
-// same surface embedders use; it is still a scaffold.
+// It is built only on the public postkeep.Client API, the same surface
+// embedders use: it opens a SQLite store, builds a Client, registers the
+// webhook Source and serves it on one HTTP listener until SIGINT/SIGTERM,
+// then stops gracefully. Configuration comes from a file read with Viper
+// (see postkeepd.example.yaml); there is no UI or forwarding worker yet.
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/rs/zerolog"
+
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
 )
 
 func main() {
-	os.Exit(run())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stderr, nil); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
 
-func run() int {
-	fmt.Fprintln(os.Stderr, "postkeepd: scaffold only — not yet implemented")
-	return 0
+// run starts postkeepd and blocks until ctx is done or the server fails.
+// ready, if non-nil, is called with the bound listen address once serving.
+func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr string)) error {
+	fs := flag.NewFlagSet("postkeepd", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfgPath := fs.String("config", os.Getenv(envPrefix+"_CONFIG"), "path to config file (env POSTKEEP_CONFIG)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig(*cfgPath)
+	if err != nil {
+		return err
+	}
+	level, err := zerolog.ParseLevel(cfg.LogLevel)
+	if err != nil {
+		return fmt.Errorf("postkeepd: log_level: %w", err)
+	}
+	log := zerolog.New(stderr).Level(level).With().Timestamp().Str("service", "postkeepd").Logger()
+
+	db, err := sqlite.OpenDB(ctx, cfg.DB, sqlite.Options{})
+	if err != nil {
+		return fmt.Errorf("postkeepd: open store: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	client, err := postkeep.New(db, postkeep.Options{Logger: log})
+	if err != nil {
+		return err
+	}
+	wh, err := webhook.New(cfg.webhookConfig())
+	if err != nil {
+		return err
+	}
+	// Listen before Start so a bad address fails startup, not a goroutine.
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("postkeepd: listen: %w", err)
+	}
+	srv := newHTTPSource(wh, ln)
+	if err := client.RegisterSource(srv); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	// Start with a context that outlives ctx: cancelling Start's context is
+	// a hard stop, and we want Stop to drain gracefully.
+	if err := client.Start(context.WithoutCancel(ctx)); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	for _, e := range cfg.Webhook.Endpoints {
+		ev := log.Info().Str("endpoint", e.Name).Str("path", "/in/"+e.Name)
+		if e.Secret == "" {
+			// Open endpoint: anyone who can reach it can store events.
+			log.Warn().Str("endpoint", e.Name).Msg("webhook endpoint has no secret; it is open")
+		}
+		ev.Msg("webhook endpoint ready")
+	}
+	log.Info().Str("addr", ln.Addr().String()).Str("db", cfg.DB).Msg("postkeepd listening")
+	if ready != nil {
+		ready(ln.Addr().String())
+	}
+
+	var serveErr error
+	select {
+	case <-ctx.Done():
+		log.Info().Msg("postkeepd shutting down")
+	case serveErr = <-srv.errc:
+		log.Error().Err(serveErr).Msg("postkeepd http server failed")
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	stopErr := client.Stop(sctx)
+	return errors.Join(serveErr, stopErr)
 }

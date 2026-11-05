@@ -18,7 +18,7 @@ test:
 	$(GO) test -race ./...
 
 run: build
-	./$(BINARY)
+	./$(BINARY) -config postkeepd.example.yaml
 
 generate:
 	@if ls store/sqlite/queries/*.sql >/dev/null 2>&1; then \

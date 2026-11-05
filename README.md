@@ -33,6 +33,25 @@ src, err := webhook.New(webhook.Config{
 err = client.RegisterSource(src)
 ```
 
+## Running postkeepd
+
+`postkeepd` reads a config file with [Viper](https://github.com/spf13/viper) (YAML, TOML or JSON). Copy [`postkeepd.example.yaml`](postkeepd.example.yaml) and edit it; at least one webhook endpoint is required or `postkeepd` refuses to start.
+
+```sh
+go build -o bin/postkeepd ./cmd/postkeepd
+./bin/postkeepd -config postkeepd.yaml   # or POSTKEEP_CONFIG=postkeepd.yaml
+```
+
+Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`). One HTTP server serves webhooks at `/in/{name}` and `GET /healthz`; SIGINT/SIGTERM stops it gracefully.
+
+```sh
+body='{"hello":"world"}'
+sig=$(printf %s "$body" | openssl dgst -sha256 -hmac change-me -hex | cut -d' ' -f2)
+curl -i -H "Postkeep-Signature: $sig" -d "$body" localhost:8080/in/github   # 202 {"event_id":1}
+```
+
+An endpoint without a `secret` is open: anyone who can reach it can store events.
+
 ## Developing
 
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).
