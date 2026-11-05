@@ -506,3 +506,158 @@ func TestRescueExpiredLease(t *testing.T) {
 		t.Fatalf("attempt = %d", j.Attempt)
 	}
 }
+
+func TestScheduledJobRunsAfterDue(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	var ran atomic.Int32
+	_ = postkeep.Register(c, "later", func(context.Context, args) error { ran.Add(1); return nil })
+	start(t, c)
+
+	due := time.Now().Add(80 * time.Millisecond)
+	j, err := c.Enqueue(context.Background(), "later", args{}, postkeep.EnqueueOpts{ScheduledAt: due})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Before due: must stay pending (not claimed / completed early).
+	for time.Now().Before(due.Add(-15 * time.Millisecond)) {
+		got, err := db.GetJob(context.Background(), j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != store.JobStatePending {
+			t.Fatalf("before due: state = %s, want pending", got.State)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitState(t, db, j.ID, store.JobStateCompleted)
+	if ran.Load() != 1 {
+		t.Fatalf("ran = %d", ran.Load())
+	}
+}
+
+func TestCancelPendingJob(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	var ran atomic.Int32
+	_ = postkeep.Register(c, "hold", func(context.Context, args) error { ran.Add(1); return nil })
+	start(t, c)
+
+	// Far-future schedule keeps the job pending until we cancel it.
+	j, err := c.Enqueue(context.Background(), "hold", args{}, postkeep.EnqueueOpts{
+		ScheduledAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Cancel(context.Background(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != store.JobStateCancelled {
+		t.Fatalf("Cancel returned state %s", got.State)
+	}
+	waitState(t, db, j.ID, store.JobStateCancelled)
+	time.Sleep(30 * time.Millisecond) // give claim loop a beat
+	if ran.Load() != 0 {
+		t.Fatal("handler ran after cancel")
+	}
+}
+
+func TestCancelRunningJob(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{Workers: 1})
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	_ = postkeep.Register(c, "block", func(ctx context.Context, _ args) error {
+		close(entered)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	start(t, c)
+
+	j, err := c.Enqueue(context.Background(), "block", args{}, postkeep.EnqueueOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not start")
+	}
+	got, err := c.Cancel(context.Background(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != store.JobStateCancelled {
+		t.Fatalf("Cancel returned state %s", got.State)
+	}
+	close(release)
+	waitState(t, db, j.ID, store.JobStateCancelled)
+}
+
+func TestPauseAndResumeQueue(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	c := newClient(t, db, postkeep.Options{Queues: []string{"ctl"}, Workers: 1})
+	var ran atomic.Int32
+	_ = postkeep.Register(c, "work", func(context.Context, args) error { ran.Add(1); return nil })
+	start(t, c)
+
+	if _, err := db.EnsureQueue(ctx, "ctl"); err != nil {
+		t.Fatal(err)
+	}
+	q, err := c.PauseQueue(ctx, "ctl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !q.Paused {
+		t.Fatalf("PauseQueue returned %+v, want paused", q)
+	}
+
+	j, err := c.Enqueue(ctx, "work", args{}, postkeep.EnqueueOpts{Queue: "ctl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(100 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		got, err := db.GetJob(ctx, j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != store.JobStatePending {
+			t.Fatalf("while paused: state = %s, want pending", got.State)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if ran.Load() != 0 {
+		t.Fatal("handler ran while queue paused")
+	}
+
+	q, err = c.ResumeQueue(ctx, "ctl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Paused {
+		t.Fatalf("ResumeQueue returned %+v, want not paused", q)
+	}
+	waitState(t, db, j.ID, store.JobStateCompleted)
+	if ran.Load() != 1 {
+		t.Fatalf("ran = %d", ran.Load())
+	}
+}
+
+func TestCancelUnknownJob(t *testing.T) {
+	c := newClient(t, openDB(t), postkeep.Options{})
+	_, err := c.Cancel(context.Background(), 999999)
+	if err == nil || !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if !strings.Contains(err.Error(), "postkeep: cancel job") {
+		t.Fatalf("err = %v, want postkeep: prefix", err)
+	}
+}
