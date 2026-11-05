@@ -52,6 +52,8 @@ curl -i -H "Postkeep-Signature: $sig" -d "$body" localhost:8080/in/github   # 20
 
 An endpoint without a `secret` is open: anyone who can reach it can store events.
 
+Routing rules come from config under `routing.rules` (see the example). Each rule needs a `source` (`webhook`) and a job `kind`, and can narrow by `endpoint` and exact `headers` (including `:path` / `:method`); `queue` defaults to `default`. Every matching rule enqueues one job, linked to the event, in the same transaction that stores it. With no rules, events are still stored and no jobs are enqueued.
+
 ## Developing
 
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 )
 
@@ -24,6 +25,36 @@ type Config struct {
 	LogLevel        string        `mapstructure:"log_level"`
 	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
 	Webhook         WebhookConfig `mapstructure:"webhook"`
+	Routing         RoutingConfig `mapstructure:"routing"`
+}
+
+// RoutingConfig holds the routing rules postkeepd adds to its Client at
+// startup. Every rule that matches an ingested event enqueues one job; zero
+// rules is valid (events are stored, no jobs are enqueued).
+type RoutingConfig struct {
+	Rules []RuleConfig `mapstructure:"rules"`
+}
+
+// RuleConfig is one routing rule; it maps onto postkeep.Rule. Source and
+// Kind are required. Header names compare case-insensitively (Viper
+// lowercases map keys); use ":path" / ":method" to match the request line
+// recorded by the webhook Source.
+type RuleConfig struct {
+	Name        string            `mapstructure:"name"`
+	Source      string            `mapstructure:"source"`
+	Endpoint    string            `mapstructure:"endpoint"`
+	Headers     map[string]string `mapstructure:"headers"`
+	Kind        string            `mapstructure:"kind"`
+	Queue       string            `mapstructure:"queue"`
+	MaxAttempts int               `mapstructure:"max_attempts"`
+}
+
+// Rule converts the config into a postkeep.Rule.
+func (r RuleConfig) Rule() postkeep.Rule {
+	return postkeep.Rule{
+		Name: r.Name, Source: r.Source, Endpoint: r.Endpoint, Headers: r.Headers,
+		Kind: r.Kind, Queue: r.Queue, MaxAttempts: r.MaxAttempts,
+	}
 }
 
 // WebhookConfig configures the webhook Source mounted at /in/{name}.
@@ -86,8 +117,25 @@ func (c Config) validate() error {
 		return errNoEndpoints
 	}
 	// Name rules (non-empty, unique, no "/") are enforced by webhook.New.
-	_, err := webhook.New(c.webhookConfig())
-	return err
+	if _, err := webhook.New(c.webhookConfig()); err != nil {
+		return err
+	}
+	for i, r := range c.Routing.Rules {
+		id := r.Name
+		if id == "" {
+			id = fmt.Sprintf("#%d", i)
+		}
+		if r.Source == "" {
+			return fmt.Errorf("postkeepd: routing rule %s: source is required", id)
+		}
+		if r.Kind == "" {
+			return fmt.Errorf("postkeepd: routing rule %s: kind is required", id)
+		}
+		if r.MaxAttempts < 0 {
+			return fmt.Errorf("postkeepd: routing rule %s: max_attempts must be >= 0", id)
+		}
+	}
+	return nil
 }
 
 func (c Config) webhookConfig() webhook.Config {

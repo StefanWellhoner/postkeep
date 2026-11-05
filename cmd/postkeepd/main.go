@@ -3,7 +3,8 @@
 // It is built only on the public postkeep.Client API, the same surface
 // embedders use: it opens a SQLite store, builds a Client, registers the
 // webhook Source and serves it on one HTTP listener until SIGINT/SIGTERM,
-// then stops gracefully. Configuration comes from a file read with Viper
+// then stops gracefully. Routing rules from the config (routing.rules) are
+// added with AddRule before Start. Configuration comes from a file read with Viper
 // (see postkeepd.example.yaml); there is no UI or forwarding worker yet.
 package main
 
@@ -62,6 +63,16 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	client, err := postkeep.New(db, postkeep.Options{Logger: log})
 	if err != nil {
 		return err
+	}
+	for _, r := range cfg.Routing.Rules {
+		if err := client.AddRule(r.Rule()); err != nil {
+			return fmt.Errorf("postkeepd: routing rule %q: %w", r.Name, err)
+		}
+		log.Info().Str("rule", r.Name).Str("source", r.Source).Str("endpoint", r.Endpoint).
+			Str("kind", r.Kind).Str("queue", r.Queue).Msg("routing rule added")
+	}
+	if len(cfg.Routing.Rules) == 0 {
+		log.Info().Msg("no routing rules configured; events are stored, no jobs enqueued")
 	}
 	wh, err := webhook.New(cfg.webhookConfig())
 	if err != nil {
