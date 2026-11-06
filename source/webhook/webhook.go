@@ -119,7 +119,9 @@ func (s *Source) Serve(ctx context.Context, ln net.Listener, in source.Ingester)
 	if err := srv.Shutdown(sctx); err != nil {
 		return fmt.Errorf("webhook: shutdown: %w", err)
 	}
-	<-errc
+	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("webhook: serve: %w", err)
+	}
 	return nil
 }
 

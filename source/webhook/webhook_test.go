@@ -221,7 +221,7 @@ func TestRegisteredSource(t *testing.T) {
 	if err := c.Start(sctx); err != nil {
 		t.Fatal(err)
 	}
-	defer c.Stop(ctx)
+	defer func() { _ = c.Stop(ctx) }()
 	var resp *http.Response
 	for i := 0; i < 100; i++ {
 		resp, err = http.Post("http://"+addr+"/in/open", "text/plain", strings.NewReader("hello"))
