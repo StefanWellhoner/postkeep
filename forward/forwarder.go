@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -40,6 +42,9 @@ type Forwarder struct {
 	t      Target
 	client *http.Client
 	log    zerolog.Logger
+	// secrets are URL parts (full URL, path, query) redacted from every
+	// error before it is logged or returned.
+	secrets []string
 
 	// rewriteAddr, if set (tests only), replaces the host:port being
 	// dialled, to simulate DNS answers without a resolver.
@@ -77,9 +82,10 @@ func New(t Target, log zerolog.Logger) (*Forwarder, error) {
 		},
 	}
 	f := &Forwarder{
-		t:      nt,
-		client: client,
-		log:    log.With().Str("target", nt.Name).Logger(),
+		t:       nt,
+		client:  client,
+		log:     log.With().Str("target", nt.Name).Logger(),
+		secrets: urlSecrets(nt.URL),
 	}
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if f.rewriteAddr != nil {
@@ -105,7 +111,7 @@ func (f *Forwarder) Do(ctx context.Context, body []byte) (Result, error) {
 
 	req, err := http.NewRequestWithContext(ctx, f.t.Method, f.t.URL, bytes.NewReader(body))
 	if err != nil {
-		return res, fmt.Errorf("forward %s: build request: %w", f.t.Name, err)
+		return res, fmt.Errorf("forward %s: build request: %w", f.t.Name, f.sanitize(err))
 	}
 	for k, v := range f.t.Headers {
 		req.Header.Set(k, v)
@@ -117,8 +123,9 @@ func (f *Forwarder) Do(ctx context.Context, body []byte) (Result, error) {
 	resp, err := f.client.Do(req)
 	if err != nil {
 		res.Duration = time.Since(start)
+		err = fmt.Errorf("forward %s: %w", f.t.Name, f.sanitize(err))
 		f.log.Debug().Ctx(ctx).Err(err).Dur("took", res.Duration).Msg("forward failed")
-		return res, fmt.Errorf("forward %s: %w", f.t.Name, stripURL(err))
+		return res, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	res.StatusCode = resp.StatusCode
@@ -136,7 +143,7 @@ func (f *Forwarder) Do(ctx context.Context, body []byte) (Result, error) {
 		if rerr != nil {
 			// Delivery is confirmed by the status; a broken body read only
 			// loses output, so it does not fail the attempt.
-			ev = ev.AnErr("read_err", rerr)
+			ev = ev.AnErr("read_err", f.sanitize(rerr))
 		}
 		ev.Msg("forwarded")
 		return res, nil
@@ -149,13 +156,68 @@ func (f *Forwarder) Do(ctx context.Context, body []byte) (Result, error) {
 	}
 }
 
-// stripURL drops the request URL from a *url.Error so job errors (which
-// are stored and shown in the UI) don't repeat a URL that may carry a
-// secret in its query string. The wrapped cause is kept for errors.Is.
+// sanitize makes err safe to log, return and store as a job error, which
+// the UI shows: it drops a *url.Error wrapper (it embeds the full request
+// URL, query tokens included) and redacts any remaining copy of the
+// target's URL, path or query. The cause stays reachable for errors.Is/As.
+func (f *Forwarder) sanitize(err error) error {
+	if err == nil {
+		return nil
+	}
+	err = stripURL(err)
+	msg := err.Error()
+	red := msg
+	for _, s := range f.secrets {
+		red = strings.ReplaceAll(red, s, "[redacted]")
+	}
+	if red == msg {
+		return err
+	}
+	return &redactedError{msg: red, err: err}
+}
+
+// redactedError replaces err's message with a redacted one.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+// stripURL replaces a top-level *url.Error with "<op>: <cause>", keeping
+// the cause wrapped for errors.Is/As.
 func stripURL(err error) error {
 	var ue *url.Error
-	if errors.As(err, &ue) {
+	if errors.As(err, &ue) && err == error(ue) {
 		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
 	}
 	return err
+}
+
+// urlSecrets lists the parts of raw that must never appear in an error,
+// longest first so the full URL is redacted before its pieces.
+func urlSecrets(raw string) []string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return []string{raw}
+	}
+	out := []string{raw, u.String()}
+	if u.RawQuery != "" {
+		out = append(out, u.RawQuery)
+		for _, vs := range u.Query() {
+			for _, v := range vs {
+				if len(v) >= 4 {
+					out = append(out, v, url.QueryEscape(v))
+				}
+			}
+		}
+	}
+	for _, p := range []string{u.EscapedPath(), u.Path} {
+		if len(p) > 1 {
+			out = append(out, p)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int { return len(b) - len(a) })
+	return slices.Compact(out)
 }

@@ -89,7 +89,10 @@ func (t Target) normalize() (Target, error) {
 	}
 	u, err := url.Parse(t.URL)
 	if err != nil {
-		return bad("url: %v", err)
+		// Never echo the parse error: *url.Error repeats the whole input,
+		// and the inner error can quote parts of it (a port, an escape),
+		// which may carry a token.
+		return bad("url is malformed")
 	}
 	if !u.IsAbs() || (u.Scheme != "http" && u.Scheme != "https") {
 		return bad("url must be an absolute http or https URL")

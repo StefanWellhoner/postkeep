@@ -371,3 +371,27 @@ func jobCompleted(t *testing.T, dbPath string) bool {
 	}
 	return len(js) == 1 && js[0].Kind == "forward.sink" && js[0].State == store.JobStateCompleted
 }
+
+// Parker review 1, P1: a malformed target URL fails startup without the
+// URL's secrets reaching the returned error or stderr.
+func TestRunMalformedTargetURLRedacted(t *testing.T) {
+	const pathSecret, querySecret = "PathSecret7f3a9", "QuerySecret0b1c2"
+	for _, raw := range []string{
+		"https://hooks.example.com:" + pathSecret + "/x?token=" + querySecret,
+		"https://hooks.example.com/" + pathSecret + "%zz?token=" + querySecret,
+	} {
+		p := writeConfig(t, "c.yaml", fmt.Sprintf(
+			"log_level: debug\ndb: %q\nwebhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: hook\n    url: %q\n",
+			filepath.Join(t.TempDir(), "x.db"), raw))
+		stderr := &syncBuf{}
+		err := run(context.Background(), []string{"-config", p}, stderr, func(string) { t.Error("started") })
+		if err == nil || !strings.Contains(err.Error(), "malformed") {
+			t.Fatalf("%q: err = %v", raw, err)
+		}
+		for _, s := range []string{err.Error(), stderr.String()} {
+			if strings.Contains(s, pathSecret) || strings.Contains(s, querySecret) {
+				t.Fatalf("%q: secret leaked: %s", raw, s)
+			}
+		}
+	}
+}
