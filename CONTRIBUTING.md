@@ -72,7 +72,7 @@ To run the same Go hygiene checks as Gitea Actions (PK-70):
 make check   # or: make ci
 ```
 
-That runs `fmt-check`, `vet`, `lint` (needs `golangci-lint` v2.15+ on your PATH), `test` (`go test -race ./...`), `vuln` (needs `govulncheck`), and `generate-check`.
+That runs `fmt-check`, `vet`, `lint` (needs `golangci-lint` v2.15+ on your PATH), `test` (`go test -race ./...`), `vuln` (needs `govulncheck`), and `generate-check`. On the Pi act_runner, CI probes race first and falls back to `make test-norace` when ThreadSanitizer rejects the host VMA range (common with 47-bit ARM64 Docker).
 
 Install helpers:
 

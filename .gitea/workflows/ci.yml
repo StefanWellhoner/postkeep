@@ -58,8 +58,18 @@ jobs:
       - name: golangci-lint
         run: make lint
 
-      - name: go test -race
-        run: make test
+      - name: go test
+        run: |
+          set -euo pipefail
+          # Race (TSAN) needs 48-bit VMA. The Pi act_runner Docker jobs often
+          # report 47-bit and abort with "unsupported VMA range". Probe first.
+          if go test -race -c -o /tmp/postkeep-race-probe ./internal/migrate                >/tmp/race-build.log 2>&1              && /tmp/postkeep-race-probe -test.run='^$'                >/tmp/race-run.log 2>&1; then
+            make test
+          else
+            echo "::warning::go test -race unsupported on this runner (TSAN VMA); falling back to go test without -race"
+            tail -n 20 /tmp/race-run.log /tmp/race-build.log 2>/dev/null || true
+            make test-norace
+          fi
 
       - name: Install govulncheck
         run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"

@@ -6,7 +6,7 @@ BIN_DIR := bin
 BINARY := $(BIN_DIR)/postkeepd
 
 .PHONY: all build test run generate ui lint \
-	fmt-check vet vuln generate-check check ci \
+	fmt-check vet vuln generate-check check ci test-norace \
 	build-linux-amd64 build-linux-arm64 release-snapshot clean help
 
 all: build
@@ -17,6 +17,9 @@ build:
 
 test:
 	$(GO) test -race ./...
+
+test-norace:
+	$(GO) test ./...
 
 run: build
 	./$(BINARY) -config postkeepd.example.yaml
@@ -74,6 +77,7 @@ help:
 	@printf '%s\n' \
 		'build              build bin/postkeepd (CGO_ENABLED=0 by default)' \
 		'test               go test -race ./...' \
+		'test-norace         go test ./... (no race detector)' \
 		'run                build and run postkeepd' \
 		'generate           go tool sqlc generate (skips until queries exist)' \
 		'ui                 pnpm install && build in ui/web → ui/web/dist' \
