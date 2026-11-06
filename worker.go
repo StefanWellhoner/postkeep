@@ -49,6 +49,16 @@ func Register[T any](c *Client, kind string, fn func(ctx context.Context, args T
 	return nil
 }
 
+// Permanent wraps err so the job attempt fails without retrying, even when
+// attempts remain. errors.Is and errors.As still see err. Permanent(nil)
+// returns nil.
+func Permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+	return permanent{err}
+}
+
 // permanent marks an error that must not be retried.
 type permanent struct{ err error }
 
