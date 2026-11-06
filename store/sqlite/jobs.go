@@ -337,9 +337,12 @@ func (s *session) ListAttempts(ctx context.Context, jobID int64) ([]store.Attemp
 }
 
 // RescueExpired implements store.JobStore. Running jobs whose lease expired at
-// or before now get a "lease expired" attempt recorded and return to pending,
-// claimable immediately. Callers invoke it periodically; the driver runs no
-// background goroutine.
+// or before now get a "lease expired" attempt recorded. When Attempt is still
+// below MaxAttempts the job returns to pending, claimable immediately (no
+// backoff). When Attempt >= MaxAttempts it is finished as failed — the same
+// terminal path FailJob uses on a final handler failure. The returned count
+// includes both reclaimed and failed jobs. Callers invoke it periodically;
+// the driver runs no background goroutine.
 func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, error) {
 	var n int64
 	err := s.write(ctx, func(q *Queries, wake *bool) error {
@@ -356,6 +359,17 @@ func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, erro
 				Error:      leaseExpiredError,
 			}); err != nil {
 				return mapErr(fmt.Sprintf("rescue expired: job %d: record attempt", j.ID), err)
+			}
+			if j.Attempt >= j.MaxAttempts {
+				if _, err := q.FinishJob(ctx, FinishJobParams{
+					State:     string(store.JobStateFailed),
+					LastError: leaseExpiredError,
+					Now:       toNanos(s.now()),
+					ID:        j.ID,
+				}); err != nil {
+					return mapErr(fmt.Sprintf("rescue expired: job %d: fail at max attempts", j.ID), err)
+				}
+				continue
 			}
 			if _, err := q.RetryJob(ctx, RetryJobParams{
 				ScheduledAt: toNanos(now),

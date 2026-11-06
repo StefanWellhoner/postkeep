@@ -507,6 +507,40 @@ func TestRescueExpiredLease(t *testing.T) {
 	}
 }
 
+func TestRescueExpiredLeaseAtMaxAttempts(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	j, err := db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", Args: []byte(`{}`), MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dead worker holds the only attempt under a tiny lease.
+	if _, err := db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "dead", Lease: time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	var ran atomic.Int32
+	c := newClient(t, db, postkeep.Options{Queues: []string{"q"}, RescueInterval: 5 * time.Millisecond})
+	_ = postkeep.Register(c, "k", func(context.Context, args) error {
+		ran.Add(1)
+		return nil
+	})
+	start(t, c)
+	j = waitState(t, db, j.ID, store.JobStateFailed)
+	if j.LastError != "lease expired" {
+		t.Fatalf("LastError = %q, want %q", j.LastError, "lease expired")
+	}
+	if ran.Load() != 0 {
+		t.Fatal("handler ran after max-attempt rescue fail")
+	}
+	atts, err := db.ListAttempts(ctx, j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(atts) != 1 || atts[0].Error != "lease expired" {
+		t.Fatalf("attempts = %+v", atts)
+	}
+}
+
 func TestScheduledJobRunsAfterDue(t *testing.T) {
 	db := openDB(t)
 	c := newClient(t, db, postkeep.Options{})
