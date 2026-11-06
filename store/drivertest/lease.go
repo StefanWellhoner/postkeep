@@ -13,6 +13,7 @@ var leaseCases = []testCase{
 	{"ExtendByOwner", testLeaseExtend},
 	{"ExtendByOtherWorkerConflicts", testLeaseExtendConflict},
 	{"RescueExpired", testLeaseRescue},
+	{"RescueExpiredAtMaxAttempts", testLeaseRescueAtMaxAttempts},
 	{"RescueSkipsLiveLeases", testLeaseRescueSkipsLive},
 }
 
@@ -72,6 +73,13 @@ func testLeaseRescue(t *testing.T, s store.Store) {
 	if r.LeaseOwner != "" || r.LeaseExpiresAt != nil {
 		t.Fatalf("rescued job still leased: %+v", r)
 	}
+	if r.LastError != "lease expired" {
+		t.Fatalf("LastError = %q, want %q", r.LastError, "lease expired")
+	}
+	as := must(s.ListAttempts(ctx(t), j.ID)).get(t)
+	if len(as) != 1 || as[0].Error != "lease expired" || as[0].Number != j.Attempt {
+		t.Fatalf("attempts = %+v, want one lease expired at number %d", as, j.Attempt)
+	}
 	// The dead worker can no longer extend or finish it.
 	_, err := s.ExtendLease(ctx(t), store.ExtendLeaseOpts{JobID: j.ID, WorkerID: "w1", Lease: time.Minute})
 	wantErr(t, err, store.ErrConflict)
@@ -86,6 +94,39 @@ func testLeaseRescue(t *testing.T, s store.Store) {
 	// Nothing left to rescue at the same instant once re-leased.
 	if n := must(s.RescueExpired(ctx(t), time.Now())).get(t); n != 0 {
 		t.Fatalf("RescueExpired after reclaim = %d, want 0", n)
+	}
+}
+
+func testLeaseRescueAtMaxAttempts(t *testing.T, s store.Store) {
+	// MaxAttempts 1: the claim bumps Attempt to 1, so rescue must fail the job
+	// (not reclaim). RescueExpired's count still includes failed jobs.
+	j := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q", Kind: "deliver", Args: []byte(`{}`), MaxAttempts: 1})).get(t)
+	claimed := claimOne(t, s, "q", "w1", 20*time.Millisecond)
+	if claimed.ID != j.ID || claimed.Attempt != 1 {
+		t.Fatalf("claimed = %+v, want job %d attempt 1", claimed, j.ID)
+	}
+	time.Sleep(time.Until(*claimed.LeaseExpiresAt) + 10*time.Millisecond)
+
+	n := must(s.RescueExpired(ctx(t), time.Now())).get(t)
+	if n != 1 {
+		t.Fatalf("RescueExpired = %d, want 1 (failed-at-max counts)", n)
+	}
+	r := must(s.GetJob(ctx(t), j.ID)).get(t)
+	wantState(t, r, store.JobStateFailed)
+	if r.LeaseOwner != "" || r.LeaseExpiresAt != nil {
+		t.Fatalf("failed rescue still leased: %+v", r)
+	}
+	if r.LastError != "lease expired" {
+		t.Fatalf("LastError = %q, want %q", r.LastError, "lease expired")
+	}
+	as := must(s.ListAttempts(ctx(t), j.ID)).get(t)
+	if len(as) != 1 || as[0].Error != "lease expired" || as[0].Number != 1 {
+		t.Fatalf("attempts = %+v, want one lease expired at number 1", as)
+	}
+	// Not reclaimable: nothing pending on the queue.
+	claimNone(t, s, "q")
+	if n := must(s.RescueExpired(ctx(t), time.Now())).get(t); n != 0 {
+		t.Fatalf("RescueExpired after fail = %d, want 0", n)
 	}
 }
 
