@@ -1,0 +1,84 @@
+# Postkeep CI checks (PK-70). Image build/push stays in PK-46.
+# Runner: single act_runner on Pi 5 (arm64, ubuntu-latest). Keep lean.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Cap Go package parallelism to reduce peak RAM on the Pi during -race tests.
+  GOFLAGS: -p=2
+  GOLANGCI_LINT_VERSION: v2.15.0
+  GOVULNCHECK_VERSION: v1.9.0
+
+jobs:
+  go:
+    name: Go checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt
+        run: make fmt-check
+
+      - name: go vet
+        run: make vet
+
+      - name: Install golangci-lint
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64|amd64) asset_arch=amd64 ;;
+            aarch64|arm64) asset_arch=arm64 ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          ver="${GOLANGCI_LINT_VERSION#v}"
+          url="https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}/golangci-lint-${ver}-linux-${asset_arch}.tar.gz"
+          curl -sSfL "$url" | tar -xz -C /tmp
+          mkdir -p "$HOME/bin"
+          install -m 755 "/tmp/golangci-lint-${ver}-linux-${asset_arch}/golangci-lint" "$HOME/bin/golangci-lint"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/golangci-lint" version
+
+      - name: golangci-lint
+        run: make lint
+
+      - name: go test -race
+        run: make test
+
+      - name: Install govulncheck
+        run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+
+      - name: govulncheck
+        run: make vuln
+
+      - name: sqlc generate drift
+        run: make generate-check
+
+  dco:
+    name: DCO
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check Signed-off-by
+        run: bash scripts/check-dco.sh
