@@ -130,6 +130,34 @@ func TestLoadConfig(t *testing.T) {
 		{name: "rule missing source", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - name: r1\n      kind: k\n", wantErr: "routing rule r1: source is required"},
 		{name: "rule missing kind", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - source: webhook\n", wantErr: "routing rule #0: kind is required"},
 		{name: "rule negative max_attempts", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - source: webhook\n      kind: k\n      max_attempts: -1\n", wantErr: "max_attempts"},
+		{
+			name: "targets",
+			file: "c.yaml",
+			body: "webhook:\n  endpoints:\n    - name: a\n" +
+				"targets:\n  - name: sink\n    url: https://sink.example.com/x\n    method: put\n    timeout: 5s\n    max_response_bytes: 10\n    headers:\n      X-Token: t\n" +
+				"  - name: lab\n    url: http://192.168.1.20:8080/hook\n    allow_private_networks: true\n" +
+				"routing:\n  rules:\n    - source: webhook\n      kind: forward.sink\n",
+			check: func(t *testing.T, c Config) {
+				if len(c.Targets) != 2 {
+					t.Fatalf("targets: %+v", c.Targets)
+				}
+				s := c.Targets[0].Target()
+				if s.Name != "sink" || s.Method != "put" || s.Timeout != 5*time.Second || s.MaxResponseBytes != 10 ||
+					s.Headers["x-token"] != "t" || s.AllowPrivateNetworks {
+					t.Fatalf("sink: %+v", s)
+				}
+				if !c.Targets[1].AllowPrivateNetworks {
+					t.Fatalf("lab: %+v", c.Targets[1])
+				}
+			},
+		},
+		{name: "target relative url", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: /hook\n", wantErr: "absolute http or https"},
+		{name: "target ftp url", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: ftp://h/x\n", wantErr: "absolute http or https"},
+		{name: "target private ip without opt-in", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: http://10.0.0.1/x\n", wantErr: "allow_private_networks"},
+		{name: "target hop-by-hop header", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: https://h.example/x\n    headers:\n      Connection: close\n", wantErr: "hop-by-hop"},
+		{name: "target duplicate name", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: https://h.example/x\n  - name: x\n    url: https://h.example/y\n", wantErr: "duplicate target"},
+		{name: "target timeout above lease", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: https://h.example/x\n    timeout: 10m\n", wantErr: "below the job lease"},
+		{name: "rule forwards to unknown target", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - source: webhook\n      kind: forward.nope\n", wantErr: "no configured target"},
 		{name: "zero endpoints refused", file: "c.yaml", body: "listen: :1\n", wantErr: "no webhook endpoints"},
 		{name: "empty endpoint list refused", file: "c.yaml", body: "webhook:\n  endpoints: []\n", wantErr: "no webhook endpoints"},
 		{name: "duplicate names", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\n    - name: a\n", wantErr: "duplicate endpoint"},
@@ -183,5 +211,8 @@ func TestExampleConfigLoads(t *testing.T) {
 	}
 	if len(c.Routing.Rules) != 2 {
 		t.Fatalf("rules: %+v", c.Routing.Rules)
+	}
+	if len(c.Targets) != 1 || c.Targets[0].Name != "ci-hook" || c.Targets[0].AllowPrivateNetworks {
+		t.Fatalf("targets: %+v", c.Targets)
 	}
 }

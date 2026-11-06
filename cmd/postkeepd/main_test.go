@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -294,4 +295,79 @@ func TestPostkeepdZeroRulesStoresWithoutJobs(t *testing.T) {
 	if err != nil || len(js) != 0 {
 		t.Fatalf("jobs: %v %+v", err, js)
 	}
+}
+
+// PK-34: postkeepd runs the HTTP forwarding worker in-process. A routed
+// webhook reaches the configured target with its original body and the
+// configured headers only; the inbound Authorization/Cookie never do.
+func TestPostkeepdForwardsToHTTPTarget(t *testing.T) {
+	type seen struct {
+		body string
+		hdr  http.Header
+	}
+	got := make(chan seen, 1)
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- seen{string(b), r.Header.Clone()}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer sink.Close()
+
+	base, dbPath, stop := startServerWith(t, "    - name: open\n",
+		fmt.Sprintf("targets:\n  - name: sink\n    url: %q\n    allow_private_networks: true\n    headers:\n      X-Sink-Token: configured\n", sink.URL+"/hook")+
+			"routing:\n  rules:\n    - source: webhook\n      endpoint: open\n      kind: forward.sink\n      max_attempts: 1\n")
+
+	body := `{"hello":"target"}`
+	req, _ := http.NewRequest(http.MethodPost, base+"/in/open", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer inbound-secret")
+	req.Header.Set("Cookie", "s=inbound-secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+
+	var s seen
+	select {
+	case s = <-got:
+	case <-time.After(10 * time.Second):
+		t.Fatal("target never received the forwarded event")
+	}
+	if s.body != body || s.hdr.Get("X-Sink-Token") != "configured" ||
+		s.hdr.Get("Authorization") != "" || s.hdr.Get("Cookie") != "" {
+		t.Fatalf("target saw body %q headers %v", s.body, s.hdr)
+	}
+
+	// The job completes once the 2xx is recorded.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if done := jobCompleted(t, dbPath); done || time.Now().After(deadline) {
+			if !done {
+				t.Fatal("forward job not completed")
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// jobCompleted reports whether the single forward.sink job is completed.
+func jobCompleted(t *testing.T, dbPath string) bool {
+	t.Helper()
+	db, err := sqlite.OpenDB(context.Background(), dbPath, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	js, err := db.ListJobs(context.Background(), store.ListJobsOpts{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(js) == 1 && js[0].Kind == "forward.sink" && js[0].State == store.JobStateCompleted
 }

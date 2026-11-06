@@ -4,8 +4,10 @@
 // embedders use: it opens a SQLite store, builds a Client, registers the
 // webhook Source and serves it on one HTTP listener until SIGINT/SIGTERM,
 // then stops gracefully. Routing rules from the config (routing.rules) are
-// added with AddRule before Start. Configuration comes from a file read with Viper
-// (see postkeepd.example.yaml); there is no UI or forwarding worker yet.
+// added with AddRule before Start, and every configured HTTP target (targets)
+// gets a built-in forwarding worker under kind "forward.<name>" (PK-34).
+// Configuration comes from a file read with Viper (see
+// postkeepd.example.yaml); there is no UI yet.
 package main
 
 import (
@@ -15,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -22,6 +25,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/forward"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
 )
@@ -63,6 +67,25 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	client, err := postkeep.New(db, postkeep.Options{Logger: log})
 	if err != nil {
 		return err
+	}
+	for _, tc := range cfg.Targets {
+		f, err := forward.New(tc.Target(), log)
+		if err != nil {
+			return fmt.Errorf("postkeepd: %w", err)
+		}
+		if err := forward.Register(client, f, nil); err != nil {
+			return fmt.Errorf("postkeepd: target %q: %w", tc.Name, err)
+		}
+		t := f.Target()
+		host := ""
+		if u, err := url.Parse(t.URL); err == nil {
+			host = u.Host // never log the full URL: its query may hold a secret
+		}
+		log.Info().Str("target", t.Name).Str("kind", f.Kind()).Str("method", t.Method).Str("host", host).
+			Dur("timeout", t.Timeout).Bool("allow_private_networks", t.AllowPrivateNetworks).Msg("http target registered")
+		if t.AllowPrivateNetworks {
+			log.Warn().Str("target", t.Name).Msg("http target may reach private networks (allow_private_networks)")
+		}
 	}
 	for _, r := range cfg.Routing.Rules {
 		if err := client.AddRule(r.Rule()); err != nil {

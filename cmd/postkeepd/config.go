@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/viper"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/forward"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 )
 
@@ -20,12 +21,39 @@ const envPrefix = "POSTKEEP"
 // (POSTKEEP_LISTEN, POSTKEEP_DB, POSTKEEP_LOG_LEVEL,
 // POSTKEEP_SHUTDOWN_TIMEOUT, POSTKEEP_WEBHOOK_MAX_BODY_BYTES).
 type Config struct {
-	Listen          string        `mapstructure:"listen"`
-	DB              string        `mapstructure:"db"`
-	LogLevel        string        `mapstructure:"log_level"`
-	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
-	Webhook         WebhookConfig `mapstructure:"webhook"`
-	Routing         RoutingConfig `mapstructure:"routing"`
+	Listen          string         `mapstructure:"listen"`
+	DB              string         `mapstructure:"db"`
+	LogLevel        string         `mapstructure:"log_level"`
+	ShutdownTimeout time.Duration  `mapstructure:"shutdown_timeout"`
+	Webhook         WebhookConfig  `mapstructure:"webhook"`
+	Routing         RoutingConfig  `mapstructure:"routing"`
+	Targets         []TargetConfig `mapstructure:"targets"`
+}
+
+// TargetConfig is one HTTP forwarding target (PK-34). postkeepd registers a
+// built-in worker for it under job kind "forward.<name>"; route events to it
+// with a routing rule using that kind. The URL is fixed operator config and
+// never taken from event data; only the original body and Headers are sent.
+type TargetConfig struct {
+	Name    string            `mapstructure:"name"`
+	URL     string            `mapstructure:"url"`
+	Method  string            `mapstructure:"method"` // POST (default), PUT or PATCH
+	Headers map[string]string `mapstructure:"headers"`
+	// Timeout bounds one attempt; 0 means forward.DefaultTimeout. It must
+	// stay below the job lease (postkeep.DefaultLease).
+	Timeout          time.Duration `mapstructure:"timeout"`
+	MaxResponseBytes int64         `mapstructure:"max_response_bytes"`
+	// AllowPrivateNetworks opts in to loopback/private/link-local
+	// destinations (trusted home-lab targets). Off by default.
+	AllowPrivateNetworks bool `mapstructure:"allow_private_networks"`
+}
+
+// Target converts the config into a forward.Target.
+func (t TargetConfig) Target() forward.Target {
+	return forward.Target{
+		Name: t.Name, URL: t.URL, Method: t.Method, Headers: t.Headers, Timeout: t.Timeout,
+		MaxResponseBytes: t.MaxResponseBytes, AllowPrivateNetworks: t.AllowPrivateNetworks,
+	}
 }
 
 // RoutingConfig holds the routing rules postkeepd adds to its Client at
@@ -120,6 +148,19 @@ func (c Config) validate() error {
 	if _, err := webhook.New(c.webhookConfig()); err != nil {
 		return err
 	}
+	targets := map[string]bool{}
+	for i, t := range c.Targets {
+		if err := t.Target().Validate(); err != nil {
+			return fmt.Errorf("postkeepd: targets[%d]: %w", i, err)
+		}
+		if targets[t.Name] {
+			return fmt.Errorf("postkeepd: targets[%d]: duplicate target name %q", i, t.Name)
+		}
+		if t.Timeout >= postkeep.DefaultLease {
+			return fmt.Errorf("postkeepd: target %s: timeout %s must be below the job lease %s", t.Name, t.Timeout, postkeep.DefaultLease)
+		}
+		targets[t.Name] = true
+	}
 	for i, r := range c.Routing.Rules {
 		id := r.Name
 		if id == "" {
@@ -133,6 +174,9 @@ func (c Config) validate() error {
 		}
 		if r.MaxAttempts < 0 {
 			return fmt.Errorf("postkeepd: routing rule %s: max_attempts must be >= 0", id)
+		}
+		if name, ok := strings.CutPrefix(r.Kind, forward.KindPrefix); ok && !targets[name] {
+			return fmt.Errorf("postkeepd: routing rule %s: kind %s names no configured target %q", id, r.Kind, name)
 		}
 	}
 	return nil

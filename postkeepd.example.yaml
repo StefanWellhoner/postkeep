@@ -41,3 +41,29 @@ routing:
         ":method": POST
         ":path": /in/open-demo
       kind: demo.received
+    # Forward to an HTTP target (see targets below): use kind "forward.<name>".
+    # - name: github-push-to-ci
+    #   source: webhook
+    #   endpoint: github
+    #   headers:
+    #     X-GitHub-Event: push
+    #   kind: forward.ci-hook
+    #   max_attempts: 5
+
+# HTTP forwarding targets (PK-34). Each gets a built-in worker under job kind
+# "forward.<name>". The URL is fixed operator config, never taken from the
+# event. Only the event's original body plus the headers listed here are
+# sent; inbound Authorization, Cookie, proxy and hop-by-hop headers never are.
+# Redirects are refused (counted as a failed attempt, then retried).
+targets:
+  - name: ci-hook
+    url: "https://ci.example.com/hooks/postkeep"  # absolute http(s) only
+    method: POST                                   # POST (default), PUT or PATCH
+    timeout: "30s"                                 # per attempt; below the 5m job lease
+    max_response_bytes: 65536                      # response kept for the attempt
+    headers:
+      Content-Type: "application/json"
+      Authorization: "Bearer change-me"
+    # Loopback/private/link-local destinations are refused unless you opt in
+    # (checked on the resolved IP at connect time):
+    allow_private_networks: false
