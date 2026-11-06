@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -96,8 +97,13 @@ func New(t Target, log zerolog.Logger) (*Forwarder, error) {
 	return f, nil
 }
 
-// Target returns the normalized Target (defaults applied).
-func (f *Forwarder) Target() Target { return f.t }
+// Target returns a copy of the normalized Target (defaults applied). Its
+// Headers map is a fresh clone: changing it never affects f.
+func (f *Forwarder) Target() Target {
+	t := f.t
+	t.Headers = maps.Clone(f.t.Headers)
+	return t
+}
 
 // Kind is the job kind this Forwarder handles.
 func (f *Forwarder) Kind() string { return f.t.Kind() }
