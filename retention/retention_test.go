@@ -184,7 +184,9 @@ func TestRunRepeatsOnInterval(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	cancel()
-	<-done
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
 	if fs.calls() < 3 {
 		t.Fatalf("calls = %d, want >= 3", fs.calls())
 	}

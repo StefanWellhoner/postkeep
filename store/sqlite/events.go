@@ -10,9 +10,9 @@ import (
 
 // InsertEvent implements store.EventStore.
 func (s *session) InsertEvent(ctx context.Context, e store.NewEvent) (store.Event, error) {
-	if max := s.c.opts.MaxBodyBytes; max > 0 && int64(len(e.Body)) > max {
+	if limit := s.c.opts.MaxBodyBytes; limit > 0 && int64(len(e.Body)) > limit {
 		return store.Event{}, fmt.Errorf("sqlite: insert event: body is %d bytes, cap is %d: %w",
-			len(e.Body), max, store.ErrBodyTooLarge)
+			len(e.Body), limit, store.ErrBodyTooLarge)
 	}
 	headers, err := encodeHeaders(e.Headers)
 	if err != nil {

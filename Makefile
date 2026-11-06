@@ -6,6 +6,7 @@ BIN_DIR := bin
 BINARY := $(BIN_DIR)/postkeepd
 
 .PHONY: all build test run generate ui lint \
+	fmt-check vet vuln generate-check check ci test-norace \
 	build-linux-amd64 build-linux-arm64 release-snapshot clean help
 
 all: build
@@ -16,6 +17,9 @@ build:
 
 test:
 	$(GO) test -race ./...
+
+test-norace:
+	$(GO) test ./...
 
 run: build
 	./$(BINARY) -config postkeepd.example.yaml
@@ -34,6 +38,24 @@ ui:
 lint:
 	@command -v golangci-lint >/dev/null || { echo "golangci-lint not found"; exit 1; }
 	golangci-lint run ./...
+
+fmt-check:
+	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "$$out"; exit 1; fi
+
+vet:
+	$(GO) vet ./...
+
+vuln:
+	@command -v govulncheck >/dev/null || { echo "govulncheck not found; install: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0"; exit 1; }
+	govulncheck ./...
+
+# Fail if sqlc output drifts from committed generated Go (PK-70).
+generate-check: generate
+	@git diff --exit-code -- store/sqlite/
+
+# Local equivalent of the Gitea Actions Go job (PK-70).
+check: fmt-check vet lint test vuln generate-check
+ci: check
 
 build-linux-amd64:
 	mkdir -p $(BIN_DIR)
@@ -55,10 +77,16 @@ help:
 	@printf '%s\n' \
 		'build              build bin/postkeepd (CGO_ENABLED=0 by default)' \
 		'test               go test -race ./...' \
+		'test-norace         go test ./... (no race detector)' \
 		'run                build and run postkeepd' \
 		'generate           go tool sqlc generate (skips until queries exist)' \
 		'ui                 pnpm install && build in ui/web → ui/web/dist' \
 		'lint               golangci-lint run ./...' \
+		'fmt-check          fail if gofmt -l is non-empty' \
+		'vet                go vet ./...' \
+		'vuln               govulncheck ./...' \
+		'generate-check     make generate and fail on store/sqlite drift' \
+		'check / ci         fmt-check vet lint test vuln generate-check' \
 		'build-linux-amd64  cross-build linux/amd64' \
 		'build-linux-arm64  cross-build linux/arm64' \
 		'release-snapshot   goreleaser --snapshot (needs config)' \

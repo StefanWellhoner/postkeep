@@ -288,8 +288,8 @@ func TestStopWaitsForRunningHandler(t *testing.T) {
 	stopped := make(chan error)
 	go func() { stopped <- c.Stop(context.Background()) }()
 	select {
-	case <-stopped:
-		t.Fatal("Stop returned while handler running")
+	case err := <-stopped:
+		t.Fatalf("Stop returned while handler running: %v", err)
 	case <-time.After(30 * time.Millisecond):
 	}
 	close(release)

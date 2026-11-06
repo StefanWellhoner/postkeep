@@ -20,7 +20,7 @@ git commit -s -m "Describe your change"
 
 Forgot to sign off? Fix the last commit with `git commit --amend -s --no-edit`, or several commits with `git rebase --signoff <base>`, then push your branch again.
 
-Pull requests with unsigned commits can't be merged. CI enforces this (see the DCO check ticket).
+Pull requests with unsigned commits can't be merged. The DCO job in `.gitea/workflows/ci.yml` enforces this on every pull request.
 
 ## Clean room
 
@@ -52,7 +52,7 @@ When you change SQL under `store/sqlite/queries/`, regenerate before committing:
 make generate
 ```
 
-That runs `sqlc generate` in `store/sqlite` (skipped until query files exist).
+That runs `sqlc generate` in `store/sqlite` (skipped until query files exist). CI fails if generated Go under `store/sqlite/` drifts (`make generate-check`).
 
 ### UI (`make ui`)
 
@@ -62,10 +62,29 @@ Node/pnpm is only needed if you change the React UI under `ui/web`:
 make ui
 ```
 
-That runs `pnpm install --frozen-lockfile` and `pnpm run build` in `ui/web`, writing to `ui/web/dist`. Commit the rebuilt dist with your UI change.
+That runs `pnpm install --frozen-lockfile` and `pnpm run build` in `ui/web`, writing to `ui/web/dist`. Commit the rebuilt dist with your UI change. The UI workflow (`.gitea/workflows/ui.yml`) runs only when `ui/web/**` changes and checks that the committed dist matches a fresh build.
+
+### CI checks locally
+
+To run the same Go hygiene checks as Gitea Actions (PK-70):
+
+```sh
+make check   # or: make ci
+```
+
+That runs `fmt-check`, `vet`, `lint` (needs `golangci-lint` v2.15+ on your PATH), `test` (`go test -race ./...`), `vuln` (needs `govulncheck`), and `generate-check`. On the Pi act_runner, CI probes race first and falls back to `make test-norace` when ThreadSanitizer rejects the host VMA range (common with 47-bit ARM64 Docker).
+
+Install helpers:
+
+```sh
+# golangci-lint (pick the asset for your OS/arch)
+# https://github.com/golangci/golangci-lint/releases/tag/v2.15.0
+go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+```
 
 ## Pull requests
 
 - Keep pull requests small and focused, ideally one ticket per branch.
 - Include tests for behaviour changes.
-- Make sure `go vet` and `go test ./...` pass before opening the pull request.
+- Run `make check` (or at least `go vet` and `go test -race ./...`) before opening the pull request.
+- Every commit must be DCO-signed (`git commit -s`).
