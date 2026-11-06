@@ -42,7 +42,9 @@ type JobStore interface {
 	// ListAttempts returns attempts for jobID, oldest-first (timeline order).
 	ListAttempts(ctx context.Context, jobID int64) ([]Attempt, error)
 
-	// RescueExpired reclaims jobs whose lease has expired: returns them to
-	// JobStatePending (ready to claim again) and returns how many were rescued.
+	// RescueExpired reclaims jobs whose lease has expired. Jobs still under
+	// MaxAttempts return to JobStatePending (claimable immediately); jobs at
+	// MaxAttempts become JobStateFailed with last_error "lease expired". The
+	// returned count includes both reclaimed and failed jobs.
 	RescueExpired(ctx context.Context, now time.Time) (int64, error)
 }
