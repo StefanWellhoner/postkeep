@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -221,6 +222,30 @@ func TestPermanentFailures(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Fatal("handler ran with bad args")
+	}
+}
+
+func TestPermanentErrorSkipsRetries(t *testing.T) {
+	if postkeep.Permanent(nil) != nil {
+		t.Fatal("Permanent(nil) != nil")
+	}
+	sentinel := errors.New("bad target")
+	if !errors.Is(postkeep.Permanent(fmt.Errorf("wrap: %w", sentinel)), sentinel) {
+		t.Fatal("Permanent hides the wrapped error")
+	}
+
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	var calls atomic.Int32
+	_ = postkeep.Register(c, "perm", func(context.Context, args) error {
+		calls.Add(1)
+		return postkeep.Permanent(sentinel)
+	})
+	start(t, c)
+	j, _ := c.Enqueue(context.Background(), "perm", args{}, postkeep.EnqueueOpts{MaxAttempts: 5})
+	j = waitState(t, db, j.ID, store.JobStateFailed)
+	if calls.Load() != 1 || j.Attempt != 1 || j.LastError != "bad target" {
+		t.Fatalf("calls = %d, job = %+v", calls.Load(), j)
 	}
 }
 

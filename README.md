@@ -54,6 +54,8 @@ An endpoint without a `secret` is open: anyone who can reach it can store events
 
 Routing rules come from config under `routing.rules` (see the example). Each rule needs a `source` (`webhook`) and a job `kind`, and can narrow by `endpoint` and exact `headers` (including `:path` / `:method`); `queue` defaults to `default`. Every matching rule enqueues one job, linked to the event, in the same transaction that stores it. With no rules, events are still stored and no jobs are enqueued.
 
+HTTP forwarding targets come from config under `targets` (see the example). Each target gets a built-in worker in `postkeepd` under job kind `forward.<name>`, so a routing rule with that `kind` forwards matching events. The target URL is fixed operator config (absolute `http`/`https` only, checked at startup), never taken from the event. Only the original body bytes and the headers configured on the target are sent; inbound `Authorization`, `Cookie`, proxy and hop-by-hop headers never are. A 2xx completes the job; redirects are refused and, like any other status or network error, retried with backoff until `max_attempts`. Loopback, private and link-local destinations are refused (checked on the resolved IP at connect time) unless the target sets `allow_private_networks: true`. Embedders can use the same worker through the `forward` package.
+
 ## Developing
 
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).
