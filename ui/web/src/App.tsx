@@ -40,7 +40,7 @@ function App() {
       <div className="app">
         <SideNav
           title="Postkeep"
-          subtitle="postkeepd · pi-5.local"
+          subtitle="pi-5.local"
           sections={navigation}
           footerLinks={[{ label: "Settings", to: "/settings" }]}
           meta="v0.4.0 · build 3f2a9c1"
