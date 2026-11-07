@@ -1,15 +1,7 @@
 export type ToastColor =
-  | "neutral"
-  | "info"
-  | "accent"
-  | "warning"
-  | "success"
-  | "danger";
+  "neutral" | "info" | "accent" | "warning" | "success" | "danger";
 
-export type ToastProps = Omit<
-  React.ComponentPropsWithRef<"div">,
-  "title"
-> & {
+export type ToastProps = Omit<React.ComponentPropsWithRef<"div">, "title"> & {
   title: React.ReactNode;
   color?: ToastColor;
   action?: React.ReactNode;
@@ -26,8 +18,7 @@ export type ToastPosition =
   | "right";
 
 export type ToastAction =
-  | React.ReactNode
-  | ((dismiss: () => void) => React.ReactNode);
+  React.ReactNode | ((dismiss: () => void) => React.ReactNode);
 
 export type PushToastInput = {
   title: React.ReactNode;

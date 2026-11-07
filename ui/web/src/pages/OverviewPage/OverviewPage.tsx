@@ -7,47 +7,30 @@ function OverviewPage() {
     <Page
       title="Overview"
       breadcrumb={[{ label: "Postkeep", href: "/" }]}
-      aside={<StatusBadge color="success">Live</StatusBadge>}
+      aside={<StatusBadge color="warning">Provisional</StatusBadge>}
     >
       <p>
-        Live counts across the retained event log. Events are kept for 7 days
-        (fixed).
+        Mock counts across the retained event log. Events are kept for 7 days
+        (fixed). No live data is connected.
       </p>
       <Flex direction="column" gap="medium">
         <Flex direction="row" justify="stretch" width="100%" gap="medium" wrap>
-          <StatsCard
-            title="Events"
-            value={120065474574574754}
-            change={120}
-            onView={() => { }}
-          />
-          <StatsCard
-            title="Failed jobs"
-            value={123}
-            change={120}
-            onView={() => { }}
-          />
-          <StatsCard
-            title="Running jobs"
-            value={456}
-            change={120}
-            onView={() => { }}
-          />
-          <StatsCard
-            title="Queues"
-            value={789}
-            change={120}
-            onView={() => { }}
-          />
+          <StatsCard title="Events · 24h" value={1284} />
+          <StatsCard title="Failed jobs" value={123} />
+          <StatsCard title="Running jobs" value={456} />
+          <StatsCard title="Queues" value={789} />
         </Flex>
-        <Card title={<Flex direction="row" justify="between" width="100%">
-          <h3>Jobs by state</h3>
-         <StatusBadge color="success">Live</StatusBadge>
-        </Flex>} 
-        size="small"></Card>
+        <Card
+          title="Jobs by state"
+          actions={<StatusBadge color="warning">Provisional</StatusBadge>}
+          size="small"
+        >
+          <p>
+            Mock preview. Job state data will be connected in a later slice.
+          </p>
+        </Card>
       </Flex>
     </Page>
   );
 }
-
 export default OverviewPage;

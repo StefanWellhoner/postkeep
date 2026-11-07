@@ -10,7 +10,7 @@ export type SideNavSection = {
   items: SideNavItem[];
 };
 
-export type SideNavProps = React.ComponentPropsWithRef<"nav"> & {
+export type SideNavProps = Omit<React.ComponentPropsWithRef<"nav">, "title"> & {
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   sections: SideNavSection[];

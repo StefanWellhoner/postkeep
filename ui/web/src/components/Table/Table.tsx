@@ -59,25 +59,17 @@ export function Table({
 
 export function TableHeader({ className, ...props }: TableHeaderProps) {
   return (
-    <thead
-      {...props}
-      className={classNames("table__header", className)}
-    />
+    <thead {...props} className={classNames("table__header", className)} />
   );
 }
 
 export function TableBody({ className, ...props }: TableBodyProps) {
-  return (
-    <tbody {...props} className={classNames("table__body", className)} />
-  );
+  return <tbody {...props} className={classNames("table__body", className)} />;
 }
 
 export function TableFooter({ className, ...props }: TableFooterProps) {
   return (
-    <tfoot
-      {...props}
-      className={classNames("table__footer", className)}
-    />
+    <tfoot {...props} className={classNames("table__footer", className)} />
   );
 }
 

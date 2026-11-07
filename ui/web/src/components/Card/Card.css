@@ -45,3 +45,11 @@
   font-weight: 600;
   line-height: 1.25;
 }
+
+.card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}

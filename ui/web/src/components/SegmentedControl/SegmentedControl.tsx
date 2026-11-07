@@ -15,12 +15,7 @@ function warnOnce(message: string) {
   console.warn(message);
 }
 
-function nextIndex(
-  key: string,
-  index: number,
-  count: number,
-  rtl: boolean,
-) {
+function nextIndex(key: string, index: number, count: number, rtl: boolean) {
   const forwardKey = rtl ? "ArrowLeft" : "ArrowRight";
   const backwardKey = rtl ? "ArrowRight" : "ArrowLeft";
 

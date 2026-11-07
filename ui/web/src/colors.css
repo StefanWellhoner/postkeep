@@ -1,9 +1,16 @@
 :root,
 :root[data-theme="light"] {
-  color-scheme: light dark;
+  color-scheme: light;
 
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --color-brand-amber: #ea9d34;
+  --color-sidebar: #f2e9e1;
+  --color-warning-text: #464261;
+  --color-warning-bg: rgb(234 157 52 / 0.14);
+  --color-warning-border: rgb(234 157 52 / 0.45);
+  --color-scrim: rgb(70 66 97 / 0.4);
   --color-text: #575279;
-  --color-text-muted: #6e6a86;
+  --color-text-muted: #797593;
 
   --color-canvas: #faf4ed;
   --color-surface: #fffaf3;
@@ -23,22 +30,22 @@
   --color-secondary: #286983;
   --color-secondary-border: #907aa9;
 
-  --color-danger: #9a4d64;
+  --color-danger: #b4637a;
   --color-danger-hover: #7f3d52;
   --color-danger-active: #663244;
   --color-on-danger: #faf4ed;
 
-  --color-warning: #b42318;
+  --color-warning: #ea9d34;
   --color-warning-hover: #912018;
   --color-warning-active: #7a271a;
   --color-on-warning: #faf4ed;
 
-  --color-info: #1d4ed8;
+  --color-info: #907aa9;
   --color-info-hover: #1e40af;
   --color-info-active: #1e3a8a;
   --color-on-info: #faf4ed;
 
-  --color-success: #0f766e;
+  --color-success: #286983;
   --color-success-hover: #115e59;
   --color-success-active: #042f2e;
   --color-on-success: #faf4ed;
@@ -46,28 +53,35 @@
   --color-shimmer: rgb(255 250 243 / 0.72);
   --color-shadow: rgba(0, 0, 0, 0.05);
 
-  --color-inverse: #191724;
-  --color-on-inverse: #e0def4;
+  --color-inverse: #464261;
+  --color-on-inverse: #fffaf3;
   --color-on-inverse-muted: #908caa;
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-brand-amber: #f6c177;
+  --color-sidebar: #1f1d2e;
+  --color-warning-text: #f6c177;
+  --color-warning-bg: rgb(246 193 119 / 0.14);
+  --color-warning-border: rgb(246 193 119 / 0.45);
+  --color-scrim: rgb(25 23 36 / 0.65);
   --color-text: #e0def4;
   --color-text-muted: #908caa;
 
   --color-canvas: #191724;
   --color-surface: #1f1d2e;
   --color-surface-muted: #26233a;
-  --color-surface-hover: #403d52;
-  --color-surface-active: #524f67;
+  --color-surface-hover: #21202e;
+  --color-surface-active: #26233a;
 
-  --color-border: #524f67;
-  --color-border-accent: #c4a7e7;
+  --color-border: #403d52;
+  --color-border-accent: rgb(156 207 216 / 0.35);
   --color-border-accent-hover: #9ccfd8;
 
-  --color-primary: #c4a7e7;
-  --color-primary-hover: #d4c4f0;
-  --color-primary-active: #b794df;
+  --color-primary: #9ccfd8;
+  --color-primary-hover: #b9dfe5;
+  --color-primary-active: #7ebbc6;
   --color-on-primary: #191724;
 
   --color-secondary: #9ccfd8;
@@ -83,12 +97,12 @@
   --color-warning-active: #f2af52;
   --color-on-warning: #191724;
 
-  --color-info: #93c5fd;
+  --color-info: #c4a7e7;
   --color-info-hover: #bfdbfe;
   --color-info-active: #60a5fa;
   --color-on-info: #191724;
 
-  --color-success: #5eead4;
+  --color-success: #9ccfd8;
   --color-success-hover: #99f6e4;
   --color-success-active: #2dd4bf;
   --color-on-success: #191724;
@@ -96,59 +110,7 @@
   --color-shimmer: rgb(224 222 244 / 0.35);
   --color-shadow: rgba(0, 0, 0, 0.05);
 
-  --color-inverse: #26233a;
-  --color-on-inverse: #e0def4;
+  --color-inverse: #e0def4;
+  --color-on-inverse: #191724;
   --color-on-inverse-muted: #908caa;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --color-text: #e0def4;
-    --color-text-muted: #908caa;
-
-    --color-canvas: #191724;
-    --color-surface: #1f1d2e;
-    --color-surface-muted: #26233a;
-    --color-surface-hover: #403d52;
-    --color-surface-active: #524f67;
-
-    --color-border: #524f67;
-    --color-border-accent: #c4a7e7;
-    --color-border-accent-hover: #9ccfd8;
-
-    --color-primary: #c4a7e7;
-    --color-primary-hover: #d4c4f0;
-    --color-primary-active: #b794df;
-    --color-on-primary: #191724;
-
-    --color-secondary: #9ccfd8;
-    --color-secondary-border: #31748f;
-
-    --color-danger: #eb6f92;
-    --color-danger-hover: #f3a8bf;
-    --color-danger-active: #e45880;
-    --color-on-danger: #191724;
-
-    --color-warning: #f6c177;
-    --color-warning-hover: #f9d39c;
-    --color-warning-active: #f2af52;
-    --color-on-warning: #191724;
-
-    --color-info: #93c5fd;
-    --color-info-hover: #bfdbfe;
-    --color-info-active: #60a5fa;
-    --color-on-info: #191724;
-
-    --color-success: #5eead4;
-    --color-success-hover: #99f6e4;
-    --color-success-active: #2dd4bf;
-    --color-on-success: #191724;
-
-    --color-shimmer: rgb(224 222 244 / 0.35);
-    --color-shadow: rgba(0, 0, 0, 0.05);
-
-    --color-inverse: #26233a;
-    --color-on-inverse: #e0def4;
-    --color-on-inverse-muted: #908caa;
-  }
 }

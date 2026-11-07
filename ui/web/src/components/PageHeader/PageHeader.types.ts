@@ -3,7 +3,10 @@ export type PageHeaderCrumb = {
   href: string;
 };
 
-export type PageHeaderProps = React.ComponentPropsWithRef<"header"> & {
+export type PageHeaderProps = Omit<
+  React.ComponentPropsWithRef<"header">,
+  "title"
+> & {
   title: React.ReactNode;
   breadcrumb?: PageHeaderCrumb[];
   /** Trailing slot for status, actions, or other page chrome. */

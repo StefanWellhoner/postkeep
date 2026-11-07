@@ -3,7 +3,8 @@
   --toast-color: var(--color-on-inverse);
   --toast-muted: var(--color-on-inverse-muted);
   --toast-dot: var(--toast-muted);
-  --toast-shadow: 0 8px 24px color-mix(in srgb, var(--color-inverse) 20%, transparent);
+  --toast-shadow: 0 8px 24px
+    color-mix(in srgb, var(--color-inverse) 20%, transparent);
 
   box-sizing: border-box;
   display: grid;
@@ -34,23 +35,43 @@
 }
 
 .toast--color-info {
-  --toast-dot: color-mix(in srgb, var(--color-info) 70%, var(--color-on-inverse));
+  --toast-dot: color-mix(
+    in srgb,
+    var(--color-info) 70%,
+    var(--color-on-inverse)
+  );
 }
 
 .toast--color-accent {
-  --toast-dot: color-mix(in srgb, var(--color-primary) 70%, var(--color-on-inverse));
+  --toast-dot: color-mix(
+    in srgb,
+    var(--color-primary) 70%,
+    var(--color-on-inverse)
+  );
 }
 
 .toast--color-warning {
-  --toast-dot: color-mix(in srgb, var(--color-warning) 70%, var(--color-on-inverse));
+  --toast-dot: color-mix(
+    in srgb,
+    var(--color-warning) 70%,
+    var(--color-on-inverse)
+  );
 }
 
 .toast--color-success {
-  --toast-dot: color-mix(in srgb, var(--color-success) 70%, var(--color-on-inverse));
+  --toast-dot: color-mix(
+    in srgb,
+    var(--color-success) 70%,
+    var(--color-on-inverse)
+  );
 }
 
 .toast--color-danger {
-  --toast-dot: color-mix(in srgb, var(--color-danger) 70%, var(--color-on-inverse));
+  --toast-dot: color-mix(
+    in srgb,
+    var(--color-danger) 70%,
+    var(--color-on-inverse)
+  );
 }
 
 .toast__dot {

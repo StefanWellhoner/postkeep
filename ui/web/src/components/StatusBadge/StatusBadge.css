@@ -53,17 +53,12 @@
 }
 
 .status-badge--color-warning {
-  --status-badge-background: color-mix(
-    in srgb,
-    var(--color-warning) 14%,
-    var(--color-surface)
-  );
-  --status-badge-border-color: color-mix(
-    in srgb,
-    var(--color-warning) 32%,
-    var(--color-surface)
-  );
-  --status-badge-color: var(--color-warning);
+  --status-badge-background: var(--color-warning-bg);
+  --status-badge-border-color: var(--color-warning-border);
+  --status-badge-color: var(--color-warning-text);
+}
+.status-badge--live .status-badge__dot {
+  background-color: var(--color-primary);
 }
 
 .status-badge--color-success {

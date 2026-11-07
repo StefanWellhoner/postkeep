@@ -5,6 +5,7 @@ import type { CardProps } from "./Card.types";
 
 function Card({
   title,
+  actions,
   size = "medium",
   className,
   children,
@@ -20,10 +21,15 @@ function Card({
       className={classes}
       aria-labelledby={title ? titleId : props["aria-labelledby"]}
     >
-      {title ? (
-        <h2 id={titleId} className="card__title">
-          {title}
-        </h2>
+      {title || actions ? (
+        <div className="card__header">
+          {title ? (
+            <h2 id={titleId} className="card__title">
+              {title}
+            </h2>
+          ) : null}
+          {actions}
+        </div>
       ) : null}
       {children}
     </Element>

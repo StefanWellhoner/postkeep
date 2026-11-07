@@ -73,23 +73,29 @@ function ToastProvider({
     onDismiss?.();
   }, []);
 
-  const arm = useCallback((id: string, time: number) => {
-    const timeoutId = window.setTimeout(() => {
-      dismissToast(id);
-    }, time);
-    timers.set(id, {
-      timeoutId,
-      remaining: time,
-      startedAt: Date.now(),
-    });
-  }, [dismissToast]);
+  const arm = useCallback(
+    (id: string, time: number) => {
+      const timeoutId = window.setTimeout(() => {
+        dismissToast(id);
+      }, time);
+      timers.set(id, {
+        timeoutId,
+        remaining: time,
+        startedAt: Date.now(),
+      });
+    },
+    [dismissToast],
+  );
 
   const pauseToast = useCallback(
     (id: string) => {
       const timer = timers.get(id);
       if (!timer || timer.timeoutId === null) return;
       window.clearTimeout(timer.timeoutId);
-      timer.remaining = Math.max(0, timer.remaining - (Date.now() - timer.startedAt));
+      timer.remaining = Math.max(
+        0,
+        timer.remaining - (Date.now() - timer.startedAt),
+      );
       timer.timeoutId = null;
       if (timer.remaining <= 0) dismissToast(id);
     },
@@ -115,7 +121,9 @@ function ToastProvider({
     (input: PushToastInput) => {
       const id = createToastId();
       const toastDuration =
-        input.duration === undefined ? defaultDuration : finiteDuration(input.duration);
+        input.duration === undefined
+          ? defaultDuration
+          : finiteDuration(input.duration);
       const toast: QueuedToast = {
         id,
         title: input.title,
@@ -184,7 +192,8 @@ function ToastProvider({
                   resumeToast(
                     toast.id,
                     false,
-                    focused instanceof Node && event.currentTarget.contains(focused),
+                    focused instanceof Node &&
+                      event.currentTarget.contains(focused),
                   );
                 }}
                 onFocus={() => pauseToast(toast.id)}

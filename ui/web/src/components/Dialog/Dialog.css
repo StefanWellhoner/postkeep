@@ -2,7 +2,7 @@
   --dialog-background: var(--color-surface);
   --dialog-color: var(--color-text);
   --dialog-border-color: var(--color-border);
-  --dialog-backdrop: rgb(25 23 36 / 0.55);
+  --dialog-backdrop: var(--color-scrim);
   --dialog-max-width: 32rem;
   --dialog-padding: 24px;
   --dialog-gap: 16px;

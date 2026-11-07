@@ -100,7 +100,7 @@
   --text-input-font-size: 18px;
 }
 
-.text-input:has(.text-input__control[aria-invalid='true']) {
+.text-input:has(.text-input__control[aria-invalid="true"]) {
   --text-input-border-color: var(--color-danger-hover);
   --text-input-border-color-hover: var(--color-danger-active);
   --text-input-focus-color: var(--color-danger-hover);

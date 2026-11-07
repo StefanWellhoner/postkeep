@@ -6,6 +6,7 @@ import {
   StatusBadge,
   TextInput,
 } from "../../components";
+import "./SettingsPage.css";
 import { Page } from "../../containers";
 import { useTheme, type ThemePreference } from "../../hooks/useTheme";
 
@@ -16,6 +17,9 @@ function isThemePreference(value: string): value is ThemePreference {
 function SettingsPage() {
   const { preference, setTheme } = useTheme();
   const themeLabelId = useId();
+  const themeHelpId = useId();
+  const retentionId = useId();
+  const retentionHelpId = useId();
 
   return (
     <Page
@@ -24,20 +28,25 @@ function SettingsPage() {
         { label: "Postkeep", href: "/" },
         { label: "Settings", href: "/settings" },
       ]}
-      aside={<StatusBadge color="success">Live</StatusBadge>}
+      aside={<StatusBadge color="warning">Provisional</StatusBadge>}
     >
-      <Flex direction="column" gap="medium">
-        <Card title="General">
+      <p>
+        Browser appearance and a mock preview of server settings. No live server
+        is connected.
+      </p>
+      <Flex direction="column" gap="medium" className="settings-page__cards">
+        <Card title="Appearance">
           <Flex
-            direction="row"
-            justify="between"
-            align="center"
+            direction="column"
+            justify="start"
+            align="start"
             width="100%"
             gap="medium"
           >
             <p id={themeLabelId}>Theme</p>
             <SegmentedControl
               aria-labelledby={themeLabelId}
+              aria-describedby={themeHelpId}
               value={preference}
               onValueChange={(value) => {
                 if (isThemePreference(value)) setTheme(value);
@@ -48,6 +57,9 @@ function SettingsPage() {
                 { value: "system", label: "System", icon: <ScreenIcon /> },
               ]}
             />
+            <small id={themeHelpId}>
+              System follows your OS setting. Saved in this browser.
+            </small>
           </Flex>
         </Card>
         <Card title="Retention">
@@ -58,19 +70,28 @@ function SettingsPage() {
             width="100%"
             gap="medium"
           >
-            <TextInput placeholder="Retention" />
+            <label htmlFor={retentionId}>Retention window</label>
+            <TextInput
+              id={retentionId}
+              value="7 days"
+              readOnly
+              aria-describedby={retentionHelpId}
+            />
+            <span id={retentionHelpId}>
+              <StatusBadge>Fixed in MVP</StatusBadge>
+            </span>
             <p>
               Events older than 7 days are purged in small batches, together
               with their finished jobs and attempt history. Replay is only
               possible inside this window.
             </p>
-            <small>Last purge 14:00 · removed 1,104 events</small>
+            <small>Last purge: mock preview only</small>
           </Flex>
         </Card>
         <Card title="Access">
           <dl>
             <dt>Auth mode</dt>
-            <dd>Basic auth (user: stefan) - or none for local user</dd>
+            <dd>Basic auth (user: stefan) — or none for local use</dd>
             <dt>Listen address</dt>
             <dd>0.0.0.0:8080</dd>
           </dl>
@@ -78,13 +99,13 @@ function SettingsPage() {
         <Card title="Server & build">
           <dl>
             <dt>Version</dt>
-            <dd>0.1.0</dd>
+            <dd>Development preview</dd>
             <dt>Storage</dt>
             <dd>SQLite - /var/lib/postkeep/postkeep.db</dd>
-            <dt>Body-size limit</dt>
-            <dd>1MB</dd>
+            <dt>Body-size cap</dt>
+            <dd>1 MB</dd>
             <dt>Live updates</dt>
-            <dd>Server-sent events - connected</dd>
+            <dd>Not connected (mock preview)</dd>
           </dl>
         </Card>
       </Flex>

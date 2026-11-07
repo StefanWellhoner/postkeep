@@ -38,8 +38,8 @@ function hasAccessibleName(
 ) {
   return Boolean(
     label ||
-      labelledBy ||
-      (children != null && children !== false && children !== ""),
+    labelledBy ||
+    (children != null && children !== false && children !== ""),
   );
 }
 
