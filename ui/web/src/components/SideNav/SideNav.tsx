@@ -84,10 +84,8 @@ function SideNav({
         </div>
       </div>
       <div className="side-nav__connection">
-        <StatusBadge variant="outline" className="status-badge--live">
-          Live
-        </StatusBadge>
-        <small>UI preview only</small>
+        <StatusBadge variant="outline">Preview</StatusBadge>
+        <small>Not connected</small>
       </div>
       <div className="side-nav__sections">
         {sections.map((section, index) => (

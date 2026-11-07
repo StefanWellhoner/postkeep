@@ -91,9 +91,9 @@ function SettingsPage() {
         <Card title="Access">
           <dl>
             <dt>Auth mode</dt>
-            <dd>Basic auth (user: stefan) — or none for local use</dd>
+            <dd>Basic auth (user: stefan) — or none for local use (mock)</dd>
             <dt>Listen address</dt>
-            <dd>0.0.0.0:8080</dd>
+            <dd>0.0.0.0:8080 (mock)</dd>
           </dl>
         </Card>
         <Card title="Server & build">
@@ -101,7 +101,7 @@ function SettingsPage() {
             <dt>Version</dt>
             <dd>Development preview</dd>
             <dt>Storage</dt>
-            <dd>SQLite - /var/lib/postkeep/postkeep.db</dd>
+            <dd>SQLite - /var/lib/postkeep/postkeep.db (mock)</dd>
             <dt>Body-size cap</dt>
             <dd>1 MB</dd>
             <dt>Live updates</dt>

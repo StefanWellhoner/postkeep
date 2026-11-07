@@ -40,10 +40,10 @@ function App() {
       <div className="app">
         <SideNav
           title="Postkeep"
-          subtitle="pi-5.local"
+          subtitle="Development preview"
           sections={navigation}
           footerLinks={[{ label: "Settings", to: "/settings" }]}
-          meta="v0.4.0 · build 3f2a9c1"
+          meta="Mock data · Not connected"
           detail="Retention 7 days · SQLite"
         />
         <main className="app__main">

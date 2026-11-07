@@ -5,6 +5,7 @@ import { Card, SideNav } from "../components";
 import OverviewPage from "../pages/OverviewPage";
 import SettingsPage from "../pages/SettingsPage";
 import { setTheme } from "../hooks/useTheme";
+import App from "../App";
 
 describe("PK-68 foundation regressions", () => {
   it("keeps card actions outside a single level-two heading", () => {
@@ -88,5 +89,39 @@ describe("PK-68 foundation regressions", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
     expect(localStorage.getItem("postkeep-theme")).toBe("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+  it("labels the sidebar as a disconnected preview, not live", () => {
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    const nav = screen.getByRole("navigation", { name: "Primary" });
+    expect(nav.textContent).toContain("Preview");
+    expect(nav.textContent).toContain("Not connected");
+    expect(nav.textContent).not.toMatch(/\bLive\b/);
+    expect(nav.querySelector(".status-badge--live")).toBeNull();
+    expect(nav.textContent).toContain("Development preview");
+    expect(nav.textContent).toContain("Mock data · Not connected");
+    expect(nav.textContent).not.toMatch(
+      /pi-5\.local|v\d+\.\d+|build [0-9a-f]{7}/,
+    );
+  });
+  it("marks Settings fixture values as mock", () => {
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByText(
+        "Basic auth (user: stefan) — or none for local use (mock)",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("0.0.0.0:8080 (mock)")).toBeTruthy();
+    expect(
+      screen.getByText("SQLite - /var/lib/postkeep/postkeep.db (mock)"),
+    ).toBeTruthy();
+    expect(screen.getByText("Development preview")).toBeTruthy();
   });
 });

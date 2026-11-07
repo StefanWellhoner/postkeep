@@ -57,10 +57,6 @@
   --status-badge-border-color: var(--color-warning-border);
   --status-badge-color: var(--color-warning-text);
 }
-.status-badge--live .status-badge__dot {
-  background-color: var(--color-primary);
-}
-
 .status-badge--color-success {
   --status-badge-background: color-mix(
     in srgb,
