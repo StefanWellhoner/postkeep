@@ -1,0 +1,135 @@
+.status-badge {
+  --status-badge-background: var(--color-surface-muted);
+  --status-badge-border-color: var(--color-border);
+  --status-badge-color: var(--color-text-muted);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--status-badge-border-color);
+  border-radius: 999px;
+  background-color: var(--status-badge-background);
+  color: var(--status-badge-color);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.status-badge--color-neutral {
+  --status-badge-background: var(--color-surface-muted);
+  --status-badge-border-color: var(--color-border);
+  --status-badge-color: var(--color-text-muted);
+}
+
+.status-badge--color-info {
+  --status-badge-background: color-mix(
+    in srgb,
+    var(--color-info) 14%,
+    var(--color-surface)
+  );
+  --status-badge-border-color: color-mix(
+    in srgb,
+    var(--color-info) 32%,
+    var(--color-surface)
+  );
+  --status-badge-color: var(--color-info);
+}
+
+.status-badge--color-accent {
+  --status-badge-background: color-mix(
+    in srgb,
+    var(--color-primary) 14%,
+    var(--color-surface)
+  );
+  --status-badge-border-color: color-mix(
+    in srgb,
+    var(--color-primary) 32%,
+    var(--color-surface)
+  );
+  --status-badge-color: var(--color-primary);
+}
+
+.status-badge--color-warning {
+  --status-badge-background: color-mix(
+    in srgb,
+    var(--color-warning) 14%,
+    var(--color-surface)
+  );
+  --status-badge-border-color: color-mix(
+    in srgb,
+    var(--color-warning) 32%,
+    var(--color-surface)
+  );
+  --status-badge-color: var(--color-warning);
+}
+
+.status-badge--color-success {
+  --status-badge-background: color-mix(
+    in srgb,
+    var(--color-success) 14%,
+    var(--color-surface)
+  );
+  --status-badge-border-color: color-mix(
+    in srgb,
+    var(--color-success) 32%,
+    var(--color-surface)
+  );
+  --status-badge-color: var(--color-success);
+}
+
+.status-badge--color-danger {
+  --status-badge-background: color-mix(
+    in srgb,
+    var(--color-danger) 14%,
+    var(--color-surface)
+  );
+  --status-badge-border-color: color-mix(
+    in srgb,
+    var(--color-danger) 32%,
+    var(--color-surface)
+  );
+  --status-badge-color: var(--color-danger);
+}
+
+.status-badge--variant-outline {
+  --status-badge-background: var(--color-surface);
+  --status-badge-border-color: var(--status-badge-color);
+}
+
+.status-badge__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--status-badge-color);
+}
+
+.status-badge__pause {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+  width: 7px;
+  height: 8px;
+}
+
+.status-badge__pause-bar {
+  width: 2px;
+  height: 8px;
+  background-color: var(--status-badge-color);
+}
+
+@media (forced-colors: active) {
+  .status-badge {
+    border-color: CanvasText;
+    background-color: Canvas;
+    color: CanvasText;
+  }
+
+  .status-badge__dot,
+  .status-badge__pause-bar {
+    background-color: CanvasText;
+  }
+}

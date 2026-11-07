@@ -1,0 +1,83 @@
+.flex {
+  --flex-direction: row;
+  --flex-align: stretch;
+  --flex-justify: flex-start;
+  --flex-wrap: nowrap;
+  --flex-gap: 12px;
+
+  display: flex;
+  flex-direction: var(--flex-direction);
+  align-items: var(--flex-align);
+  justify-content: var(--flex-justify);
+  flex-wrap: var(--flex-wrap);
+  gap: var(--flex-gap);
+  min-width: 0;
+}
+
+.flex--direction-row {
+  --flex-direction: row;
+}
+
+.flex--direction-column {
+  --flex-direction: column;
+}
+
+.flex--align-start {
+  --flex-align: flex-start;
+}
+
+.flex--align-center {
+  --flex-align: center;
+}
+
+.flex--align-end {
+  --flex-align: flex-end;
+}
+
+.flex--align-stretch {
+  --flex-align: stretch;
+}
+
+.flex--justify-start {
+  --flex-justify: flex-start;
+}
+
+.flex--justify-center {
+  --flex-justify: center;
+}
+
+.flex--justify-end {
+  --flex-justify: flex-end;
+}
+
+.flex--justify-between {
+  --flex-justify: space-between;
+}
+
+.flex--justify-stretch {
+  --flex-justify: stretch;
+}
+
+.flex--wrap-nowrap {
+  --flex-wrap: nowrap;
+}
+
+.flex--wrap-wrap {
+  --flex-wrap: wrap;
+}
+
+.flex--gap-very-small {
+  --flex-gap: 6px;
+}
+
+.flex--gap-small {
+  --flex-gap: 8px;
+}
+
+.flex--gap-medium {
+  --flex-gap: 12px;
+}
+
+.flex--gap-large {
+  --flex-gap: 24px;
+}

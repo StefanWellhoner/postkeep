@@ -1,0 +1,35 @@
+.stats-card {
+  flex: 1;
+  width: 100%;
+  min-width: 100px;
+}
+
+.stats-card__title,
+.stats-card__value {
+  width: 100%;
+}
+
+.stats-card__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.stats-card__value {
+  margin: 0;
+  font-size: 39px;
+  height: 1lh;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.stats-card__footer {
+  font-size: 16px;
+  color: var(--color-text-muted);
+}
