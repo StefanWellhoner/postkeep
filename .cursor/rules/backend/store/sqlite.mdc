@@ -1,6 +1,6 @@
 ---
 description: SQLite WAL, dual pools, pragmas, sqlc, and drivertest wiring
-globs: store/sqlite/**/*.go
+globs: store/sqlite/**/*.go,store/sqlite/**/*.sql,store/sqlite/sqlc.yaml
 alwaysApply: false
 ---
 
@@ -14,8 +14,8 @@ Preserve the writer/reader split in `store/sqlite/sqlite.go`:
 
 | Pool | Setting | Purpose |
 | --- | --- | --- |
-| `writer` | `SetMaxOpenConns(1)` + `_txlock=immediate` | Serialize writers; `BEGIN IMMEDIATE` |
-| `reader` | `SetMaxOpenConns` ≥ 4 (see `Options.ReadConns`) | Concurrent `SELECT`s |
+| `writer` | `SetMaxOpenConns(1)` + `_txlock=immediate` | Serialize writers; `BEGIN IMMEDIATE` (invariant) |
+| `reader` | `SetMaxOpenConns(opts.ReadConns)`; `Options.ReadConns`, default 4 | Concurrent `SELECT`s; 1–2 is valid on small hosts (e.g. Pi) |
 
 ## Pragmas
 

@@ -14,7 +14,7 @@ alwaysApply: false
 
 ## TypeScript
 
-- Keep `"strict": true` in `tsconfig.json`.
+- Desired policy: enable `"strict": true` in `ui/web/tsconfig.app.json` (app sources; not yet enabled). Prefer tightening that file over assuming root `tsconfig.json` is the app config.
 - No `any`, no non-null assertions (`!`), no barrel `index.ts` re-export files.
 
 ## React
@@ -23,13 +23,11 @@ alwaysApply: false
 - Isolate API calls under hooks (e.g. `src/hooks/`) with `AbortController` cleanup on unmount.
 - Treat API responses as untrusted when rendering (XSS-safe encoding).
 
-## DTO sync
+## HTTP / DTO contracts
 
-Keep client payload types aligned with JSON struct tags in:
-
-- `store/types.go`
-- `routing.go`
-- `sources.go`
+- Do not treat `store/types.go`, `routing.go`, or `sources.go` as UI wire contracts. Domain models in `store/types.go` have no JSON tags; `sources.go` is source registration/lifecycle; `EventArgs` in `routing.go` is a routed job payload, not a general UI API DTO.
+- Client types must follow the actual HTTP handler/DTO contract (serializer + response shape) once defined. Until an endpoint contract exists, define one explicitly — do not infer wire formats from those files.
+- When adding endpoints later: trace client payloads to the serializer and test serialized responses against client fixtures. Do not invent endpoint implementations from this rule alone.
 
 ## Verify
 

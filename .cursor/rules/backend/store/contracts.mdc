@@ -10,12 +10,14 @@ alwaysApply: false
 
 ## Interfaces
 
-Canonical contracts live in:
+Canonical contracts (verify names against declarations):
 
-- `store/store.go` — `Store` facade / event/job stores
-- `store/queue.go` — queue semantics
-- `store/notifier.go` — wake / event notification
-- `store/types.go` — domain types
+- `store/store.go` — `Store` facade embedding the four narrow interfaces below + `WithTx`
+- `store/event.go` — `EventStore`
+- `store/job.go` — `JobStore`
+- `store/queue.go` — `QueueStore` (not `Queue`; that is a domain struct in `store/types.go`)
+- `store/notifier.go` — `Notifier`
+- `store/types.go` — domain types (`Queue`, cursors, …)
 - `store/errors.go` — sentinel errors (`Err` prefix)
 
 ## Changing a contract
