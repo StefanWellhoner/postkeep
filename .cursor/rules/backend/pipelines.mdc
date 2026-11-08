@@ -1,0 +1,32 @@
+---
+description: Event ingestion (source), delivery (forward), and retention pruning rules
+globs: forward/**/*.go,retention/**/*.go,source/**/*.go
+alwaysApply: false
+---
+
+# Domain pipelines
+
+`source/` ingests, `forward/` delivers, `retention/` prunes. All three are library packages.
+
+## Boundaries
+
+- Program against `store.Store` / `store.Queue` / `store.Notifier` interfaces only.
+- Never import `store/sqlite` or sqlc-generated types from these packages.
+- Take `ctx context.Context` as the first argument on blocking / I/O methods.
+- Do not embed `context.Context` in structs.
+
+## Concurrency and shutdown
+
+- Long-running loops must select on `<-ctx.Done()`.
+- Coordinate goroutine exit with `sync.WaitGroup`.
+- Avoid unbuffered fan-out channels that let a slow consumer deadlock publishers.
+
+## Errors and safety
+
+- Wrap crossing errors with `%w` and package context (`forward:`, `source:`, `retention:`).
+- Inspect with `errors.Is` / `errors.As` only.
+- Do not `panic` for expected runtime failures; return errors to the worker/client.
+
+## Verify
+
+`go test -race ./forward/... ./retention/... ./source/...`

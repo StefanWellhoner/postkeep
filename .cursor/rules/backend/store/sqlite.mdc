@@ -1,0 +1,48 @@
+---
+description: SQLite WAL, dual pools, pragmas, sqlc, and drivertest wiring
+globs: store/sqlite/**/*.go
+alwaysApply: false
+---
+
+# SQLite driver (`store/sqlite`)
+
+Implements `store.Store`. Only `cmd/postkeepd` (and wiring/examples) should import this package.
+
+## Dual pools (required)
+
+Preserve the writer/reader split in `store/sqlite/sqlite.go`:
+
+| Pool | Setting | Purpose |
+| --- | --- | --- |
+| `writer` | `SetMaxOpenConns(1)` + `_txlock=immediate` | Serialize writers; `BEGIN IMMEDIATE` |
+| `reader` | `SetMaxOpenConns` ≥ 4 (see `Options.ReadConns`) | Concurrent `SELECT`s |
+
+## Pragmas
+
+Keep Open defaults aligned with tests in `sqlite_test.go`:
+
+- `journal_mode=WAL`
+- `busy_timeout` default 5000ms (`DefaultBusyTimeout`)
+- `synchronous=NORMAL`
+- `foreign_keys=on`
+- Prefer `STRICT` tables; do not enable shared cache
+
+## Transactions and rows
+
+- All writes run in `BEGIN IMMEDIATE` via the writer path (`inTx` / `WithTx`).
+- Always `defer rows.Close()` and check `rows.Err()`.
+
+## sqlc and migrations
+
+- Schema: `migrations/*.sql`; queries: `queries/*.sql`.
+- After SQL changes: `make generate`, commit generated Go, pass `make generate-check`.
+- Hand-written wrappers map sqlc rows to `store` domain types — do not leak sqlc types outside this package.
+
+## Conformance
+
+- Shared behavior lives in `store/drivertest/`; wire it from `store/sqlite/*_test.go`.
+- Reserve driver-local tests for WAL / `SQLITE_BUSY` / pool edge cases.
+
+## Verify
+
+`go test -race -v ./store/sqlite/...` (or `go test -race -v ./store/...`).

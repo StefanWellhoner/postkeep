@@ -1,0 +1,41 @@
+---
+description: Storage interface contracts, sentinel errors, queue semantics, drivertest
+globs: store/*.go,store/drivertest/**/*.go
+alwaysApply: false
+---
+
+# Store contracts
+
+`store/` is dialect-neutral. Drivers implement these interfaces; the library core never imports a driver.
+
+## Interfaces
+
+Canonical contracts live in:
+
+- `store/store.go` — `Store` facade / event/job stores
+- `store/queue.go` — queue semantics
+- `store/notifier.go` — wake / event notification
+- `store/types.go` — domain types
+- `store/errors.go` — sentinel errors (`Err` prefix)
+
+## Changing a contract
+
+1. Update the interface and docs in `store/`.
+2. Add or extend a conformance case in `store/drivertest/` **first**.
+3. Then update each driver (`store/sqlite/`) so `drivertest` passes.
+4. Keep sqlc/driver types private to the driver package.
+
+## Errors
+
+```go
+// ✅ wrap at the driver boundary so callers can errors.Is
+return fmt.Errorf("store: claim job %s: %w", id, store.ErrNotFound)
+```
+
+- Sentinels: `ErrNotFound`, `ErrConflict`, `ErrQueuePaused`, `ErrBodyTooLarge` (extend with `Err` prefix).
+- Structured error types end with `Error`.
+- Callers use `errors.Is` / `errors.As` only — never `==` on sentinel vars.
+
+## Verify
+
+`go test -v ./store/...`
