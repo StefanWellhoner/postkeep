@@ -1,0 +1,35 @@
+---
+description: Root SDK (client, worker, routing) and postkeepd daemon conventions
+globs: *.go,cmd/**/*.go,internal/**/*.go,examples/**/*.go
+alwaysApply: false
+---
+
+# Backend SDK and daemon
+
+## Root package (`postkeep`)
+
+- Public surface: `client.go`, `routing.go`, `sources.go`, `worker.go`, `doc.go`.
+- Depend on `store` interfaces only — never import `store/sqlite` from the root package.
+- Blocking / DB / HTTP / queue ops take `ctx context.Context` as the first argument.
+- Do not store `context.Context` on structs (`containedctx`).
+- In polling loops, cancel any `WithTimeout` / `WithCancel` child at the end of each iteration (`fatcontext`).
+
+## Workers and shutdown
+
+- Background work in `worker.go` must select on `<-ctx.Done()` and sync with `sync.WaitGroup`.
+- No mutable package-level state that breaks concurrent clients under `go test -race`.
+
+## Daemon (`cmd/postkeepd`)
+
+- Wiring belongs here: open the SQLite driver, inject `store.Store` into the SDK.
+- Config loading must stay compatible with `postkeepd.example.yaml`.
+- Keep `internal/` helpers unexported and free of public API commitments.
+
+## Tests
+
+- Prefer table-driven tests; call `t.Helper()` in helpers.
+- Keep `example_test.go` `// Output:` comments deterministic.
+
+## Verify
+
+`go test -race ./... && golangci-lint run ./...` (or `make test && make lint`).

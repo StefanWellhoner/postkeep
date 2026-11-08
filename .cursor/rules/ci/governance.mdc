@@ -1,0 +1,31 @@
+---
+description: CI/CD workflows (.gitea/), golangci config, Makefile targets, and example YAML sync
+alwaysApply: false
+---
+
+# CI and tooling governance
+
+Load when changing workflows, linters, Make targets, or daemon example config.
+
+## Sources of truth
+
+- Local CI parity: `make check` / `make ci` (`fmt-check`, `vet`, `lint`, `test`, `vuln`, `generate-check`).
+- Workflows: `.gitea/workflows/ci.yml`, `.gitea/workflows/ui.yml`.
+- Go lint: `.golangci.yml` (v2). Prefer enabling linters here over restating style in Cursor rules.
+- Example daemon config: `postkeepd.example.yaml` — keep in sync with `cmd/postkeepd` flags/struct tags.
+- DCO: every commit needs `Signed-off-by` (`git commit -s`); see `CONTRIBUTING.md`.
+
+## When editing CI / Make
+
+- Reuse Makefile targets from workflows instead of inlining divergent commands.
+- UI workflow should only gate on `ui/web/**` and verify committed dist matches a fresh `pnpm` build.
+- Race tests: prefer `make test`; ARM runners may fall back to `make test-norace` as documented in `CONTRIBUTING.md`.
+
+## golangci
+
+- After changing `.golangci.yml`, run `golangci-lint config verify` and `make lint`.
+- Put formatting/syntax enforcement in the linter config, not in always-on Cursor rules.
+
+## Verify
+
+`golangci-lint config verify && make check`

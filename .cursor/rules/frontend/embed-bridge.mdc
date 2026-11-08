@@ -1,0 +1,36 @@
+---
+description: Go embed.FS and SPA fallback rules for serving ui/web/dist
+globs: ui/*.go
+alwaysApply: false
+---
+
+# UI embed bridge (`ui/`)
+
+`ui/` embeds the built SPA from `ui/web/dist` so `go install` / `postkeepd` need no Node.
+
+## Embed constraints
+
+- Embedding Go files stay in `ui/` (directly above `web/`).
+- Use `//go:embed web/dist` (or equivalent under `web/dist`) — no `../` parent traversal, no `**` globs.
+- Unwrap before serving:
+
+```go
+subFS, err := fs.Sub(embeddedFS, "web/dist")
+// then http.FileServer(http.FS(subFS))
+```
+
+## SPA handler
+
+- Sanitize request paths; block traversal (`G703`-class issues).
+- If the path exists in `subFS`, serve the file.
+- If missing, fall back to `index.html` for client routes.
+- Do not enable directory listings.
+
+## Build order
+
+- `make ui` (or `pnpm --dir ui/web build`) must refresh `ui/web/dist` before relying on embed contents.
+- `make build` assumes a committed/prebuilt dist when Node is unavailable.
+
+## Verify
+
+`go test ./ui/...`
