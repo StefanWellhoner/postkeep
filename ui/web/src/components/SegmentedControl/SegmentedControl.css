@@ -1,0 +1,115 @@
+.segmented-control {
+  --segmented-control-background: var(--color-surface-muted);
+  --segmented-control-border-color: var(--color-border);
+  --segmented-control-focus-color: var(--color-border-accent);
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--segmented-control-border-color);
+  border-radius: 8px;
+  background-color: var(--segmented-control-background);
+
+  @media (forced-colors: active) {
+    border-color: CanvasText;
+  }
+}
+
+.segmented-control__option {
+  --segmented-control-option-background: transparent;
+  --segmented-control-option-border-color: transparent;
+  --segmented-control-option-color: var(--color-text-muted);
+  --segmented-control-option-icon-color: var(--color-text-muted);
+  --segmented-control-option-shadow: none;
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 6px 12px;
+  border: 1px solid var(--segmented-control-option-border-color);
+  border-radius: 6px;
+  background-color: var(--segmented-control-option-background);
+  box-shadow: var(--segmented-control-option-shadow);
+  color: var(--segmented-control-option-color);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+
+  &:hover:not(:disabled):not([aria-checked="true"]) {
+    --segmented-control-option-color: var(--color-text);
+    --segmented-control-option-icon-color: var(--color-text);
+  }
+
+  &:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--segmented-control-focus-color);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  @media (forced-colors: active) {
+    &:disabled {
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid Highlight;
+    }
+  }
+}
+
+.segmented-control__option[aria-checked="true"] {
+  --segmented-control-option-background: var(--color-surface);
+  --segmented-control-option-border-color: var(--color-border);
+  --segmented-control-option-color: var(--color-text);
+  --segmented-control-option-icon-color: var(--color-primary);
+  --segmented-control-option-shadow: 0 1px 2px var(--color-shadow);
+
+  @media (forced-colors: active) {
+    --segmented-control-option-background: Highlight;
+    --segmented-control-option-border-color: Highlight;
+    --segmented-control-option-color: HighlightText;
+    --segmented-control-option-icon-color: HighlightText;
+    --segmented-control-option-shadow: none;
+  }
+}
+
+.segmented-control__icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--segmented-control-option-icon-color);
+
+  & svg {
+    width: 14px;
+    height: 14px;
+  }
+}

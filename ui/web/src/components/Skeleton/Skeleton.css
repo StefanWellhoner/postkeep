@@ -1,0 +1,96 @@
+.skeleton {
+  --skeleton-base: var(--color-border);
+  --skeleton-highlight: var(--color-shimmer);
+  --skeleton-radius: 999px;
+  --skeleton-width: 100%;
+  --skeleton-height: 12px;
+  --skeleton-justify: stretch;
+
+  position: relative;
+  display: block;
+  justify-self: var(--skeleton-justify);
+  width: var(--skeleton-width);
+  height: var(--skeleton-height);
+  max-width: 100%;
+  border-radius: var(--skeleton-radius);
+  overflow: hidden;
+}
+
+.skeleton--variant-text {
+  --skeleton-radius: 999px;
+  --skeleton-width: 100%;
+  --skeleton-height: 12px;
+}
+
+.skeleton--variant-circular {
+  --skeleton-radius: 999px;
+  --skeleton-width: 40px;
+  --skeleton-height: 40px;
+  --skeleton-justify: start;
+}
+
+.skeleton--variant-rectangular {
+  --skeleton-radius: 8px;
+  --skeleton-width: 100%;
+  --skeleton-height: 96px;
+}
+
+.skeleton__shape {
+  position: absolute;
+  inset: 0;
+  background-color: var(--skeleton-base);
+  overflow: hidden;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(
+      90deg,
+      transparent,
+      var(--skeleton-highlight),
+      transparent
+    );
+    transform: translateX(-100%);
+    animation: skeleton-shimmer 1.6s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &::after {
+      content: none;
+      animation: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    background-color: transparent;
+    border: 1px solid CanvasText;
+
+    &::after {
+      content: none;
+      animation: none;
+    }
+  }
+}
+
+.skeleton__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(100%);
+  }
+}

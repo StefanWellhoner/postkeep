@@ -1,0 +1,63 @@
+.toast-viewport {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(380px, calc(100vw - 32px));
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+.toast-viewport__item {
+  pointer-events: auto;
+  max-width: 100%;
+}
+
+.toast-viewport--position-top {
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.toast-viewport--position-top-left {
+  top: 16px;
+  left: 16px;
+}
+
+.toast-viewport--position-top-right {
+  top: 16px;
+  right: 16px;
+}
+
+.toast-viewport--position-bottom {
+  bottom: 16px;
+  left: 50%;
+  flex-direction: column-reverse;
+  transform: translateX(-50%);
+}
+
+.toast-viewport--position-bottom-left {
+  bottom: 16px;
+  left: 16px;
+  flex-direction: column-reverse;
+}
+
+.toast-viewport--position-bottom-right {
+  right: 16px;
+  bottom: 16px;
+  flex-direction: column-reverse;
+}
+
+.toast-viewport--position-left {
+  top: 50%;
+  left: 16px;
+  transform: translateY(-50%);
+}
+
+.toast-viewport--position-right {
+  top: 50%;
+  right: 16px;
+  transform: translateY(-50%);
+}

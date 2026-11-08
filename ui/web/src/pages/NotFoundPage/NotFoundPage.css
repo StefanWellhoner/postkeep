@@ -1,0 +1,19 @@
+.not-found-page__title {
+  font-size: 80px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  margin: 0;
+}
+
+.not-found-page__subtitle {
+  font-size: 34px;
+  font-weight: 600;
+  color: var(--color-text);
+  margin: 0;
+}
+
+.not-found-page__description {
+  font-size: 16px;
+  color: var(--color-text);
+  margin: 0;
+}

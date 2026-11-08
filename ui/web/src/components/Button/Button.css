@@ -1,0 +1,121 @@
+.button {
+  --button-background: transparent;
+  --button-color: inherit;
+  --button-border-color: var(--button-background);
+  --button-background-hover: var(--button-background);
+  --button-background-active: var(--button-background-hover);
+  --button-border-color-hover: var(--button-background-hover);
+  --button-border-color-active: var(--button-background-active);
+  --button-focus-color: currentcolor;
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--button-border-color);
+  border-radius: 5px;
+  background-color: var(--button-background);
+  color: var(--button-color);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  min-width: 24px;
+  min-height: 24px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+
+  &:hover:not(:disabled) {
+    border-color: var(--button-border-color-hover);
+    background-color: var(--button-background-hover);
+  }
+
+  &:active:not(:disabled) {
+    border-color: var(--button-border-color-active);
+    background-color: var(--button-background-active);
+  }
+
+  &:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--button-focus-color);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  @media (forced-colors: active) {
+    &:disabled {
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid Highlight;
+    }
+  }
+}
+
+.button--size-small {
+  padding: 5px 10px;
+  font-size: 14px;
+}
+
+.button--size-medium {
+  padding: 8px 14px;
+  font-size: 16px;
+}
+
+.button--size-large {
+  padding: 15px 30px;
+  font-size: 18px;
+}
+
+.button--variant-primary {
+  --button-background: var(--color-primary);
+  --button-background-hover: var(--color-primary-hover);
+  --button-background-active: var(--color-primary-active);
+  --button-color: var(--color-on-primary);
+  --button-focus-color: var(--color-primary);
+}
+
+.button--variant-secondary {
+  --button-background: var(--color-surface);
+  --button-color: var(--color-secondary);
+  --button-border-color: var(--color-secondary-border);
+  --button-background-hover: var(--color-surface-hover);
+  --button-background-active: var(--color-surface-active);
+  --button-border-color-hover: var(--color-secondary-border);
+  --button-border-color-active: var(--color-secondary-border);
+  --button-focus-color: var(--color-secondary-border);
+}
+
+.button--variant-ghost {
+  --button-background: transparent;
+  --button-color: var(--color-primary);
+  --button-border-color: transparent;
+  --button-background-hover: var(--color-surface-hover);
+  --button-background-active: var(--color-surface-active);
+  --button-border-color-hover: transparent;
+  --button-border-color-active: transparent;
+  --button-focus-color: var(--color-primary);
+}
+
+.button--variant-danger {
+  --button-background: var(--color-danger);
+  --button-background-hover: var(--color-danger-hover);
+  --button-background-active: var(--color-danger-active);
+  --button-color: var(--color-on-danger);
+  --button-focus-color: var(--color-danger);
+}
