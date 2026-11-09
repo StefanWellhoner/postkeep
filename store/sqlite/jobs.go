@@ -181,7 +181,39 @@ func attemptStart(j Job, now time.Time) int64 {
 	return toNanos(now)
 }
 
+func bool01(v bool) int64 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// insertJobAttempt appends one attempt inside the caller's write transaction,
+// applying the 64 KiB output cap and recording HTTP / truncation metadata.
+// A missing or zero HTTP status is stored as NULL, never 0.
+func insertJobAttempt(ctx context.Context, q *Queries, j Job, now time.Time, errMsg string, meta store.AttemptMeta) error {
+	out, truncated, orig := store.BoundAttemptOutput(meta.Output, meta.OutputTruncated)
+	params := InsertAttemptParams{
+		JobID:           j.ID,
+		Number:          j.Attempt,
+		StartedAt:       attemptStart(j, now),
+		FinishedAt:      toNanos(now),
+		Error:           errMsg,
+		Output:          out,
+		OutputTruncated: bool01(truncated),
+	}
+	if meta.HTTPStatus != nil && *meta.HTTPStatus != 0 {
+		params.HttpStatus = sql.NullInt64{Int64: int64(*meta.HTTPStatus), Valid: true}
+	}
+	if meta.HTTPStatus != nil || meta.Output != nil || meta.OutputTruncated {
+		params.OutputOriginalSize = sql.NullInt64{Int64: orig, Valid: true}
+	}
+	_, err := q.InsertAttempt(ctx, params)
+	return err
+}
+
 // CompleteJob implements store.JobStore. The job must be running (else ErrConflict).
+// Output is capped at store.MaxAttemptOutputBytes (64 KiB).
 func (s *session) CompleteJob(ctx context.Context, opts store.CompleteOpts) (store.Job, error) {
 	now := s.now()
 	var out store.Job
@@ -191,13 +223,7 @@ func (s *session) CompleteJob(ctx context.Context, opts store.CompleteOpts) (sto
 		if err != nil {
 			return err
 		}
-		if _, err := q.InsertAttempt(ctx, InsertAttemptParams{
-			JobID:      j.ID,
-			Number:     j.Attempt,
-			StartedAt:  attemptStart(j, now),
-			FinishedAt: toNanos(now),
-			Output:     opts.Output,
-		}); err != nil {
+		if err := insertJobAttempt(ctx, q, j, now, "", opts.AttemptMeta); err != nil {
 			return mapErr(fmt.Sprintf("%s %d: record attempt", op, j.ID), err)
 		}
 		r, err := q.FinishJob(ctx, FinishJobParams{
@@ -217,7 +243,8 @@ func (s *session) CompleteJob(ctx context.Context, opts store.CompleteOpts) (sto
 
 // FailJob implements store.JobStore. The job must be running (else ErrConflict).
 // With RetryAt set and MaxAttempt false the job returns to pending at *RetryAt
-// (and claim loops are woken); otherwise it becomes failed.
+// (and claim loops are woken); otherwise it becomes failed. Output is capped
+// at store.MaxAttemptOutputBytes (64 KiB).
 func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, error) {
 	now := s.now()
 	var out store.Job
@@ -227,13 +254,7 @@ func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, 
 		if err != nil {
 			return err
 		}
-		if _, err := q.InsertAttempt(ctx, InsertAttemptParams{
-			JobID:      j.ID,
-			Number:     j.Attempt,
-			StartedAt:  attemptStart(j, now),
-			FinishedAt: toNanos(now),
-			Error:      opts.Error,
-		}); err != nil {
+		if err := insertJobAttempt(ctx, q, j, now, opts.Error, opts.AttemptMeta); err != nil {
 			return mapErr(fmt.Sprintf("%s %d: record attempt", op, j.ID), err)
 		}
 		var r Job
@@ -351,13 +372,7 @@ func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, erro
 			return mapErr("rescue expired: list", err)
 		}
 		for _, j := range rs {
-			if _, err := q.InsertAttempt(ctx, InsertAttemptParams{
-				JobID:      j.ID,
-				Number:     j.Attempt,
-				StartedAt:  attemptStart(j, now),
-				FinishedAt: toNanos(now),
-				Error:      leaseExpiredError,
-			}); err != nil {
+			if err := insertJobAttempt(ctx, q, j, now, leaseExpiredError, store.AttemptMeta{}); err != nil {
 				return mapErr(fmt.Sprintf("rescue expired: job %d: record attempt", j.ID), err)
 			}
 			if j.Attempt >= j.MaxAttempts {

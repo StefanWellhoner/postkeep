@@ -87,10 +87,23 @@ type ClaimOpts struct {
 	Limit    int // max jobs to claim; <= 0 means 1
 }
 
+// AttemptMeta is optional metadata recorded on a job attempt at finalization.
+// The zero value means no HTTP metadata and no output; drivers store a NULL
+// http_status (never 0) in that case.
+type AttemptMeta struct {
+	Output []byte // optional worker output recorded on the attempt
+	// HTTPStatus is the HTTP status of a forwarding attempt. Nil (or 0)
+	// means no HTTP response was received; drivers must store NULL, not 0.
+	HTTPStatus *int
+	// OutputTruncated is true if capture already dropped bytes. Drivers
+	// also set the stored flag when they enforce MaxAttemptOutputBytes.
+	OutputTruncated bool
+}
+
 // CompleteOpts is the payload for JobStore.Complete.
 type CompleteOpts struct {
-	JobID  int64
-	Output []byte // optional worker output recorded on the attempt
+	JobID int64
+	AttemptMeta
 }
 
 // FailOpts is the payload for JobStore.Fail.
@@ -99,6 +112,7 @@ type FailOpts struct {
 	Error      string
 	RetryAt    *time.Time // nil = no more retries (move to failed)
 	MaxAttempt bool       // if true, force JobStateFailed regardless of RetryAt
+	AttemptMeta
 }
 
 // ExtendLeaseOpts is the payload for JobStore.ExtendLease.
@@ -123,6 +137,8 @@ type ListJobsOpts struct {
 }
 
 // Attempt is one execution attempt of a job (appended on Complete/Fail).
+// StartedAt/FinishedAt are the claim and finalization timestamps and define
+// the attempt's duration; there is no separate HTTP-duration column.
 type Attempt struct {
 	ID         int64
 	JobID      int64
@@ -131,6 +147,17 @@ type Attempt struct {
 	FinishedAt time.Time
 	Error      string
 	Output     []byte
+	// HTTPStatus is nil when the attempt had no HTTP response (generic
+	// workers, rescue, missing events, or a network failure before a
+	// response). It is never 0.
+	HTTPStatus *int
+	// OutputTruncated is true if capture or persistence dropped bytes.
+	// Truncation does not prove the response was otherwise complete.
+	OutputTruncated bool
+	// OutputOriginalSize is the size of Output as presented to
+	// persistence, before the MaxAttemptOutputBytes cap. Nil when no
+	// output metadata was recorded.
+	OutputOriginalSize *int64
 }
 
 // Queue is a named work queue.
