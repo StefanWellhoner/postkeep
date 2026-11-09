@@ -21,6 +21,9 @@ var jobCases = []testCase{
 	{"FinishRequiresRunning", testJobFinishRequiresRunning},
 	{"ListFiltersAndCursor", testJobListCursor},
 	{"ListByEventOldestFirst", testJobListByEvent},
+	{"AttemptMetadata", testJobAttemptMetadata},
+	{"AttemptOutputCap", testJobAttemptOutputCap},
+	{"AttemptFinalizeRollback", testJobAttemptFinalizeRollback},
 }
 
 func testJobEnqueue(t *testing.T, s store.Store) {

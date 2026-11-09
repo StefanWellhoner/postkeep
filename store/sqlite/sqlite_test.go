@@ -115,7 +115,7 @@ func TestOpenMigratesAndSetsPragmas(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1}) {
+	if !slices.Equal(versions, []int64{1, 2}) {
 		t.Fatalf("schema versions = %v", versions)
 	}
 	for _, tbl := range []string{"events", "jobs", "job_attempts", "queues"} {
@@ -554,8 +554,8 @@ func TestRescueExpired(t *testing.T) {
 		t.Fatalf("rescued job = %+v", got)
 	}
 	atts := must(db.ListAttempts(ctx, j.ID)).get(t)
-	if len(atts) != 1 || atts[0].Error != "lease expired" {
-		t.Fatalf("attempts = %+v", atts)
+	if len(atts) != 1 || atts[0].Error != "lease expired" || atts[0].HTTPStatus != nil || atts[0].OutputTruncated || atts[0].OutputOriginalSize != nil {
+		t.Fatalf("attempts = %+v, want one lease-expired attempt with no HTTP metadata", atts)
 	}
 	re := must(db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "alive", Lease: time.Minute})).get(t)
 	if len(re) != 1 || re[0].Attempt != 2 {
@@ -575,7 +575,7 @@ func TestPurgeOlderThan(t *testing.T) {
 	oldLive := must(db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e"})).get(t)
 	doneJob := must(db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", EventID: &oldDone.ID})).get(t)
 	must(db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "w", Lease: time.Minute})).get(t)
-	must(db.CompleteJob(ctx, store.CompleteOpts{JobID: doneJob.ID})).get(t)
+	must(db.CompleteJob(ctx, store.CompleteOpts{JobID: doneJob.ID, AttemptMeta: store.AttemptMeta{Output: []byte(`ok`), HTTPStatus: ptr(200)}})).get(t)
 	liveJob := must(db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", EventID: &oldLive.ID})).get(t)
 
 	c.Advance(time.Hour)
