@@ -17,6 +17,12 @@
 // Cookie, Proxy-Authorization, hop-by-hop headers, ...) never reach the
 // target. Responses are read up to Target.MaxResponseBytes.
 //
-// Recording each attempt's status and output for the timeline is PK-35; the
-// ResultFunc hook passed to Handler is the seam for it.
+// Handler records each attempt's HTTP status and raw output through
+// postkeep.RecordAttempt so the engine can persist them in its finalization
+// transaction (at most store.MaxAttemptOutputBytes, 64 KiB). A ResultFunc
+// passed to Handler or Register is an optional extra observer; it must not
+// insert attempts or call CompleteJob/FailJob. Missing HTTP metadata is
+// stored as a NULL status, not 0. The truncation flag is set if capture or
+// persistence removed bytes; truncation does not prove the response was
+// otherwise complete.
 package forward
