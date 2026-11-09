@@ -96,8 +96,9 @@ WHERE event_id = ?
 ORDER BY created_at, id;
 
 -- name: InsertAttempt :one
-INSERT INTO job_attempts (job_id, number, started_at, finished_at, error, output)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO job_attempts (job_id, number, started_at, finished_at, error, output,
+                          http_status, output_truncated, output_original_size)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: ListAttempts :many

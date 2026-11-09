@@ -241,18 +241,22 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 }
 
 const insertAttempt = `-- name: InsertAttempt :one
-INSERT INTO job_attempts (job_id, number, started_at, finished_at, error, output)
-VALUES (?, ?, ?, ?, ?, ?)
-RETURNING id, job_id, number, started_at, finished_at, error, output
+INSERT INTO job_attempts (job_id, number, started_at, finished_at, error, output,
+                          http_status, output_truncated, output_original_size)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, job_id, number, started_at, finished_at, error, output, http_status, output_truncated, output_original_size
 `
 
 type InsertAttemptParams struct {
-	JobID      int64
-	Number     int64
-	StartedAt  int64
-	FinishedAt int64
-	Error      string
-	Output     []byte
+	JobID              int64
+	Number             int64
+	StartedAt          int64
+	FinishedAt         int64
+	Error              string
+	Output             []byte
+	HttpStatus         sql.NullInt64
+	OutputTruncated    int64
+	OutputOriginalSize sql.NullInt64
 }
 
 func (q *Queries) InsertAttempt(ctx context.Context, arg InsertAttemptParams) (JobAttempt, error) {
@@ -263,6 +267,9 @@ func (q *Queries) InsertAttempt(ctx context.Context, arg InsertAttemptParams) (J
 		arg.FinishedAt,
 		arg.Error,
 		arg.Output,
+		arg.HttpStatus,
+		arg.OutputTruncated,
+		arg.OutputOriginalSize,
 	)
 	var i JobAttempt
 	err := row.Scan(
@@ -273,6 +280,9 @@ func (q *Queries) InsertAttempt(ctx context.Context, arg InsertAttemptParams) (J
 		&i.FinishedAt,
 		&i.Error,
 		&i.Output,
+		&i.HttpStatus,
+		&i.OutputTruncated,
+		&i.OutputOriginalSize,
 	)
 	return i, err
 }
@@ -327,7 +337,7 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (Job, erro
 }
 
 const listAttempts = `-- name: ListAttempts :many
-SELECT id, job_id, number, started_at, finished_at, error, output FROM job_attempts
+SELECT id, job_id, number, started_at, finished_at, error, output, http_status, output_truncated, output_original_size FROM job_attempts
 WHERE job_id = ?
 ORDER BY number, id
 `
@@ -349,6 +359,9 @@ func (q *Queries) ListAttempts(ctx context.Context, jobID int64) ([]JobAttempt, 
 			&i.FinishedAt,
 			&i.Error,
 			&i.Output,
+			&i.HttpStatus,
+			&i.OutputTruncated,
+			&i.OutputOriginalSize,
 		); err != nil {
 			return nil, err
 		}

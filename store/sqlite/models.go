@@ -38,13 +38,16 @@ type Job struct {
 }
 
 type JobAttempt struct {
-	ID         int64
-	JobID      int64
-	Number     int64
-	StartedAt  int64
-	FinishedAt int64
-	Error      string
-	Output     []byte
+	ID                 int64
+	JobID              int64
+	Number             int64
+	StartedAt          int64
+	FinishedAt         int64
+	Error              string
+	Output             []byte
+	HttpStatus         sql.NullInt64
+	OutputTruncated    int64
+	OutputOriginalSize sql.NullInt64
 }
 
 type Queue struct {

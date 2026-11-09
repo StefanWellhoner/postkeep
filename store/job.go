@@ -19,12 +19,14 @@ type JobStore interface {
 	// Returns ErrNotFound or ErrConflict when the lease is not held by WorkerID.
 	ExtendLease(ctx context.Context, opts ExtendLeaseOpts) (Job, error)
 
-	// CompleteJob marks the job completed and appends a successful Attempt with Output.
+	// CompleteJob marks the job completed and appends a successful Attempt
+	// with opts metadata (output is capped at MaxAttemptOutputBytes).
 	CompleteJob(ctx context.Context, opts CompleteOpts) (Job, error)
 
-	// FailJob records a failed Attempt. When RetryAt is set (and MaxAttempt is false),
-	// the job returns to JobStatePending with ScheduledAt = *RetryAt; otherwise it
-	// becomes JobStateFailed.
+	// FailJob records a failed Attempt, including any Output on opts
+	// (capped at MaxAttemptOutputBytes). When RetryAt is set (and MaxAttempt
+	// is false), the job returns to JobStatePending with ScheduledAt =
+	// *RetryAt; otherwise it becomes JobStateFailed.
 	FailJob(ctx context.Context, opts FailOpts) (Job, error)
 
 	// CancelJob moves a pending or running job to JobStateCancelled.

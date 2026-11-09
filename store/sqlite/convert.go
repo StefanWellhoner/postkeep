@@ -112,15 +112,26 @@ func toJobs(rs []Job) []store.Job {
 }
 
 func toAttempt(r JobAttempt) store.Attempt {
-	return store.Attempt{
-		ID:         r.ID,
-		JobID:      r.JobID,
-		Number:     int(r.Number),
-		StartedAt:  fromNanos(r.StartedAt),
-		FinishedAt: fromNanos(r.FinishedAt),
-		Error:      r.Error,
-		Output:     nilIfEmpty(r.Output),
+	a := store.Attempt{
+		ID:              r.ID,
+		JobID:           r.JobID,
+		Number:          int(r.Number),
+		StartedAt:       fromNanos(r.StartedAt),
+		FinishedAt:      fromNanos(r.FinishedAt),
+		Error:           r.Error,
+		Output:          nilIfEmpty(r.Output),
+		OutputTruncated: r.OutputTruncated != 0,
 	}
+	// A stored 0 is treated as absent; missing HTTP metadata is NULL, not 0.
+	if r.HttpStatus.Valid && r.HttpStatus.Int64 != 0 {
+		v := int(r.HttpStatus.Int64)
+		a.HTTPStatus = &v
+	}
+	if r.OutputOriginalSize.Valid {
+		v := r.OutputOriginalSize.Int64
+		a.OutputOriginalSize = &v
+	}
+	return a
 }
 
 func toQueue(r Queue) store.Queue {

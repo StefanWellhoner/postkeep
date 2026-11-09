@@ -14,9 +14,10 @@ type EventGetter interface {
 	GetEvent(ctx context.Context, id int64) (store.Event, error)
 }
 
-// ResultFunc observes every forwarding attempt. It is the seam for
-// recording attempt status and output on the timeline (PK-35). It runs on
-// the worker goroutine; keep it fast.
+// ResultFunc observes every forwarding attempt. It runs on the worker
+// goroutine after the engine-owned collector has recorded status and
+// output; keep it fast. It must not insert attempts or call
+// CompleteJob/FailJob — the engine is the sole finalization owner.
 type ResultFunc func(ctx context.Context, res Result, err error)
 
 // Handler returns a job handler that loads the job's event and forwards its
@@ -35,6 +36,11 @@ func Handler(events EventGetter, f *Forwarder, onResult ResultFunc) func(context
 			return err
 		}
 		res, err := f.Do(ctx, ev.Body)
+		// Record metadata for the engine's finalization transaction. A
+		// missing event never reaches this path, so those attempts keep
+		// a NULL http_status. Status 0 (no response) is also stored as
+		// NULL, not 0.
+		postkeep.RecordAttempt(ctx, attemptMeta(res))
 		if onResult != nil {
 			onResult(ctx, res, err)
 		}
@@ -49,4 +55,13 @@ func Handler(events EventGetter, f *Forwarder, onResult ResultFunc) func(context
 // c.Store(). Route events to it with a Rule whose Kind is f.Kind().
 func Register(c *postkeep.Client, f *Forwarder, onResult ResultFunc) error {
 	return postkeep.Register(c, f.Kind(), Handler(c.Store(), f, onResult))
+}
+
+func attemptMeta(res Result) store.AttemptMeta {
+	meta := store.AttemptMeta{Output: res.Body, OutputTruncated: res.Truncated}
+	if res.StatusCode != 0 {
+		code := res.StatusCode
+		meta.HTTPStatus = &code
+	}
+	return meta
 }

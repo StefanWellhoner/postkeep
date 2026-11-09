@@ -179,23 +179,31 @@ func (c *Client) runJob(ctx context.Context, j store.Job) {
 	c.mu.RUnlock()
 
 	start := time.Now()
-	var err error
+	var (
+		err     error
+		scratch *attemptScratch
+	)
 	if !ok {
 		err = permanent{fmt.Errorf("no worker registered for kind %q", j.Kind)}
 	} else {
 		hctx, cancel := context.WithTimeout(context.WithValue(ctx, jobKey{}, j), c.opts.Lease)
+		hctx, scratch = withAttemptScratch(hctx)
 		err = call(hctx, w, j.Args)
 		cancel()
 	}
 	took := time.Since(start)
+	meta := scratch.snapshot()
 
 	// Record the outcome even if the handler context was cancelled.
+	// Persistence uses this bounded context, not the (possibly cancelled)
+	// handler context, so ResultFunc metadata is written once with the
+	// job transition in a single engine-owned transaction.
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 
 	outcome := "completed"
 	if err == nil {
-		if _, serr := c.store.CompleteJob(sctx, store.CompleteOpts{JobID: j.ID}); serr != nil {
+		if _, serr := c.store.CompleteJob(sctx, store.CompleteOpts{JobID: j.ID, AttemptMeta: meta}); serr != nil {
 			log.Error().Err(serr).Msg("record job completion failed")
 			return
 		}
@@ -203,7 +211,7 @@ func (c *Client) runJob(ctx context.Context, j store.Job) {
 	} else {
 		var p permanent
 		retry := !errors.As(err, &p) && j.Attempt < j.MaxAttempts
-		opts := store.FailOpts{JobID: j.ID, Error: err.Error(), MaxAttempt: !retry}
+		opts := store.FailOpts{JobID: j.ID, Error: err.Error(), MaxAttempt: !retry, AttemptMeta: meta}
 		outcome = "failed"
 		if retry {
 			at := c.opts.Now().Add(c.opts.RetryBackoff(j.Attempt))
