@@ -28,6 +28,7 @@ type Config struct {
 	Webhook         WebhookConfig  `mapstructure:"webhook"`
 	Routing         RoutingConfig  `mapstructure:"routing"`
 	Targets         []TargetConfig `mapstructure:"targets"`
+	Auth            AuthConfig     `mapstructure:"auth"`
 }
 
 // TargetConfig is one HTTP forwarding target (PK-34). postkeepd registers a
@@ -113,6 +114,9 @@ func loadConfig(path string) (Config, error) {
 	v.SetDefault("log_level", "info")
 	v.SetDefault("shutdown_timeout", 10*time.Second)
 	v.SetDefault("webhook.max_body_bytes", 0)
+	v.SetDefault("auth.disabled", false)
+	v.SetDefault("auth.username", "")
+	v.SetDefault("auth.password", "")
 	v.SetEnvPrefix(envPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
