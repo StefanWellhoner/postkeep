@@ -6,8 +6,9 @@
 // then stops gracefully. Routing rules from the config (routing.rules) are
 // added with AddRule before Start, and every configured HTTP target (targets)
 // gets a built-in forwarding worker under kind "forward.<name>" (PK-34).
-// Configuration comes from a file read with Viper (see
-// postkeepd.example.yaml); there is no UI yet.
+// The same listener also serves GET /api/events/{id}/timeline, the JSON
+// event history used by the UI (PK-39). Configuration comes from a file
+// read with Viper (see postkeepd.example.yaml).
 package main
 
 import (
@@ -106,7 +107,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	if err != nil {
 		return fmt.Errorf("postkeepd: listen: %w", err)
 	}
-	srv := newHTTPSource(wh, ln)
+	srv := newHTTPSource(wh, ln, client)
 	if err := client.RegisterSource(srv); err != nil {
 		_ = ln.Close()
 		return err

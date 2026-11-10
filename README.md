@@ -44,7 +44,7 @@ go build -o bin/postkeepd ./cmd/postkeepd
 ./bin/postkeepd -config postkeepd.yaml   # or POSTKEEP_CONFIG=postkeepd.yaml
 ```
 
-Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`). One HTTP server serves webhooks at `/in/{name}` and `GET /healthz`; SIGINT/SIGTERM stops it gracefully.
+Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`). One HTTP server serves webhooks at `/in/{name}`, `GET /healthz`, and `GET /api/events/{id}/timeline`; SIGINT/SIGTERM stops it gracefully.
 
 ```sh
 body='{"hello":"world"}'
@@ -57,6 +57,22 @@ An endpoint without a `secret` is open: anyone who can reach it can store events
 Routing rules come from config under `routing.rules` (see the example). Each rule needs a `source` (`webhook`) and a job `kind`, and can narrow by `endpoint` and exact `headers` (including `:path` / `:method`); `queue` defaults to `default`. Every matching rule enqueues one job, linked to the event, in the same transaction that stores it. With no rules, events are still stored and no jobs are enqueued.
 
 HTTP forwarding targets come from config under `targets` (see the example). Each target gets a built-in worker in `postkeepd` under job kind `forward.<name>`, so a routing rule with that `kind` forwards matching events. The target URL is fixed operator config (absolute `http`/`https` only, checked at startup), never taken from the event. Only the original body bytes and the headers configured on the target are sent; inbound `Authorization`, `Cookie`, proxy and hop-by-hop headers never are. A 2xx completes the job; redirects are refused and, like any other status or network error, retried with backoff until `max_attempts`. Each attempt stores its HTTP status and a raw response body of at most 64 KiB (`store.MaxAttemptOutputBytes`), with a truncation flag if capture or persistence dropped bytes. Attempts that never received an HTTP response (generic workers, rescue, a missing event, or a failure before headers) leave `http_status` empty, not 0. Loopback, private and link-local destinations are refused (checked on the resolved IP at connect time) unless the target sets `allow_private_networks: true`. Embedders can use the same worker through the `forward` package.
+
+The same server also serves `GET /api/events/{id}/timeline`, which returns one retained event's history as JSON for the UI. `{id}` is the `event_id` from the webhook's `202` body. A missing or non-positive id returns `400`; an unknown event returns `404`. Both errors are `{"error":"..."}`. The payload uses the same caps as `Client.Timeline` (64 jobs, 32 attempts per job, 256 KiB of output in memory). The path is unauthenticated, like `/healthz`; do not expose it on an untrusted network.
+
+```sh
+curl -s localhost:8080/api/events/1/timeline
+```
+
+The JSON object has:
+
+- `event` — what arrived (id, time, source, endpoint, headers, and `body`)
+- `matches` — the current routing rules that match the event
+- `jobs` — the event's jobs, oldest first, each with its attempts
+- `entries` — the same history in chronological order (`arrival`, `match`, `job`, `attempt`)
+- `truncated` — true when jobs, attempts, or output were dropped to stay within the caps
+
+`body` and `output` are standard JSON base64 strings. `http_status` is omitted when an attempt never received an HTTP response (it is never `0`). `output_truncated` is true when capture or persistence already dropped bytes (stored output is capped at 64 KiB). `output_omitted` is true when the timeline dropped the raw output to stay within the in-memory cap; status, error, and `http_status` remain.
 
 ## Developing
 

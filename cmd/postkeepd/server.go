@@ -15,29 +15,25 @@ import (
 // httpSource is the source.Source postkeepd registers with the Client. Its
 // Run serves postkeepd's single HTTP server: the webhook Handler is mounted
 // on the shared mux with the Client as Ingester (so there is no second
-// ingest path), next to /healthz. The webhook Source's own listener (Run /
-// Serve) is never used.
+// ingest path), next to /healthz and GET /api/events/{id}/timeline. The
+// webhook Source's own listener (Run / Serve) is never used.
 type httpSource struct {
 	wh   *webhook.Source
 	ln   net.Listener
 	errc chan error // receives a non-shutdown Serve error
+	tl   timelineLoader
 }
 
 var _ source.Source = (*httpSource)(nil)
 
-func newHTTPSource(wh *webhook.Source, ln net.Listener) *httpSource {
-	return &httpSource{wh: wh, ln: ln, errc: make(chan error, 1)}
+func newHTTPSource(wh *webhook.Source, ln net.Listener, tl timelineLoader) *httpSource {
+	return &httpSource{wh: wh, ln: ln, errc: make(chan error, 1), tl: tl}
 }
 
 func (s *httpSource) Name() string { return s.wh.Name() }
 
 func (s *httpSource) Run(ctx context.Context, in source.Ingester) error {
-	mux := http.NewServeMux()
-	mux.Handle("/in/", s.wh.Handler(in))
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("ok\n"))
-	})
+	mux := s.mux(in)
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -64,4 +60,16 @@ func (s *httpSource) Run(ctx context.Context, in source.Ingester) error {
 		return fmt.Errorf("postkeepd: shutdown: %w", err)
 	}
 	return nil
+}
+
+// mux is the shared HTTP surface: webhooks, health, and the timeline API.
+func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/in/", s.wh.Handler(in))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	mux.Handle(timelinePattern, timelineHandler{load: s.tl})
+	return mux
 }
