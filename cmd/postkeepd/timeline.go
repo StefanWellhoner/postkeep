@@ -190,17 +190,13 @@ func newTimelineResponse(tl postkeep.Timeline) timelineResponseJSON {
 }
 
 func encodeTimelineEvent(ev store.Event) timelineEventJSON {
-	headers := ev.Headers
-	if headers == nil {
-		headers = map[string]string{}
-	}
 	body := ev.Body
 	if body == nil {
 		body = []byte{}
 	}
 	return timelineEventJSON{
 		ID: ev.ID, CreatedAt: ev.CreatedAt, Source: ev.Source, Endpoint: ev.Endpoint,
-		ContentType: ev.ContentType, Headers: headers, Body: body, DedupeKey: ev.DedupeKey,
+		ContentType: ev.ContentType, Headers: redactHeaders(ev.Headers), Body: body, DedupeKey: ev.DedupeKey,
 	}
 }
 

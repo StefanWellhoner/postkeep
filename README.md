@@ -79,13 +79,15 @@ HTTP forwarding targets come from config under `targets` (see the example). Each
 
 The same server also serves `GET /api/events/{id}/timeline`, which returns one retained event's history as JSON for the UI. `{id}` is the `event_id` from the webhook's `202` body. A missing or non-positive id returns `400`; an unknown event returns `404`. Both errors are `{"error":"..."}`. The payload uses the same caps as `Client.Timeline` (64 jobs, 32 attempts per job, 256 KiB of output in memory). Like every `/api/*` and UI route it requires HTTP Basic auth (see [Authentication](#authentication)).
 
+Secret inbound header values (`Authorization`, `Cookie`, and `Postkeep-Signature`, matched case-insensitively) are replaced with `[redacted]` in API responses. Header names stay visible, including on the top-level `event` and on the arrival entry. Redaction happens only when encoding the HTTP response; stored events and `Client.Timeline` still hold the original values.
+
 ```sh
 curl -s localhost:8080/api/events/1/timeline
 ```
 
 The JSON object has:
 
-- `event` — what arrived (id, time, source, endpoint, headers, and `body`)
+- `event` — what arrived (id, time, source, endpoint, headers, and `body`). Secret header values are `[redacted]`
 - `matches` — the current routing rules that match the event
 - `jobs` — the event's jobs, oldest first, each with its attempts
 - `entries` — the same history in chronological order (`arrival`, `match`, `job`, `attempt`)
