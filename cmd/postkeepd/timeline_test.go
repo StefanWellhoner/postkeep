@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
@@ -107,14 +110,89 @@ func TestTimelineHandlerValidation(t *testing.T) {
 	}
 }
 
-func TestTimelineHandlerStoreError(t *testing.T) {
-	h := muxTimeline(timelineHandler{load: stubTimeline{err: errors.New("db down")}})
-	rr := doTimeline(h, http.MethodGet, "/api/events/1/timeline")
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500: %s", rr.Code, rr.Body.Bytes())
+func TestTimelineHandlerLogs500s(t *testing.T) {
+	const secret = "Bearer pk72-must-not-appear"
+	tests := []struct {
+		name    string
+		h       timelineHandler
+		path    string
+		want    int
+		err     string
+		logged  bool
+		wantSub []string
+	}{
+		{
+			name:    "store error",
+			h:       timelineHandler{load: stubTimeline{err: errors.New("db down")}},
+			path:    "/api/events/1/timeline",
+			want:    http.StatusInternalServerError,
+			err:     "timeline failed",
+			logged:  true,
+			wantSub: []string{"db down", "GET /api/events/1/timeline", `"status":500`},
+		},
+		{
+			name:    "nil loader",
+			h:       timelineHandler{},
+			path:    "/api/events/2/timeline",
+			want:    http.StatusInternalServerError,
+			err:     "timeline failed",
+			logged:  true,
+			wantSub: []string{"timeline loader is nil", "GET /api/events/2/timeline", `"status":500`},
+		},
+		{
+			name:   "not found is not logged",
+			h:      timelineHandler{load: stubTimeline{err: store.ErrNotFound}},
+			path:   "/api/events/99/timeline",
+			want:   http.StatusNotFound,
+			err:    "event not found",
+			logged: false,
+		},
+		{
+			name:   "bad id is not logged",
+			h:      timelineHandler{load: stubTimeline{err: errors.New("db down")}},
+			path:   "/api/events/0/timeline",
+			want:   http.StatusBadRequest,
+			err:    "invalid event id",
+			logged: false,
+		},
 	}
-	if got := decodeError(t, rr); got != "timeline failed" {
-		t.Fatalf("error = %q", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			tt.h.log = zerolog.New(&buf)
+			req := httptest.NewRequest(http.MethodGet, tt.path, strings.NewReader(`{"body":"should-not-be-logged"}`))
+			req.Header.Set("Authorization", secret)
+			req.Header.Set("Cookie", "pk72-cookie-secret")
+			rr := httptest.NewRecorder()
+			muxTimeline(tt.h).ServeHTTP(rr, req)
+			if rr.Code != tt.want {
+				t.Fatalf("status = %d, want %d: %s", rr.Code, tt.want, rr.Body.Bytes())
+			}
+			if got := decodeError(t, rr); got != tt.err {
+				t.Fatalf("error = %q, want %q", got, tt.err)
+			}
+			logs := buf.String()
+			if !tt.logged {
+				if logs != "" {
+					t.Fatalf("unexpected log: %s", logs)
+				}
+				return
+			}
+			// Exactly one structured line (zerolog terminates with a newline).
+			if strings.Count(logs, "\n") != 1 || !strings.HasSuffix(logs, "\n") {
+				t.Fatalf("want one log line, got %q", logs)
+			}
+			for _, sub := range tt.wantSub {
+				if !strings.Contains(logs, sub) {
+					t.Fatalf("log %q missing %q", logs, sub)
+				}
+			}
+			for _, leak := range []string{secret, "pk72-cookie-secret", "should-not-be-logged", "Authorization", "Cookie"} {
+				if strings.Contains(logs, leak) {
+					t.Fatalf("log leaked %q: %s", leak, logs)
+				}
+			}
+		})
 	}
 }
 
@@ -391,11 +469,11 @@ func (f fakeStore) GetEvent(_ context.Context, id int64) (store.Event, error) {
 	return f.ev, nil
 }
 
-func (f fakeStore) ListJobsByEvent(context.Context, int64) ([]store.Job, error) {
+func (f fakeStore) ListJobsByEvent(context.Context, int64, int) ([]store.Job, error) {
 	return append([]store.Job(nil), f.jobs...), nil
 }
 
-func (f fakeStore) ListAttempts(_ context.Context, jobID int64) ([]store.Attempt, error) {
+func (f fakeStore) ListAttempts(_ context.Context, jobID int64, _ int) ([]store.Attempt, error) {
 	return append([]store.Attempt(nil), f.attempts[jobID]...), nil
 }
 

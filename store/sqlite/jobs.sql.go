@@ -338,12 +338,18 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (Job, erro
 
 const listAttempts = `-- name: ListAttempts :many
 SELECT id, job_id, number, started_at, finished_at, error, output, http_status, output_truncated, output_original_size FROM job_attempts
-WHERE job_id = ?
+WHERE job_id = ?1
 ORDER BY number, id
+LIMIT ?2
 `
 
-func (q *Queries) ListAttempts(ctx context.Context, jobID int64) ([]JobAttempt, error) {
-	rows, err := q.db.QueryContext(ctx, listAttempts, jobID)
+type ListAttemptsParams struct {
+	JobID int64
+	Limit int64
+}
+
+func (q *Queries) ListAttempts(ctx context.Context, arg ListAttemptsParams) ([]JobAttempt, error) {
+	rows, err := q.db.QueryContext(ctx, listAttempts, arg.JobID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -540,12 +546,18 @@ func (q *Queries) ListJobsBefore(ctx context.Context, arg ListJobsBeforeParams) 
 
 const listJobsByEvent = `-- name: ListJobsByEvent :many
 SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM jobs
-WHERE event_id = ?
+WHERE event_id = ?1
 ORDER BY created_at, id
+LIMIT ?2
 `
 
-func (q *Queries) ListJobsByEvent(ctx context.Context, eventID sql.NullInt64) ([]Job, error) {
-	rows, err := q.db.QueryContext(ctx, listJobsByEvent, eventID)
+type ListJobsByEventParams struct {
+	EventID sql.NullInt64
+	Limit   int64
+}
+
+func (q *Queries) ListJobsByEvent(ctx context.Context, arg ListJobsByEventParams) ([]Job, error) {
+	rows, err := q.db.QueryContext(ctx, listJobsByEvent, arg.EventID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

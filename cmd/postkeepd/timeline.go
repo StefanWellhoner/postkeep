@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
@@ -44,6 +46,7 @@ type timelineLoader interface {
 type timelineHandler struct {
 	load timelineLoader
 	opts postkeep.TimelineOpts
+	log  zerolog.Logger
 }
 
 func (h timelineHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +56,7 @@ func (h timelineHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.load == nil {
+		h.logAPIError(r, errors.New("postkeepd: timeline loader is nil"))
 		writeJSONError(w, http.StatusInternalServerError, "timeline failed")
 		return
 	}
@@ -62,10 +66,16 @@ func (h timelineHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "event not found")
 			return
 		}
+		h.logAPIError(r, err)
 		writeJSONError(w, http.StatusInternalServerError, "timeline failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, newTimelineResponse(tl))
+}
+
+// logAPIError records a 500: the error and route only, never headers or bodies.
+func (h timelineHandler) logAPIError(r *http.Request, err error) {
+	h.log.Error().Err(err).Str("route", r.Method+" "+r.URL.Path).Int("status", http.StatusInternalServerError).Msg("timeline failed")
 }
 
 func parseEventID(raw string) (int64, error) {

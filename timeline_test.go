@@ -35,14 +35,14 @@ func (f fakeTimelineStore) GetEvent(_ context.Context, id int64) (store.Event, e
 	return f.ev, nil
 }
 
-func (f fakeTimelineStore) ListJobsByEvent(context.Context, int64) ([]store.Job, error) {
+func (f fakeTimelineStore) ListJobsByEvent(context.Context, int64, int) ([]store.Job, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	return append([]store.Job(nil), f.jobs...), nil
 }
 
-func (f fakeTimelineStore) ListAttempts(_ context.Context, jobID int64) ([]store.Attempt, error) {
+func (f fakeTimelineStore) ListAttempts(_ context.Context, jobID int64, _ int) ([]store.Attempt, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
@@ -574,4 +574,48 @@ func equalKinds(got, want []postkeep.TimelineKind) bool {
 		}
 	}
 	return true
+}
+
+type recordingTimelineStore struct {
+	fakeTimelineStore
+	jobLimit int
+	attLimit int
+}
+
+func (r *recordingTimelineStore) ListJobsByEvent(ctx context.Context, eventID int64, limit int) ([]store.Job, error) {
+	r.jobLimit = limit
+	return r.fakeTimelineStore.ListJobsByEvent(ctx, eventID, limit)
+}
+
+func (r *recordingTimelineStore) ListAttempts(ctx context.Context, jobID int64, limit int) ([]store.Attempt, error) {
+	r.attLimit = limit
+	return r.fakeTimelineStore.ListAttempts(ctx, jobID, limit)
+}
+
+func TestLoadTimelineRequestsLimitPlusOne(t *testing.T) {
+	t0 := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
+	ev := evAt(1, t0)
+	job := jobAt(11, 1, "k", "default", t0, store.JobStateCompleted)
+	tests := []struct {
+		name         string
+		opts         postkeep.TimelineOpts
+		wantJobLimit int
+		wantAttLimit int
+	}{
+		{"defaults", postkeep.TimelineOpts{}, postkeep.DefaultTimelineMaxJobs + 1, postkeep.DefaultTimelineMaxAttemptsPerJob + 1},
+		{"custom caps", postkeep.TimelineOpts{MaxJobs: 2, MaxAttemptsPerJob: 4}, 3, 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &recordingTimelineStore{fakeTimelineStore: fakeTimelineStore{
+				ev: ev, jobs: []store.Job{job}, attempts: map[int64][]store.Attempt{11: {attAt(1, 11, 1, t0, "", nil, nil)}},
+			}}
+			if _, err := postkeep.LoadTimeline(context.Background(), rec, ev.ID, nil, tt.opts); err != nil {
+				t.Fatal(err)
+			}
+			if rec.jobLimit != tt.wantJobLimit || rec.attLimit != tt.wantAttLimit {
+				t.Fatalf("limits = jobs %d attempts %d, want jobs %d attempts %d", rec.jobLimit, rec.attLimit, tt.wantJobLimit, tt.wantAttLimit)
+			}
+		})
+	}
 }

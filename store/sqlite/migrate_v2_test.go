@@ -75,7 +75,7 @@ func TestMigrateAttemptMetadataFromV1(t *testing.T) {
 		t.Fatalf("schema versions = %v, want [1 2]", versions)
 	}
 
-	atts := must(db.ListAttempts(ctx, 1)).get(t)
+	atts := must(db.ListAttempts(ctx, 1, 0)).get(t)
 	if len(atts) != 1 || string(atts[0].Output) != "old" {
 		t.Fatalf("attempts = %+v", atts)
 	}

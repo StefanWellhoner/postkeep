@@ -176,7 +176,7 @@ func TestRetryThenSucceed(t *testing.T) {
 	if j.Attempt != 2 {
 		t.Fatalf("attempt = %d, want 2", j.Attempt)
 	}
-	atts, _ := db.ListAttempts(context.Background(), j.ID)
+	atts, _ := db.ListAttempts(context.Background(), j.ID, 0)
 	if len(atts) != 2 || atts[0].Error != "first try fails" || atts[1].Error != "" {
 		t.Fatalf("attempts = %+v", atts)
 	}
@@ -414,7 +414,7 @@ func TestRoutingAndReplay(t *testing.T) {
 	if len(replayed) != 2 {
 		t.Fatalf("replay jobs = %+v", replayed)
 	}
-	all, _ := db.ListJobsByEvent(ctx, push.ID)
+	all, _ := db.ListJobsByEvent(ctx, push.ID, 0)
 	if len(all) != 4 {
 		t.Fatalf("event jobs = %d, want 4", len(all))
 	}
@@ -557,7 +557,7 @@ func TestRescueExpiredLeaseAtMaxAttempts(t *testing.T) {
 	if ran.Load() != 0 {
 		t.Fatal("handler ran after max-attempt rescue fail")
 	}
-	atts, err := db.ListAttempts(ctx, j.ID)
+	atts, err := db.ListAttempts(ctx, j.ID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

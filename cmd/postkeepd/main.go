@@ -113,6 +113,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	}
 	srv := newHTTPSource(wh, ln, client)
 	srv.auth = auth
+	srv.log = log
 	if err := client.RegisterSource(srv); err != nil {
 		_ = ln.Close()
 		return err

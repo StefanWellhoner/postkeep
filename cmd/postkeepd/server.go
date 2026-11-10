@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 )
@@ -23,6 +25,7 @@ type httpSource struct {
 	errc chan error // receives a non-shutdown Serve error
 	tl   timelineLoader
 	auth func(http.Handler) http.Handler
+	log  zerolog.Logger
 }
 
 var _ source.Source = (*httpSource)(nil)
@@ -70,6 +73,6 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	mux.Handle(timelinePattern, timelineHandler{load: s.tl})
+	mux.Handle(timelinePattern, timelineHandler{load: s.tl, log: s.log})
 	return mux
 }

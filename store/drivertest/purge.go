@@ -57,7 +57,7 @@ func testPurgeKeepsLiveWork(t *testing.T, s store.Store) {
 	for _, e := range []store.Event{oldBare, oldCompleted, oldFailed, oldCancelled} {
 		_, err := s.GetEvent(ctx(t), e.ID)
 		wantErr(t, err, store.ErrNotFound)
-		if js := must(s.ListJobsByEvent(ctx(t), e.ID)).get(t); len(js) != 0 {
+		if js := must(s.ListJobsByEvent(ctx(t), e.ID, 0)).get(t); len(js) != 0 {
 			t.Fatalf("purged event %d (%s) still has jobs %v", e.ID, e.Endpoint, jobIDs(js))
 		}
 	}
@@ -68,7 +68,7 @@ func testPurgeKeepsLiveWork(t *testing.T, s store.Store) {
 	}
 	wantState(t, must(s.GetJob(ctx(t), pendingJob.ID)).get(t), store.JobStatePending)
 	wantState(t, must(s.GetJob(ctx(t), runningJob.ID)).get(t), store.JobStateRunning)
-	if js := must(s.ListJobsByEvent(ctx(t), oldMixed.ID)).get(t); len(js) != 2 {
+	if js := must(s.ListJobsByEvent(ctx(t), oldMixed.ID, 0)).get(t); len(js) != 2 {
 		t.Fatalf("kept event %d has %d jobs, want 2", oldMixed.ID, len(js))
 	}
 

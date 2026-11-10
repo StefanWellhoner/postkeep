@@ -5,6 +5,15 @@ import (
 	"time"
 )
 
+// Default list limits are the timeline caps plus one, so LoadTimeline can
+// detect truncation without loading an unbounded result. A non-positive
+// limit argument uses these defaults. Drivers also cap at their max list
+// limit.
+const (
+	DefaultListJobsByEventLimit = 65 // postkeep.DefaultTimelineMaxJobs + 1
+	DefaultListAttemptsLimit    = 33 // postkeep.DefaultTimelineMaxAttemptsPerJob + 1
+)
+
 // JobStore persists jobs and their attempts.
 type JobStore interface {
 	// EnqueueJob inserts a job in JobStatePending (or pending-until ScheduledAt).
@@ -39,10 +48,12 @@ type JobStore interface {
 	ListJobs(ctx context.Context, opts ListJobsOpts) ([]Job, error)
 
 	// ListJobsByEvent returns jobs linked to eventID, oldest-first (timeline order).
-	ListJobsByEvent(ctx context.Context, eventID int64) ([]Job, error)
+	// A non-positive limit uses DefaultListJobsByEventLimit. The result is always bounded.
+	ListJobsByEvent(ctx context.Context, eventID int64, limit int) ([]Job, error)
 
 	// ListAttempts returns attempts for jobID, oldest-first (timeline order).
-	ListAttempts(ctx context.Context, jobID int64) ([]Attempt, error)
+	// A non-positive limit uses DefaultListAttemptsLimit. The result is always bounded.
+	ListAttempts(ctx context.Context, jobID int64, limit int) ([]Attempt, error)
 
 	// RescueExpired reclaims jobs whose lease has expired. Jobs still under
 	// MaxAttempts return to JobStatePending (claimable immediately); jobs at

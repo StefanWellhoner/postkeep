@@ -16,7 +16,7 @@ import (
 
 func attemptsOf(t *testing.T, db store.Store, jobID int64) []store.Attempt {
 	t.Helper()
-	as, err := db.ListAttempts(context.Background(), jobID)
+	as, err := db.ListAttempts(context.Background(), jobID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
