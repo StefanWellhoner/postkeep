@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -344,9 +346,10 @@ func TestPostkeepdForwardsToHTTPTarget(t *testing.T) {
 	// The job completes once the 2xx is recorded. Allow a longer window
 	// than the HTTP wait: the Pi runner often has other packages in
 	// flight, and finalize can lag the observed request.
+	ro := openQueryOnly(t, dbPath)
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		js := listJobs(t, dbPath)
+		js := listJobs(t, ro)
 		if jobCompletedState(js) {
 			break
 		}
@@ -360,16 +363,41 @@ func TestPostkeepdForwardsToHTTPTarget(t *testing.T) {
 	}
 }
 
-// listJobs opens a short-lived connection to the server's database.
-func listJobs(t *testing.T, dbPath string) []store.Job {
+// openQueryOnly opens one read-only handle on the server's live database.
+// It does not take a writer or run migrations.
+func openQueryOnly(t *testing.T, dbPath string) *sql.DB {
 	t.Helper()
-	db, err := sqlite.OpenDB(context.Background(), dbPath, sqlite.Options{})
+	q := url.Values{}
+	q.Set("_query_only", "on")
+	q.Set("_busy_timeout", "5000")
+	db, err := sql.Open("sqlite", dbPath+"?"+q.Encode())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close() }()
-	js, err := db.ListJobs(context.Background(), store.ListJobsOpts{Limit: 10})
+	if err := db.PingContext(context.Background()); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func listJobs(t *testing.T, db *sql.DB) []store.Job {
+	t.Helper()
+	rows, err := db.QueryContext(context.Background(), `SELECT id, kind, state, attempt, last_error FROM jobs ORDER BY created_at, id`)
 	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var js []store.Job
+	for rows.Next() {
+		var j store.Job
+		if err := rows.Scan(&j.ID, &j.Kind, &j.State, &j.Attempt, &j.LastError); err != nil {
+			t.Fatal(err)
+		}
+		js = append(js, j)
+	}
+	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
 	return js
