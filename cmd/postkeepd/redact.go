@@ -9,9 +9,10 @@ const redactedHeaderValue = "[redacted]"
 // secretHeaderNames are the inbound headers whose values must never leave
 // the API. Comparison is case-insensitive; the stored name is preserved.
 var secretHeaderNames = map[string]struct{}{
-	"authorization":      {},
-	"cookie":             {},
-	"postkeep-signature": {},
+	"authorization":       {},
+	"proxy-authorization": {},
+	"cookie":              {},
+	"postkeep-signature":  {},
 }
 
 // redactHeaders returns a copy of h with secret header values replaced by

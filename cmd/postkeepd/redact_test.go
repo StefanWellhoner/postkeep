@@ -26,44 +26,50 @@ func TestRedactHeaders(t *testing.T) {
 		{
 			name: "canonical names",
 			in: map[string]string{
-				"Authorization":      "Bearer super-secret-token",
-				"Cookie":             "session=super-secret-cookie",
-				"Postkeep-Signature": "super-secret-sig",
-				"X-Request-Id":       "abc-123",
-				":method":            "POST",
+				"Authorization":       "Bearer super-secret-token",
+				"Proxy-Authorization": "Basic super-secret-proxy",
+				"Cookie":              "session=super-secret-cookie",
+				"Postkeep-Signature":  "super-secret-sig",
+				"X-Request-Id":        "abc-123",
+				":method":             "POST",
 			},
 			want: map[string]string{
-				"Authorization":      redactedHeaderValue,
-				"Cookie":             redactedHeaderValue,
-				"Postkeep-Signature": redactedHeaderValue,
-				"X-Request-Id":       "abc-123",
-				":method":            "POST",
+				"Authorization":       redactedHeaderValue,
+				"Proxy-Authorization": redactedHeaderValue,
+				"Cookie":              redactedHeaderValue,
+				"Postkeep-Signature":  redactedHeaderValue,
+				"X-Request-Id":        "abc-123",
+				":method":             "POST",
 			},
 		},
 		{
 			name: "mixed-case names keep original spelling",
 			in: map[string]string{
-				"authorization":      "Bearer mixed-auth",
-				"COOKIE":             "sid=mixed-cookie",
-				"postkeep-signature": "mixed-sig",
-				"AUTHORIZATION":      "Basic other-auth",
+				"authorization":       "Bearer mixed-auth",
+				"PROXY-AUTHORIZATION": "Basic mixed-proxy",
+				"COOKIE":              "sid=mixed-cookie",
+				"postkeep-signature":  "mixed-sig",
+				"AUTHORIZATION":       "Basic other-auth",
 			},
 			want: map[string]string{
-				"authorization":      redactedHeaderValue,
-				"COOKIE":             redactedHeaderValue,
-				"postkeep-signature": redactedHeaderValue,
-				"AUTHORIZATION":      redactedHeaderValue,
+				"authorization":       redactedHeaderValue,
+				"PROXY-AUTHORIZATION": redactedHeaderValue,
+				"COOKIE":              redactedHeaderValue,
+				"postkeep-signature":  redactedHeaderValue,
+				"AUTHORIZATION":       redactedHeaderValue,
 			},
 		},
 		{
 			name: "multi-value cookies already joined",
 			in: map[string]string{
-				"Cookie":        "a=1, b=2, c=super-secret-multi",
-				"Authorization": "Bearer one, Bearer two",
+				"Cookie":              "a=1, b=2, c=super-secret-multi",
+				"Authorization":       "Bearer one, Bearer two",
+				"Proxy-Authorization": "Basic one, Basic two",
 			},
 			want: map[string]string{
-				"Cookie":        redactedHeaderValue,
-				"Authorization": redactedHeaderValue,
+				"Cookie":              redactedHeaderValue,
+				"Authorization":       redactedHeaderValue,
+				"Proxy-Authorization": redactedHeaderValue,
 			},
 		},
 		{
@@ -97,12 +103,13 @@ func TestRedactHeaders(t *testing.T) {
 }
 
 func TestRedactHeadersJSONOmitsSecrets(t *testing.T) {
-	secrets := []string{"Bearer leak-me-auth", "session=leak-me-cookie", "leak-me-sig"}
+	secrets := []string{"Bearer leak-me-auth", "Basic leak-me-proxy", "session=leak-me-cookie", "leak-me-sig"}
 	in := map[string]string{
-		"AuThOrIzAtIoN":      secrets[0],
-		"cookie":             secrets[1],
-		"POSTKEEP-SIGNATURE": secrets[2],
-		"X-Extra":            "ok",
+		"AuThOrIzAtIoN":       secrets[0],
+		"proxy-authorization": secrets[1],
+		"cookie":              secrets[2],
+		"POSTKEEP-SIGNATURE":  secrets[3],
+		"X-Extra":             "ok",
 	}
 	raw, err := json.Marshal(redactHeaders(in))
 	if err != nil {
