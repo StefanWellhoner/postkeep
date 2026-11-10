@@ -16,6 +16,8 @@ It takes in events from webhooks (and later Kafka, NATS and similar sources), ke
 
 The root `postkeep` package is the embeddable API: build a `Client` over a store driver (SQLite today), register typed workers, add routing rules, and `Start` it. Logging uses [zerolog](https://github.com/rs/zerolog) and metrics use an OTel `MeterProvider` you pass in; the library never starts an HTTP server or exporter. See [`examples/embed`](examples/embed) (`go run ./examples/embed`) and the package godoc examples.
 
+`Client.Timeline` (and `LoadTimeline`) assembles the history of one retained event: what arrived (time, headers and body), which current rules match it, the jobs it created (including jobs from `Replay`), and every attempt with status, error and output, in chronological order. Attempt output is already capped at 64 KiB when stored; the timeline also bounds how many jobs and attempts it keeps, and how much output it holds in memory.
+
 Events (`store.Event` / `store.NewEvent`, passed to `Client.Ingest`) carry an optional `DedupeKey`, such as a sender's delivery ID. It is stored and indexed per source and endpoint, but duplicates are not suppressed yet; that comes later.
 
 Inputs implement `source.Source` (package [`source`](source)). The rule is ack after commit: a Source calls `Client.Ingest` (or the `source.Deliver` helper) and acks its sender only when that returns nil. If the commit fails it does not ack, so the sender retries. Sink (outbound delivery) comes later with outbound targets.

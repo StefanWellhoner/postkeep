@@ -3,7 +3,8 @@
 //
 // A Client wraps any store.Store driver (for example store/sqlite). It lets
 // you register typed workers, add routing rules that turn ingested events
-// into jobs, enqueue jobs directly, replay stored events, and run an
+// into jobs, enqueue jobs directly, replay stored events, load an event's
+// timeline (arrival, matching rules, jobs, and every attempt), and run an
 // in-process claim loop plus the 7-day retention purge:
 //
 //	db, _ := sqlite.OpenDB(ctx, "postkeep.db", sqlite.Options{})

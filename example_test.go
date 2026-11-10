@@ -85,3 +85,34 @@ func ExampleClient_Ingest() {
 	// 1 deploy deploys true
 	// 1 true
 }
+
+// Assemble the chronological timeline of one ingested event.
+func ExampleClient_Timeline() {
+	ctx := context.Background()
+	dir, _ := os.MkdirTemp("", "postkeep-example-")
+	defer os.RemoveAll(dir)
+	db, _ := sqlite.OpenDB(ctx, filepath.Join(dir, "postkeep.db"), sqlite.Options{})
+	defer db.Close()
+
+	client, _ := postkeep.New(db, postkeep.Options{})
+	_ = client.AddRule(postkeep.Rule{
+		Name:     "github pushes",
+		Source:   "webhook",
+		Endpoint: "github",
+		Kind:     "deploy",
+	})
+
+	ev, _, _ := client.Ingest(ctx, store.NewEvent{
+		Source:   "webhook",
+		Endpoint: "github",
+		Body:     []byte(`{"ref":"refs/heads/main"}`),
+	})
+	tl, _ := client.Timeline(ctx, ev.ID, postkeep.TimelineOpts{})
+	for _, e := range tl.Entries {
+		fmt.Println(e.Kind)
+	}
+	// Output:
+	// arrival
+	// match
+	// job
+}
