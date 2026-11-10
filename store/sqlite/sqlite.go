@@ -266,6 +266,29 @@ func (s *session) WithTx(ctx context.Context, fn func(store.Store) error) error 
 	return err
 }
 
+// WithReadTx runs fn in a read-only transaction on the WAL reader pool.
+// Unlike WithTx, it does not take the writer lock, so ingest, claim and
+// finalize can proceed while the snapshot is held. Reads see a consistent
+// snapshot; fn must not write. Nested WithReadTx or WithTx calls on the
+// Store passed to fn reuse the open transaction. fn must not retain it.
+func (s *session) WithReadTx(ctx context.Context, fn func(store.Store) error) error {
+	if s.tx != nil {
+		return fn(s)
+	}
+	tx, err := s.c.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("sqlite: begin read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(&session{c: s.c, tx: tx, q: New(tx)}); err != nil {
+		return err
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return fmt.Errorf("sqlite: end read: %w", err)
+	}
+	return nil
+}
+
 func listLimit(n int) int64 {
 	switch {
 	case n <= 0:

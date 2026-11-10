@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -341,35 +343,79 @@ func TestPostkeepdForwardsToHTTPTarget(t *testing.T) {
 		t.Fatalf("target saw body %q headers %v", s.body, s.hdr)
 	}
 
-	// The job completes once the 2xx is recorded.
-	deadline := time.Now().Add(5 * time.Second)
+	// The job completes once the 2xx is recorded. Allow a longer window
+	// than the HTTP wait: the Pi runner often has other packages in
+	// flight, and finalize can lag the observed request.
+	ro := openQueryOnly(t, dbPath)
+	deadline := time.Now().Add(20 * time.Second)
 	for {
-		if done := jobCompleted(t, dbPath); done || time.Now().After(deadline) {
-			if !done {
-				t.Fatal("forward job not completed")
-			}
+		js := listJobs(t, ro)
+		if jobCompletedState(js) {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		if time.Now().After(deadline) {
+			t.Fatalf("forward job not completed: %s", jobBrief(js))
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// jobCompleted reports whether the single forward.sink job is completed.
-func jobCompleted(t *testing.T, dbPath string) bool {
+// openQueryOnly opens one read-only handle on the server's live database.
+// It does not take a writer or run migrations.
+func openQueryOnly(t *testing.T, dbPath string) *sql.DB {
 	t.Helper()
-	db, err := sqlite.OpenDB(context.Background(), dbPath, sqlite.Options{})
+	q := url.Values{}
+	q.Set("_query_only", "on")
+	q.Set("_busy_timeout", "5000")
+	db, err := sql.Open("sqlite", dbPath+"?"+q.Encode())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close() }()
-	js, err := db.ListJobs(context.Background(), store.ListJobsOpts{Limit: 10})
+	if err := db.PingContext(context.Background()); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func listJobs(t *testing.T, db *sql.DB) []store.Job {
+	t.Helper()
+	rows, err := db.QueryContext(context.Background(), `SELECT id, kind, state, attempt, last_error FROM jobs ORDER BY created_at, id`)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer rows.Close()
+	var js []store.Job
+	for rows.Next() {
+		var j store.Job
+		if err := rows.Scan(&j.ID, &j.Kind, &j.State, &j.Attempt, &j.LastError); err != nil {
+			t.Fatal(err)
+		}
+		js = append(js, j)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return js
+}
+
+func jobCompletedState(js []store.Job) bool {
 	return len(js) == 1 && js[0].Kind == "forward.sink" && js[0].State == store.JobStateCompleted
+}
+
+func jobBrief(js []store.Job) string {
+	if len(js) == 0 {
+		return "no jobs"
+	}
+	parts := make([]string, 0, len(js))
+	for _, j := range js {
+		parts = append(parts, fmt.Sprintf("id=%d kind=%s state=%s attempt=%d last_error=%q", j.ID, j.Kind, j.State, j.Attempt, j.LastError))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // Parker review 1, P1: a malformed target URL fails startup without the

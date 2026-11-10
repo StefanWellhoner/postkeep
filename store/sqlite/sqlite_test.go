@@ -649,6 +649,54 @@ func TestWithTx(t *testing.T) {
 	}
 }
 
+func TestWithReadTx(t *testing.T) {
+	ctx := context.Background()
+	db, _ := newTestDB(t)
+	ev := must(db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e"})).get(t)
+
+	// A snapshot does not see writes committed after it started, and a
+	// writer can proceed while the snapshot is held (no BEGIN IMMEDIATE).
+	started := make(chan struct{})
+	hold := make(chan struct{})
+	errc := make(chan error, 1)
+	go func() {
+		errc <- db.WithReadTx(ctx, func(tx store.Store) error {
+			if _, err := tx.GetEvent(ctx, ev.ID); err != nil {
+				return err
+			}
+			close(started)
+			<-hold
+			js, err := tx.ListJobsByEvent(ctx, ev.ID)
+			if err != nil {
+				return err
+			}
+			if len(js) != 0 {
+				return fmt.Errorf("snapshot saw %d jobs committed after it started", len(js))
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-started:
+	case err := <-errc:
+		t.Fatalf("read tx: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("read tx did not start")
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if _, err := db.EnqueueJob(writeCtx, store.NewJob{Queue: "q", Kind: "k", EventID: &ev.ID}); err != nil {
+		t.Fatalf("writer blocked by read snapshot: %v", err)
+	}
+	close(hold)
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if js := must(db.ListJobsByEvent(ctx, ev.ID)).get(t); len(js) != 1 {
+		t.Fatalf("jobs after write = %+v", js)
+	}
+}
+
 func TestNotifyWait(t *testing.T) {
 	ctx := context.Background()
 	db, _ := newTestDB(t)
