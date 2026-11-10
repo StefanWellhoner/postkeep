@@ -44,7 +44,7 @@ go build -o bin/postkeepd ./cmd/postkeepd
 ./bin/postkeepd -config postkeepd.yaml   # or POSTKEEP_CONFIG=postkeepd.yaml
 ```
 
-Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`). One HTTP server serves webhooks at `/in/{name}`, `GET /healthz`, and `GET /api/events/{id}/timeline`; SIGINT/SIGTERM stops it gracefully.
+Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`). One HTTP server serves webhooks at `/in/{name}`, `GET /healthz`, and `GET /api/events/{id}/timeline`; SIGINT/SIGTERM stops it gracefully.
 
 ```sh
 body='{"hello":"world"}'
@@ -54,11 +54,30 @@ curl -i -H "Postkeep-Signature: $sig" -d "$body" localhost:8080/in/github   # 20
 
 An endpoint without a `secret` is open: anyone who can reach it can store events.
 
+### Authentication
+
+`postkeepd` protects `/api/*` and the UI routes with HTTP Basic auth. Everything except `/in/{name}` (senders use the per-endpoint `secret`), `/healthz` and `/metrics` requires credentials, and `postkeepd` refuses to start unless they are set or auth is explicitly disabled. Set them in the config file:
+
+```yaml
+auth:
+  username: admin
+  password: change-me
+```
+
+or, to keep the password out of the file, from the environment (`POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`):
+
+```sh
+POSTKEEP_AUTH_USERNAME=admin POSTKEEP_AUTH_PASSWORD=change-me ./bin/postkeepd -config postkeepd.yaml
+curl -u admin:change-me localhost:8080/api/events/1/timeline
+```
+
+To run without authentication (for example behind a trusted reverse proxy), opt out explicitly with `auth.disabled: true` (`POSTKEEP_AUTH_DISABLED=true`); `postkeepd` logs a warning at startup. The username must not contain `:`. There are no sessions, roles or TLS: Basic credentials are sent in clear text, so serve `postkeepd` over HTTPS (for example behind a TLS-terminating proxy) when it is reachable beyond localhost.
+
 Routing rules come from config under `routing.rules` (see the example). Each rule needs a `source` (`webhook`) and a job `kind`, and can narrow by `endpoint` and exact `headers` (including `:path` / `:method`); `queue` defaults to `default`. Every matching rule enqueues one job, linked to the event, in the same transaction that stores it. With no rules, events are still stored and no jobs are enqueued.
 
 HTTP forwarding targets come from config under `targets` (see the example). Each target gets a built-in worker in `postkeepd` under job kind `forward.<name>`, so a routing rule with that `kind` forwards matching events. The target URL is fixed operator config (absolute `http`/`https` only, checked at startup), never taken from the event. Only the original body bytes and the headers configured on the target are sent; inbound `Authorization`, `Cookie`, proxy and hop-by-hop headers never are. A 2xx completes the job; redirects are refused and, like any other status or network error, retried with backoff until `max_attempts`. Each attempt stores its HTTP status and a raw response body of at most 64 KiB (`store.MaxAttemptOutputBytes`), with a truncation flag if capture or persistence dropped bytes. Attempts that never received an HTTP response (generic workers, rescue, a missing event, or a failure before headers) leave `http_status` empty, not 0. Loopback, private and link-local destinations are refused (checked on the resolved IP at connect time) unless the target sets `allow_private_networks: true`. Embedders can use the same worker through the `forward` package.
 
-The same server also serves `GET /api/events/{id}/timeline`, which returns one retained event's history as JSON for the UI. `{id}` is the `event_id` from the webhook's `202` body. A missing or non-positive id returns `400`; an unknown event returns `404`. Both errors are `{"error":"..."}`. The payload uses the same caps as `Client.Timeline` (64 jobs, 32 attempts per job, 256 KiB of output in memory). The path is unauthenticated, like `/healthz`; do not expose it on an untrusted network.
+The same server also serves `GET /api/events/{id}/timeline`, which returns one retained event's history as JSON for the UI. `{id}` is the `event_id` from the webhook's `202` body. A missing or non-positive id returns `400`; an unknown event returns `404`. Both errors are `{"error":"..."}`. The payload uses the same caps as `Client.Timeline` (64 jobs, 32 attempts per job, 256 KiB of output in memory). Like every `/api/*` and UI route it requires HTTP Basic auth (see [Authentication](#authentication)).
 
 ```sh
 curl -s localhost:8080/api/events/1/timeline

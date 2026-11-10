@@ -22,6 +22,7 @@ type httpSource struct {
 	ln   net.Listener
 	errc chan error // receives a non-shutdown Serve error
 	tl   timelineLoader
+	auth func(http.Handler) http.Handler
 }
 
 var _ source.Source = (*httpSource)(nil)
@@ -33,9 +34,8 @@ func newHTTPSource(wh *webhook.Source, ln net.Listener, tl timelineLoader) *http
 func (s *httpSource) Name() string { return s.wh.Name() }
 
 func (s *httpSource) Run(ctx context.Context, in source.Ingester) error {
-	mux := s.mux(in)
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           s.handler(in),
 		ReadHeaderTimeout: 10 * time.Second,
 		// In-flight requests keep their context through shutdown so their
 		// commits finish.

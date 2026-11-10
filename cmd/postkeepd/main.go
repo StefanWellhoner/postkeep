@@ -102,12 +102,17 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	if err != nil {
 		return err
 	}
+	auth, err := cfg.Auth.middleware(log)
+	if err != nil {
+		return err
+	}
 	// Listen before Start so a bad address fails startup, not a goroutine.
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fmt.Errorf("postkeepd: listen: %w", err)
 	}
 	srv := newHTTPSource(wh, ln, client)
+	srv.auth = auth
 	if err := client.RegisterSource(srv); err != nil {
 		_ = ln.Close()
 		return err

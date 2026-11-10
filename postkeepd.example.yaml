@@ -7,6 +7,15 @@ db: "postkeep.db"        # SQLite file (created if missing)
 log_level: "info"        # zerolog level: debug, info, warn, error
 shutdown_timeout: "10s"  # graceful stop on SIGINT/SIGTERM
 
+# HTTP Basic auth for /api/* and the UI. /in/{name}, /healthz and /metrics stay
+# open. Required: postkeepd refuses to start without credentials unless you set
+# disabled: true (it then logs a warning). Prefer env for the password:
+# POSTKEEP_AUTH_USERNAME / POSTKEEP_AUTH_PASSWORD.
+auth:
+  username: "admin"
+  password: "change-me"
+  # disabled: true  # explicit opt-out; leaves /api and the UI open
+
 webhook:
   max_body_bytes: 1048576  # 0 = default (1 MiB)
   # At least one endpoint is required; postkeepd refuses to start without.
