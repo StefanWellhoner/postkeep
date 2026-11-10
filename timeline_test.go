@@ -327,6 +327,79 @@ func TestLoadTimeline(t *testing.T) {
 				if atts[1].Attempt.HTTPStatus == nil || *atts[1].Attempt.HTTPStatus != 200 || atts[1].Attempt.Error != "" {
 					t.Fatalf("second status lost: %+v", atts[1].Attempt)
 				}
+				if len(tl.Jobs) != 1 || len(tl.Jobs[0].Attempts) != 2 {
+					t.Fatalf("jobs = %+v", tl.Jobs)
+				}
+				j1, j2 := tl.Jobs[0].Attempts[0], tl.Jobs[0].Attempts[1]
+				if string(j1.Output) != "1234" || j2.Output != nil {
+					t.Fatalf("Jobs attempts output = %q, %q", j1.Output, j2.Output)
+				}
+				if j2.HTTPStatus == nil || *j2.HTTPStatus != 200 || j2.Error != "" {
+					t.Fatalf("Jobs[0].Attempts[1] status lost: %+v", j2)
+				}
+				if atts[0].Attempt != &tl.Jobs[0].Attempts[0] || atts[1].Attempt != &tl.Jobs[0].Attempts[1] {
+					t.Fatal("Jobs and Entries attempts must share the same backing data")
+				}
+			},
+		},
+		{
+			name: "exact job and attempt caps are not truncated",
+			s: fakeTimelineStore{
+				ev: event,
+				jobs: []store.Job{
+					jobAt(11, 7, "forward.hooks", "default", t0, store.JobStateCompleted),
+					jobAt(12, 7, "audit", "audit", t0.Add(time.Minute), store.JobStatePending),
+				},
+				attempts: map[int64][]store.Attempt{
+					11: {
+						attAt(1, 11, 1, t0.Add(time.Second), "fail", status(500), []byte("a")),
+						attAt(2, 11, 2, t0.Add(2*time.Second), "", status(200), []byte("b")),
+					},
+				},
+			},
+			opts: postkeep.TimelineOpts{MaxJobs: 2, MaxAttemptsPerJob: 2, MaxOutputBytes: 1024},
+			check: func(t *testing.T, tl postkeep.Timeline) {
+				if tl.Truncated {
+					t.Fatal("exact caps should not set Truncated")
+				}
+				if len(tl.Jobs) != 2 || len(tl.Jobs[0].Attempts) != 2 {
+					t.Fatalf("jobs = %+v", tl.Jobs)
+				}
+			},
+		},
+		{
+			name: "nil HTTP status and truncation metadata carry through",
+			s: fakeTimelineStore{
+				ev:   event,
+				jobs: []store.Job{jobAt(11, 7, "forward.hooks", "default", t0, store.JobStateFailed)},
+				attempts: map[int64][]store.Attempt{
+					11: {func() store.Attempt {
+						orig := int64(99)
+						a := attAt(1, 11, 1, t0.Add(time.Second), "lease expired", nil, []byte("part"))
+						a.OutputTruncated = true
+						a.OutputOriginalSize = &orig
+						return a
+					}()},
+				},
+			},
+			opts: postkeep.TimelineOpts{MaxOutputBytes: 1024},
+			check: func(t *testing.T, tl postkeep.Timeline) {
+				if tl.Truncated || len(tl.Jobs) != 1 || len(tl.Jobs[0].Attempts) != 1 {
+					t.Fatalf("tl = %+v", tl.Jobs)
+				}
+				a := tl.Jobs[0].Attempts[0]
+				if a.HTTPStatus != nil || !a.OutputTruncated || a.OutputOriginalSize == nil || *a.OutputOriginalSize != 99 || string(a.Output) != "part" || a.Error != "lease expired" {
+					t.Fatalf("job attempt = %+v", a)
+				}
+				var entry *store.Attempt
+				for _, e := range tl.Entries {
+					if e.Kind == postkeep.TimelineKindAttempt {
+						entry = e.Attempt
+					}
+				}
+				if entry != &tl.Jobs[0].Attempts[0] {
+					t.Fatal("Jobs and Entries must share the attempt")
+				}
 			},
 		},
 	}

@@ -55,6 +55,13 @@ type TimelineStore interface {
 	ListAttempts(ctx context.Context, jobID int64) ([]store.Attempt, error)
 }
 
+// readTxStore is an optional driver capability for a consistent read-only
+// snapshot that does not take the writer lock. The SQLite driver
+// implements it on the WAL reader pool.
+type readTxStore interface {
+	WithReadTx(ctx context.Context, fn func(store.Store) error) error
+}
+
 // Timeline is the assembled history of one retained event.
 //
 // Event is the arrival (input, time, headers and body). Matches are the
@@ -150,9 +157,14 @@ func LoadTimeline(ctx context.Context, s TimelineStore, eventID int64, rules []R
 		return nil
 	}
 
-	if st, ok := s.(store.Store); ok {
-		loadErr = st.WithTx(ctx, func(tx store.Store) error { return load(tx) })
-	} else {
+	switch st := s.(type) {
+	case readTxStore:
+		// Prefer a read-only snapshot so listing does not take the
+		// writer's BEGIN IMMEDIATE lock.
+		loadErr = st.WithReadTx(ctx, func(tx store.Store) error { return load(tx) })
+	default:
+		// No snapshot API: load as-is. Do not fall back to store.WithTx;
+		// on SQLite that is BEGIN IMMEDIATE and would block writers.
 		loadErr = load(s)
 	}
 	if loadErr != nil {
@@ -190,12 +202,14 @@ func normalizeTimelineOpts(opts TimelineOpts) TimelineOpts {
 func assembleTimeline(ev store.Event, jobs []store.Job, attempts map[int64][]store.Attempt, rules []Rule, maxOutputBytes int) Timeline {
 	matches := matchingRules(rules, ev)
 	attributed := attributeMatches(matches, jobs)
+	omitted := capAttemptOutputs(jobs, attempts, maxOutputBytes)
 
 	tl := Timeline{
-		Event:   ev,
-		Matches: matches,
-		Jobs:    make([]TimelineJob, 0, len(jobs)),
-		Entries: make([]TimelineEntry, 0, 1+2*len(jobs)),
+		Event:     ev,
+		Matches:   matches,
+		Jobs:      make([]TimelineJob, 0, len(jobs)),
+		Entries:   make([]TimelineEntry, 0, 1+2*len(jobs)),
+		Truncated: len(omitted) > 0,
 	}
 
 	evCopy := ev
@@ -208,6 +222,7 @@ func assembleTimeline(ev store.Event, jobs []store.Job, attempts map[int64][]sto
 	for i, j := range jobs {
 		atts := attempts[j.ID]
 		tl.Jobs = append(tl.Jobs, TimelineJob{Job: j, Attempts: atts})
+		job := &tl.Jobs[len(tl.Jobs)-1]
 		if m := attributed[i]; m != nil {
 			mc := *m
 			tl.Entries = append(tl.Entries, TimelineEntry{
@@ -222,19 +237,73 @@ func assembleTimeline(ev store.Event, jobs []store.Job, attempts map[int64][]sto
 			At:   j.CreatedAt,
 			Job:  &jCopy,
 		})
-		for _, a := range atts {
-			aCopy := a
+		for k := range job.Attempts {
+			a := &job.Attempts[k]
 			tl.Entries = append(tl.Entries, TimelineEntry{
-				Kind:    TimelineKindAttempt,
-				At:      a.FinishedAt,
-				Attempt: &aCopy,
+				Kind:          TimelineKindAttempt,
+				At:            a.FinishedAt,
+				Attempt:       a,
+				OutputOmitted: omitted[attemptKey{jobID: a.JobID, number: a.Number}],
 			})
 		}
 	}
 
 	slices.SortStableFunc(tl.Entries, cmpTimelineEntry)
-	tl.Truncated = capTimelineOutput(tl.Entries, maxOutputBytes)
 	return tl
+}
+
+type attemptKey struct {
+	jobID  int64
+	number int
+}
+
+// capAttemptOutputs drops attempt output that would exceed the budget,
+// walking attempts in the same chronological order as timeline entries.
+// It mutates the slices in attempts in place so Jobs and Entries can share
+// them, and returns the attempts whose output was omitted.
+func capAttemptOutputs(jobs []store.Job, attempts map[int64][]store.Attempt, maxOutputBytes int) map[attemptKey]bool {
+	omitted := make(map[attemptKey]bool)
+	if maxOutputBytes <= 0 {
+		return omitted
+	}
+	type ref struct {
+		at     time.Time
+		jobID  int64
+		number int
+		a      *store.Attempt
+	}
+	refs := make([]ref, 0, len(jobs))
+	for _, j := range jobs {
+		atts := attempts[j.ID]
+		for i := range atts {
+			a := &atts[i]
+			refs = append(refs, ref{at: a.FinishedAt, jobID: a.JobID, number: a.Number, a: a})
+		}
+		attempts[j.ID] = atts
+	}
+	slices.SortStableFunc(refs, func(a, b ref) int {
+		if c := a.at.Compare(b.at); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.jobID, b.jobID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.number, b.number)
+	})
+	used := 0
+	for _, r := range refs {
+		n := len(r.a.Output)
+		if n == 0 {
+			continue
+		}
+		if used+n <= maxOutputBytes {
+			used += n
+			continue
+		}
+		r.a.Output = nil
+		omitted[attemptKey{jobID: r.jobID, number: r.number}] = true
+	}
+	return omitted
 }
 
 func matchingRules(rules []Rule, ev store.Event) []Rule {
@@ -337,32 +406,4 @@ func attemptNumber(e TimelineEntry) int {
 		return e.Attempt.Number
 	}
 	return 0
-}
-
-// capTimelineOutput walks entries in their already-sorted order and drops
-// attempt output that would exceed the budget. It returns true if any
-// output was omitted.
-func capTimelineOutput(entries []TimelineEntry, maxOutputBytes int) bool {
-	if maxOutputBytes <= 0 {
-		return false
-	}
-	used := 0
-	omitted := false
-	for i := range entries {
-		e := &entries[i]
-		if e.Kind != TimelineKindAttempt || e.Attempt == nil || len(e.Attempt.Output) == 0 {
-			continue
-		}
-		n := len(e.Attempt.Output)
-		if used+n <= maxOutputBytes {
-			used += n
-			continue
-		}
-		a := *e.Attempt
-		a.Output = nil
-		e.Attempt = &a
-		e.OutputOmitted = true
-		omitted = true
-	}
-	return omitted
 }
