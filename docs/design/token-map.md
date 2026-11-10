@@ -1,10 +1,10 @@
 # Penpot token map
 
-Maps every Penpot colour token used in the [PK-40 list-screen notes](pk-40/README.md) onto a `--color-*` variable in [`ui/web/src/colors.css`](../../ui/web/src/colors.css) (PK-68 / PR 22). Use these variables. Never invent hex, and do not add a second `docs/design/tokens.css`.
-
-The PK-40 README is not on `main` yet. This map follows [`docs/design/pk-40/README.md`](https://gitea.wellhoner.com/stefan.wellhoner/postkeep/src/branch/PK-40-design-exports/docs/design/pk-40/README.md) on [PR 27](https://gitea.wellhoner.com/stefan.wellhoner/postkeep/pulls/27).
+Maps every Penpot colour token used in the [PK-40 list-screen notes](pk-40/README.md) and the [PK-42 event-detail notes](pk-42/README.md) onto a `--color-*` variable in [`ui/web/src/colors.css`](../../ui/web/src/colors.css) (PK-68 / PR 22). Use these variables. Never invent hex, and do not add a second `docs/design/tokens.css`.
 
 Light = Rosé Pine Dawn. Dark = Rosé Pine (main). In the README, `status.*.*` means `.fg`, `.bg` and `.border`. `sidebar.text.active` is `sidebar.textActive` in Penpot.
+
+Dawn `text.primary` is `#575279` on purpose: that is the official Dawn text token in `colors.css` and in the rose-pine npm package. The current Rosé Pine website shows `#464261` for the same role; do not switch to that value.
 
 `colors.css` is the source of truth for tokens that already have a variable, even when a mix percentage in a component is slightly different from the design map. Proposed values in [New variables needed](#new-variables-needed) come from the official palette only (Dawn / Rosé Pine role names and hex). Unknowns would be marked TBD; there are none in this list.
 
@@ -19,11 +19,14 @@ This file does not change `colors.css`. Adding any proposed variable is a follow
 | `bg.subtle` | `--color-surface-muted` | Dawn / main overlay. |
 | `bg.tableHeader` | `--color-surface-hover` | No dedicated table-header variable. Values are hlLow, the same as `bg.rowHover`. The Table component currently paints the header with `--color-surface-muted` (`bg.subtle`); use `--color-surface-hover` for this token. |
 | `bg.rowHover` | `--color-surface-hover` | Dawn / main hlLow. |
+| `bg.code` | `--color-canvas` | Same values as `bg.page` (Dawn / main base). Used for the event-detail body well. |
 | `border.default` | `--color-border` | Dawn / main hlMed. |
-| `text.primary` | `--color-text` | Dawn text `#575279` / main text `#E0DEF4`. |
+| `text.primary` | `--color-text` | Dawn text `#575279` / main text `#E0DEF4`. Dawn `#575279` matches `colors.css` and the rose-pine npm package; the current Rosé Pine site shows `#464261` — keep `#575279`. |
 | `text.secondary` | `--color-text-muted` | No dedicated secondary variable. Same value as `text.muted` (subtle). |
 | `text.muted` | `--color-text-muted` | Dawn / main subtle. |
+| `text.inverse` | `--color-on-inverse` | Dawn surface `#FFFAF3` / main base `#191724`. Toast and inverted-on-solid copy. |
 | `accent.default` | `--color-primary` | Dawn pine / main foam. Same hue as `--color-success`. |
+| `brand.ink` | `--color-inverse` | Inverse surface used for toast backgrounds. Light is `#464261` in `colors.css` rather than Dawn text `#575279`; still use the CSS variable, do not invent a replacement hex. Dark is main text `#E0DEF4`. |
 | `brand.amber` | `--color-brand-amber` | Dawn / main gold. |
 | `sidebar.bg` | `--color-sidebar` | Dawn overlay / main surface. |
 | `sidebar.item.active` | `--color-surface-active` | No dedicated sidebar-item variable. SideNav already uses this for the active item. |
@@ -31,6 +34,7 @@ This file does not change `colors.css`. Adding any proposed variable is a follow
 | `sidebar.text.active` (`sidebar.textActive`) | `--color-text` | Same values as `sidebar.text`. |
 | `sidebar.muted` | `--color-text-muted` | Same values as `text.muted`. SideNav already uses this for muted sidebar copy. |
 | `skeleton` | `--color-border` | No dedicated skeleton-base variable. Values are hlMed, the same as `border.default`. The Skeleton component already uses `--color-border`. |
+| `overlay.scrim` | `--color-scrim` | Confirm-dialog dimmer. Dark matches the design map (main base `#191724` @ 65%). In light, `colors.css` uses `#464261` @ 40% rather than Dawn text `#575279` @ 40%; still use the CSS variable, do not invent a replacement hex. |
 | `status.info.fg` | `--color-info` | Dawn / main iris. |
 | `status.info.bg` | `--color-info` | No dedicated bg variable. Use StatusBadge `info`: `color-mix(in srgb, var(--color-info) 14%, var(--color-surface))`. |
 | `status.info.border` | `--color-info` | No dedicated border variable. Use StatusBadge `info`: `color-mix(in srgb, var(--color-info) 32%, var(--color-surface))`. |
