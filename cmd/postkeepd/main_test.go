@@ -341,24 +341,27 @@ func TestPostkeepdForwardsToHTTPTarget(t *testing.T) {
 		t.Fatalf("target saw body %q headers %v", s.body, s.hdr)
 	}
 
-	// The job completes once the 2xx is recorded.
-	deadline := time.Now().Add(5 * time.Second)
+	// The job completes once the 2xx is recorded. Allow a longer window
+	// than the HTTP wait: the Pi runner often has other packages in
+	// flight, and finalize can lag the observed request.
+	deadline := time.Now().Add(20 * time.Second)
 	for {
-		if done := jobCompleted(t, dbPath); done || time.Now().After(deadline) {
-			if !done {
-				t.Fatal("forward job not completed")
-			}
+		js := listJobs(t, dbPath)
+		if jobCompletedState(js) {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		if time.Now().After(deadline) {
+			t.Fatalf("forward job not completed: %s", jobBrief(js))
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// jobCompleted reports whether the single forward.sink job is completed.
-func jobCompleted(t *testing.T, dbPath string) bool {
+// listJobs opens a short-lived connection to the server's database.
+func listJobs(t *testing.T, dbPath string) []store.Job {
 	t.Helper()
 	db, err := sqlite.OpenDB(context.Background(), dbPath, sqlite.Options{})
 	if err != nil {
@@ -369,7 +372,22 @@ func jobCompleted(t *testing.T, dbPath string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return js
+}
+
+func jobCompletedState(js []store.Job) bool {
 	return len(js) == 1 && js[0].Kind == "forward.sink" && js[0].State == store.JobStateCompleted
+}
+
+func jobBrief(js []store.Job) string {
+	if len(js) == 0 {
+		return "no jobs"
+	}
+	parts := make([]string, 0, len(js))
+	for _, j := range js {
+		parts = append(parts, fmt.Sprintf("id=%d kind=%s state=%s attempt=%d last_error=%q", j.ID, j.Kind, j.State, j.Attempt, j.LastError))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // Parker review 1, P1: a malformed target URL fails startup without the
