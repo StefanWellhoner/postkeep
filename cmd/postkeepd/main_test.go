@@ -51,6 +51,9 @@ func startServerWith(t *testing.T, endpoints, extra string) (string, string, fun
 	t.Helper()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "pk.db")
+	if !strings.Contains(extra, "auth:") {
+		extra += "auth:\n  disabled: true\n"
+	}
 	cfg := writeConfig(t, "postkeepd.yaml", fmt.Sprintf(
 		"listen: 127.0.0.1:0\ndb: %q\nlog_level: debug\n%swebhook:\n  endpoints:\n%s", dbPath, extra, endpoints))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -180,7 +183,7 @@ func TestRunRefusesBadConfig(t *testing.T) {
 func TestRunListenError(t *testing.T) {
 	base, _, _ := startServer(t, "    - name: a\n")
 	addr := strings.TrimPrefix(base, "http://")
-	p := writeConfig(t, "c.yaml", fmt.Sprintf("listen: %q\ndb: %q\nwebhook:\n  endpoints:\n    - name: a\n",
+	p := writeConfig(t, "c.yaml", fmt.Sprintf("listen: %q\ndb: %q\nauth:\n  disabled: true\nwebhook:\n  endpoints:\n    - name: a\n",
 		addr, filepath.Join(t.TempDir(), "y.db")))
 	err := run(context.Background(), []string{"-config", p}, io.Discard, nil)
 	if err == nil || !strings.Contains(err.Error(), "listen") {
