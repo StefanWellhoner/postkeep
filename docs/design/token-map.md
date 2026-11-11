@@ -1,6 +1,6 @@
 # Penpot token map
 
-Maps every Penpot colour token used in the [PK-40 list-screen notes](pk-40/README.md) and the [PK-42 event-detail notes](pk-42/README.md) onto a `--color-*` variable in [`ui/web/src/colors.css`](../../ui/web/src/colors.css) (PK-68 / PR 22). Use these variables. Never invent hex, and do not add a second `docs/design/tokens.css`.
+Maps every Penpot colour token used in the [PK-40 list-screen notes](pk-40/README.md), the [PK-42 event-detail notes](pk-42/README.md) and the [PK-41 retry and cancel notes](pk-41/README.md) onto a `--color-*` variable in [`ui/web/src/colors.css`](../../ui/web/src/colors.css) (PK-68 / PR 22). Use these variables. Never invent hex, and do not add a second `docs/design/tokens.css`.
 
 Light = Rosé Pine Dawn. Dark = Rosé Pine (main). In the README, `status.*.*` means `.fg`, `.bg` and `.border`. `sidebar.text.active` is `sidebar.textActive` in Penpot.
 
@@ -51,6 +51,19 @@ This file does not change `colors.css`. Adding any proposed variable is a follow
 | `status.warn.bg` | `--color-warning-bg` | StatusBadge `warning` uses this. |
 | `status.warn.border` | `--color-warning-border` | StatusBadge `warning` uses this. |
 | `status.paused.bg` | `--color-surface` | Same as StatusBadge `outline` background. Foreground and border have no existing variable; see below. |
+
+## Button danger (PK-41)
+
+The solid Cancel control on job detail is the existing `Button` danger variant in `ui/web`. These are not new Penpot tokens and need no new CSS variables.
+
+| Use | CSS variable | Notes |
+|---|---|---|
+| Solid Cancel / destructive background | `--color-danger` | Dawn / main love. Same value as `status.danger.fg`. |
+| Solid Cancel label | `--color-on-danger` | Dawn canvas / main base. Already used by Button `danger`. |
+| Solid Cancel hover | `--color-danger-hover` | Already in `colors.css`. |
+| Solid Cancel active | `--color-danger-active` | Already in `colors.css`. |
+
+The timeline `Cancel job` text button is not this solid fill; see the [PK-41 notes](pk-41/README.md).
 
 ## New variables needed
 
