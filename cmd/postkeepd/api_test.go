@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -313,6 +314,53 @@ func TestAPIQueuesAndPauseResume(t *testing.T) {
 	}
 }
 
+func TestAPIQueuesAfterCursor(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		if _, err := s.EnsureQueue(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := apiMux(s, nil, zerolog.Nop(), apiExtras{})
+	var seen []string
+	after := ""
+	for page := 0; ; page++ {
+		if page > 5 {
+			t.Fatal("pagination did not terminate")
+		}
+		path := "/api/queues?limit=1"
+		if after != "" {
+			path += "&after=" + after
+		}
+		rr := doAPI(h, http.MethodGet, path)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d: %s", path, rr.Code, rr.Body.Bytes())
+		}
+		var got queuesListJSON
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Queues) == 0 {
+			break
+		}
+		if len(got.Queues) != 1 {
+			t.Fatalf("%s: page size = %d, want 1: %+v", path, len(got.Queues), got.Queues)
+		}
+		name := got.Queues[0].Name
+		for _, prev := range seen {
+			if prev == name {
+				t.Fatalf("repeated queue %q in %v", name, seen)
+			}
+		}
+		seen = append(seen, name)
+		after = name
+	}
+	if want := []string{"alpha", "beta", "gamma"}; !slices.Equal(seen, want) {
+		t.Fatalf("paged names = %v, want %v", seen, want)
+	}
+}
+
 func TestAPICounts(t *testing.T) {
 	ctx := context.Background()
 	s := openTestDB(t)
@@ -360,9 +408,18 @@ func TestAPILogs500WithoutHeadersOrBodies(t *testing.T) {
 	var buf bytes.Buffer
 	log := zerolog.New(&buf)
 	h := apiMux(stubAPIError{err: errors.New("db down")}, nil, log, apiExtras{})
+	const (
+		auth   = "Bearer secret-token"
+		cookie = "session=secret-cookie"
+		body   = `{"secret":"do-not-log"}`
+	)
 	for _, path := range []string{"/api/events", "/api/jobs", "/api/queues", "/api/counts"} {
 		buf.Reset()
-		rr := doAPI(h, http.MethodGet, path)
+		req := httptest.NewRequest(http.MethodGet, path, strings.NewReader(body))
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Cookie", cookie)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
 		if rr.Code != http.StatusInternalServerError {
 			t.Fatalf("%s: status = %d: %s", path, rr.Code, rr.Body.Bytes())
 		}
@@ -370,7 +427,10 @@ func TestAPILogs500WithoutHeadersOrBodies(t *testing.T) {
 		if !strings.Contains(out, "db down") || !strings.Contains(out, path) {
 			t.Fatalf("%s: log = %s", path, out)
 		}
-		for _, leak := range []string{"Authorization", "Cookie", "body", "Bearer", "secret"} {
+		for _, leak := range []string{
+			"Authorization", "Cookie", "Bearer", "secret-token",
+			"secret-cookie", "do-not-log", body,
+		} {
 			if strings.Contains(out, leak) {
 				t.Fatalf("%s: log leaked %q: %s", path, leak, out)
 			}

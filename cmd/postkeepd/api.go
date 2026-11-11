@@ -64,6 +64,17 @@ func (h apiHandler) clock() time.Time {
 	return time.Now()
 }
 
+// withReadTx runs fn against a consistent snapshot when the store offers
+// WithReadTx (the SQLite driver does). Otherwise fn runs on h.store directly.
+func (h apiHandler) withReadTx(ctx context.Context, fn func(apiStore) error) error {
+	if tx, ok := h.store.(interface {
+		WithReadTx(context.Context, func(store.Store) error) error
+	}); ok {
+		return tx.WithReadTx(ctx, func(s store.Store) error { return fn(s) })
+	}
+	return fn(h.store)
+}
+
 func (h apiHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc(eventsPattern, h.serveEvents)
 	mux.HandleFunc(jobsPattern, h.serveJobs)
@@ -91,36 +102,43 @@ func (h apiHandler) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := store.ListEventsOpts{Limit: limit}
+	var beforeID int64
 	if raw := r.URL.Query().Get("before"); raw != "" {
-		id, err := parseCursorID(raw)
+		beforeID, err = parseCursorID(raw)
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, "invalid before")
 			return
 		}
-		ev, err := h.store.GetEvent(r.Context(), id)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				writeJSONError(w, http.StatusBadRequest, "invalid before")
-				return
+	}
+	var (
+		events  []store.Event
+		tallies []store.EventJobCounts
+	)
+	err = h.withReadTx(r.Context(), func(s apiStore) error {
+		if beforeID != 0 {
+			ev, err := s.GetEvent(r.Context(), beforeID)
+			if err != nil {
+				return err
 			}
-			logAPIError(h.log, r, err, "list events failed")
-			writeJSONError(w, http.StatusInternalServerError, "list events failed")
+			opts.Before = &store.EventCursor{CreatedAt: ev.CreatedAt, ID: ev.ID}
+		}
+		var err error
+		events, err = s.ListEvents(r.Context(), opts)
+		if err != nil {
+			return err
+		}
+		ids := make([]int64, 0, len(events))
+		for _, ev := range events {
+			ids = append(ids, ev.ID)
+		}
+		tallies, err = s.JobCountsByEvent(r.Context(), ids)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeJSONError(w, http.StatusBadRequest, "invalid before")
 			return
 		}
-		opts.Before = &store.EventCursor{CreatedAt: ev.CreatedAt, ID: ev.ID}
-	}
-	events, err := h.store.ListEvents(r.Context(), opts)
-	if err != nil {
-		logAPIError(h.log, r, err, "list events failed")
-		writeJSONError(w, http.StatusInternalServerError, "list events failed")
-		return
-	}
-	ids := make([]int64, 0, len(events))
-	for _, ev := range events {
-		ids = append(ids, ev.ID)
-	}
-	tallies, err := h.store.JobCountsByEvent(r.Context(), ids)
-	if err != nil {
 		logAPIError(h.log, r, err, "list events failed")
 		writeJSONError(w, http.StatusInternalServerError, "list events failed")
 		return
@@ -166,26 +184,32 @@ func (h apiHandler) serveJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		opts.DisplayState = ds
 	}
+	var beforeID int64
 	if raw := q.Get("before"); raw != "" {
-		id, err := parseCursorID(raw)
+		beforeID, err = parseCursorID(raw)
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, "invalid before")
 			return
 		}
-		job, err := h.store.GetJob(r.Context(), id)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				writeJSONError(w, http.StatusBadRequest, "invalid before")
-				return
+	}
+	var jobs []store.Job
+	err = h.withReadTx(r.Context(), func(s apiStore) error {
+		if beforeID != 0 {
+			job, err := s.GetJob(r.Context(), beforeID)
+			if err != nil {
+				return err
 			}
-			logAPIError(h.log, r, err, "list jobs failed")
-			writeJSONError(w, http.StatusInternalServerError, "list jobs failed")
+			opts.Before = &store.JobCursor{CreatedAt: job.CreatedAt, ID: job.ID}
+		}
+		var err error
+		jobs, err = s.ListJobs(r.Context(), opts)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeJSONError(w, http.StatusBadRequest, "invalid before")
 			return
 		}
-		opts.Before = &store.JobCursor{CreatedAt: job.CreatedAt, ID: job.ID}
-	}
-	jobs, err := h.store.ListJobs(r.Context(), opts)
-	if err != nil {
 		logAPIError(h.log, r, err, "list jobs failed")
 		writeJSONError(w, http.StatusInternalServerError, "list jobs failed")
 		return
@@ -233,25 +257,29 @@ func (h apiHandler) serveCounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.clock()
-	events, err := h.store.CountEvents(r.Context(), time.Time{})
-	if err != nil {
-		logAPIError(h.log, r, err, "counts failed")
-		writeJSONError(w, http.StatusInternalServerError, "counts failed")
-		return
-	}
-	events24h, err := h.store.CountEvents(r.Context(), now.Add(-24*time.Hour))
-	if err != nil {
-		logAPIError(h.log, r, err, "counts failed")
-		writeJSONError(w, http.StatusInternalServerError, "counts failed")
-		return
-	}
-	jobs, err := h.store.CountJobs(r.Context(), now)
-	if err != nil {
-		logAPIError(h.log, r, err, "counts failed")
-		writeJSONError(w, http.StatusInternalServerError, "counts failed")
-		return
-	}
-	queues, err := h.store.CountQueues(r.Context())
+	var (
+		events    int64
+		events24h int64
+		jobs      store.JobCounts
+		queues    store.QueueCounts
+	)
+	err := h.withReadTx(r.Context(), func(s apiStore) error {
+		var err error
+		events, err = s.CountEvents(r.Context(), time.Time{})
+		if err != nil {
+			return err
+		}
+		events24h, err = s.CountEvents(r.Context(), now.Add(-24*time.Hour))
+		if err != nil {
+			return err
+		}
+		jobs, err = s.CountJobs(r.Context(), now)
+		if err != nil {
+			return err
+		}
+		queues, err = s.CountQueues(r.Context())
+		return err
+	})
 	if err != nil {
 		logAPIError(h.log, r, err, "counts failed")
 		writeJSONError(w, http.StatusInternalServerError, "counts failed")
