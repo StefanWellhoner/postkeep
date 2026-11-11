@@ -342,12 +342,12 @@ func TestJobLifecycle(t *testing.T) {
 		t.Fatalf("cancel completed err = %v", err)
 	}
 
-	atts := must(db.ListAttempts(ctx, j.ID)).get(t)
+	atts := must(db.ListAttempts(ctx, j.ID, 0)).get(t)
 	if len(atts) != 2 || atts[0].Number != 1 || atts[0].Error != "boom" ||
 		atts[1].Number != 2 || string(atts[1].Output) != "ok" || atts[1].Error != "" {
 		t.Fatalf("attempts = %+v", atts)
 	}
-	byEvent := must(db.ListJobsByEvent(ctx, ev.ID)).get(t)
+	byEvent := must(db.ListJobsByEvent(ctx, ev.ID, 0)).get(t)
 	if len(byEvent) != 1 || byEvent[0].ID != j.ID {
 		t.Fatalf("jobs by event = %+v", byEvent)
 	}
@@ -553,7 +553,7 @@ func TestRescueExpired(t *testing.T) {
 	if got.State != store.JobStatePending || got.LeaseOwner != "" || got.LastError != "lease expired" {
 		t.Fatalf("rescued job = %+v", got)
 	}
-	atts := must(db.ListAttempts(ctx, j.ID)).get(t)
+	atts := must(db.ListAttempts(ctx, j.ID, 0)).get(t)
 	if len(atts) != 1 || atts[0].Error != "lease expired" || atts[0].HTTPStatus != nil || atts[0].OutputTruncated || atts[0].OutputOriginalSize != nil {
 		t.Fatalf("attempts = %+v, want one lease-expired attempt with no HTTP metadata", atts)
 	}
@@ -591,7 +591,7 @@ func TestPurgeOlderThan(t *testing.T) {
 	if _, err := db.GetJob(ctx, doneJob.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("finished job not cascaded: %v", err)
 	}
-	if atts := must(db.ListAttempts(ctx, doneJob.ID)).get(t); len(atts) != 0 {
+	if atts := must(db.ListAttempts(ctx, doneJob.ID, 0)).get(t); len(atts) != 0 {
 		t.Fatalf("attempts not cascaded: %+v", atts)
 	}
 	must(db.GetEvent(ctx, oldLive.ID)).get(t) // kept: has a pending job
@@ -644,7 +644,7 @@ func TestWithTx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if jobs := must(db.ListJobsByEvent(ctx, evID)).get(t); len(jobs) != 1 {
+	if jobs := must(db.ListJobsByEvent(ctx, evID, 0)).get(t); len(jobs) != 1 {
 		t.Fatalf("jobs after commit = %+v", jobs)
 	}
 }
@@ -666,7 +666,7 @@ func TestWithReadTx(t *testing.T) {
 			}
 			close(started)
 			<-hold
-			js, err := tx.ListJobsByEvent(ctx, ev.ID)
+			js, err := tx.ListJobsByEvent(ctx, ev.ID, 0)
 			if err != nil {
 				return err
 			}
@@ -692,7 +692,7 @@ func TestWithReadTx(t *testing.T) {
 	if err := <-errc; err != nil {
 		t.Fatal(err)
 	}
-	if js := must(db.ListJobsByEvent(ctx, ev.ID)).get(t); len(js) != 1 {
+	if js := must(db.ListJobsByEvent(ctx, ev.ID, 0)).get(t); len(js) != 1 {
 		t.Fatalf("jobs after write = %+v", js)
 	}
 }

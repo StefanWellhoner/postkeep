@@ -11,6 +11,11 @@ All notable changes to this project will be documented in this file.
 - An index on `jobs (state, scheduled_at)` so those display-state counts and filters can use it.
 - Event list `outcome` value `cancelled`, used only when every job of the event is cancelled. A mix of succeeded and cancelled stays `all_succeeded`.
 
+### Changed
+
+- `postkeep.TimelineStore`'s `ListJobsByEvent` and `ListAttempts` now take a `limit` argument (`0` means the default).
+- Timeline list queries are bounded, and postkeepd logs API 500s with the error, route, and status, never request or response headers or bodies.
+
 ### Fixed
 
 - Queue list `after` is exclusive on name (names are unique), so a small `limit` no longer repeats the cursor row.

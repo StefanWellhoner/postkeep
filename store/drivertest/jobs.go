@@ -21,6 +21,7 @@ var jobCases = []testCase{
 	{"FinishRequiresRunning", testJobFinishRequiresRunning},
 	{"ListFiltersAndCursor", testJobListCursor},
 	{"ListByEventOldestFirst", testJobListByEvent},
+	{"ListByEventAndAttemptsBounded", testJobListLimits},
 	{"AttemptMetadata", testJobAttemptMetadata},
 	{"AttemptOutputCap", testJobAttemptOutputCap},
 	{"AttemptFinalizeRollback", testJobAttemptFinalizeRollback},
@@ -126,7 +127,7 @@ func testJobComplete(t *testing.T, s store.Store) {
 		t.Fatalf("completed job still leased: %+v", done)
 	}
 	wantState(t, must(s.GetJob(ctx(t), j.ID)).get(t), store.JobStateCompleted)
-	as := must(s.ListAttempts(ctx(t), j.ID)).get(t)
+	as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
 	if len(as) != 1 || as[0].Number != 1 || as[0].JobID != j.ID || as[0].Error != "" || string(as[0].Output) != "ok" {
 		t.Fatalf("attempts = %+v, want one successful attempt with output", as)
 	}
@@ -164,7 +165,7 @@ func testJobFailRetry(t *testing.T, s store.Store) {
 	if f.LastError != "e2" {
 		t.Fatalf("LastError = %q, want e2", f.LastError)
 	}
-	as := must(s.ListAttempts(ctx(t), j.ID)).get(t)
+	as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
 	if len(as) != 2 || as[0].Number != 1 || as[0].Error != "e1" || as[1].Number != 2 || as[1].Error != "e2" {
 		t.Fatalf("attempts = %+v, want [1:e1, 2:e2]", as)
 	}
@@ -179,7 +180,7 @@ func testJobFailTerminal(t *testing.T, s store.Store) {
 	if f.LastError != "fatal" || f.LeaseOwner != "" || f.LeaseExpiresAt != nil {
 		t.Fatalf("failed job = %+v", f)
 	}
-	if as := must(s.ListAttempts(ctx(t), j.ID)).get(t); len(as) != 1 || as[0].Error != "fatal" {
+	if as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t); len(as) != 1 || as[0].Error != "fatal" {
 		t.Fatalf("attempts = %+v, want one with error fatal", as)
 	}
 	claimNone(t, s, "q")
@@ -256,7 +257,7 @@ func testJobFinishRequiresRunning(t *testing.T, s store.Store) {
 	})
 	wantState(t, must(s.GetJob(ctx(t), pending.ID)).get(t), store.JobStatePending)
 	wantState(t, must(s.GetJob(ctx(t), completed.ID)).get(t), store.JobStateCompleted)
-	if as := must(s.ListAttempts(ctx(t), pending.ID)).get(t); len(as) != 0 {
+	if as := must(s.ListAttempts(ctx(t), pending.ID, 0)).get(t); len(as) != 0 {
 		t.Fatalf("rejected finish recorded attempts: %+v", as)
 	}
 }
@@ -330,11 +331,90 @@ func testJobListByEvent(t *testing.T, s store.Store) {
 	must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q1", Kind: "k", EventID: &other.ID, MaxAttempts: 1})).get(t)
 	enqueue(t, s, "q1") // no event
 
-	if got := jobIDs(must(s.ListJobsByEvent(ctx(t), e.ID)).get(t)); !slices.Equal(got, want) {
+	if got := jobIDs(must(s.ListJobsByEvent(ctx(t), e.ID, 0)).get(t)); !slices.Equal(got, want) {
 		t.Fatalf("ListJobsByEvent = %v, want %v", got, want)
 	}
-	if got := must(s.ListJobsByEvent(ctx(t), 424242)).get(t); len(got) != 0 {
+	if got := must(s.ListJobsByEvent(ctx(t), 424242, 0)).get(t); len(got) != 0 {
 		t.Fatalf("ListJobsByEvent(unknown) = %v, want none", jobIDs(got))
+	}
+}
+
+func testJobListLimits(t *testing.T, s store.Store) {
+	e := must(s.InsertEvent(ctx(t), newEvent("bounded"))).get(t)
+	var jobs []store.Job
+	for i := 0; i < 5; i++ {
+		j := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q", Kind: "k", EventID: &e.ID, MaxAttempts: 10})).get(t)
+		jobs = append(jobs, j)
+	}
+	// A job on another event must not count toward this event's cap.
+	other := must(s.InsertEvent(ctx(t), newEvent("other"))).get(t)
+	must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q", Kind: "k", EventID: &other.ID, MaxAttempts: 1})).get(t)
+
+	wantIDs := jobIDs(jobs)
+	tests := []struct {
+		name  string
+		limit int
+		want  []int64
+	}{
+		{"explicit 3", 3, wantIDs[:3]},
+		{"exact 5", 5, wantIDs},
+		{"plus one 6", 6, wantIDs},
+		{"default 0", 0, wantIDs},
+		{"negative uses default", -1, wantIDs},
+	}
+	for _, tt := range tests {
+		t.Run("jobs/"+tt.name, func(t *testing.T) {
+			got := jobIDs(must(s.ListJobsByEvent(ctx(t), e.ID, tt.limit)).get(t))
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("ListJobsByEvent(limit=%d) = %v, want %v", tt.limit, got, tt.want)
+			}
+		})
+	}
+
+	// Five attempts on a dedicated job, oldest first.
+	ae := must(s.InsertEvent(ctx(t), newEvent("attempts"))).get(t)
+	j := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "attempts", Kind: "k", EventID: &ae.ID, MaxAttempts: 10})).get(t)
+	due := base // in the past, so a retry is immediately claimable
+	for i := 0; i < 4; i++ {
+		claimed := claimOne(t, s, "attempts", "w-limit", time.Minute)
+		if claimed.ID != j.ID {
+			t.Fatalf("claimed job %d, want %d", claimed.ID, j.ID)
+		}
+		must(s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, Error: "retry", RetryAt: &due})).get(t)
+	}
+	claimed := claimOne(t, s, "attempts", "w-limit", time.Minute)
+	if claimed.ID != j.ID {
+		t.Fatalf("claimed job %d, want %d", claimed.ID, j.ID)
+	}
+	must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID, Output: []byte("ok")})).get(t)
+	atts := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
+	if len(atts) != 5 {
+		t.Fatalf("setup attempts = %d, want 5", len(atts))
+	}
+	attTests := []struct {
+		name  string
+		limit int
+		want  int
+	}{
+		{"explicit 2", 2, 2},
+		{"exact 5", 5, 5},
+		{"plus one 6", 6, 5},
+		{"default 0", 0, 5},
+		{"negative uses default", -1, 5},
+	}
+	for _, tt := range attTests {
+		t.Run("attempts/"+tt.name, func(t *testing.T) {
+			got := must(s.ListAttempts(ctx(t), j.ID, tt.limit)).get(t)
+			if len(got) != tt.want {
+				t.Fatalf("ListAttempts(limit=%d) = %d, want %d", tt.limit, len(got), tt.want)
+			}
+			if len(got) > 0 && got[0].Number != 1 {
+				t.Fatalf("first attempt number = %d, want 1 (oldest first)", got[0].Number)
+			}
+			if len(got) > 1 && got[len(got)-1].Number != got[0].Number+len(got)-1 {
+				t.Fatalf("attempts not consecutive oldest-first: %+v", got)
+			}
+		})
 	}
 }
 

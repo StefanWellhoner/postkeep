@@ -114,8 +114,9 @@ LIMIT sqlc.arg(limit);
 
 -- name: ListJobsByEvent :many
 SELECT * FROM jobs
-WHERE event_id = ?
-ORDER BY created_at, id;
+WHERE event_id = sqlc.arg(event_id)
+ORDER BY created_at, id
+LIMIT sqlc.arg(limit);
 
 -- name: InsertAttempt :one
 INSERT INTO job_attempts (job_id, number, started_at, finished_at, error, output,
@@ -125,8 +126,9 @@ RETURNING *;
 
 -- name: ListAttempts :many
 SELECT * FROM job_attempts
-WHERE job_id = ?
-ORDER BY number, id;
+WHERE job_id = sqlc.arg(job_id)
+ORDER BY number, id
+LIMIT sqlc.arg(limit);
 
 -- name: CountPendingAvailable :one
 -- Predicates match store.JobDisplayState. now is a caller-supplied Unix-nanos

@@ -120,7 +120,7 @@ curl -s -u admin:change-me -X POST localhost:8080/api/queues/default/pause
 
 ## Developing
 
-Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+).
+Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+). Local builds can set `GOTOOLCHAIN=go1.27.4` or rely on the `toolchain go1.27.4` line in `go.mod`.
 
 `go get` / `go build ./...` need no Node — the built-in web UI is prebuilt and committed, then embedded in `postkeepd`.
 

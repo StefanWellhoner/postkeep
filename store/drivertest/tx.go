@@ -90,7 +90,7 @@ func testTxReadYourWrites(t *testing.T, s store.Store) {
 		if _, err := tx.EnqueueJob(ctx(t), store.NewJob{Queue: "ryw", Kind: "k", EventID: &e.ID, MaxAttempts: 1}); err != nil {
 			return err
 		}
-		js, err := tx.ListJobsByEvent(ctx(t), e.ID)
+		js, err := tx.ListJobsByEvent(ctx(t), e.ID, 0)
 		if err != nil {
 			return err
 		}

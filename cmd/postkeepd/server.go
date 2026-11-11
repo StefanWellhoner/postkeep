@@ -77,7 +77,7 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	mux.Handle(timelinePattern, timelineHandler{load: s.tl})
+	mux.Handle(timelinePattern, timelineHandler{load: s.tl, log: s.log})
 	apiHandler{store: s.store, log: s.log, now: s.now, extras: s.extras}.register(mux)
 	return mux
 }

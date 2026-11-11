@@ -150,7 +150,7 @@ func TestJobErrorsRedactURL(t *testing.T) {
 				t.Fatal("empty job error")
 			}
 			assertNoSecrets(t, "job error", j.LastError)
-			atts, err := db.ListAttempts(context.Background(), j.ID)
+			atts, err := db.ListAttempts(context.Background(), j.ID, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

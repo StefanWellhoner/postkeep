@@ -250,7 +250,7 @@ func TestPostkeepdRoutesWebhooksToJobs(t *testing.T) {
 		if _, err := db.GetEvent(ctx, id); err != nil {
 			t.Fatalf("event %d not stored: %v", id, err)
 		}
-		js, err := db.ListJobsByEvent(ctx, id)
+		js, err := db.ListJobsByEvent(ctx, id, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

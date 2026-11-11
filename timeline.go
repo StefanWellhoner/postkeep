@@ -38,9 +38,10 @@ const (
 )
 
 // TimelineOpts caps how much history LoadTimeline and Client.Timeline
-// assemble. The zero value uses the DefaultTimeline* constants. Caps are
-// applied after listing; drivers may later enforce the same limits in the
-// query itself.
+// assemble. The zero value uses the DefaultTimeline* constants.
+// LoadTimeline requests MaxJobs+1 and MaxAttemptsPerJob+1 rows from the
+// store so Truncated stays correct when the query is bounded, then applies
+// the caps to the assembled result.
 type TimelineOpts struct {
 	MaxJobs           int
 	MaxAttemptsPerJob int
@@ -51,8 +52,8 @@ type TimelineOpts struct {
 // timeline. store.Store satisfies it.
 type TimelineStore interface {
 	GetEvent(ctx context.Context, id int64) (store.Event, error)
-	ListJobsByEvent(ctx context.Context, eventID int64) ([]store.Job, error)
-	ListAttempts(ctx context.Context, jobID int64) ([]store.Attempt, error)
+	ListJobsByEvent(ctx context.Context, eventID int64, limit int) ([]store.Job, error)
+	ListAttempts(ctx context.Context, jobID int64, limit int) ([]store.Attempt, error)
 }
 
 // readTxStore is an optional driver capability for a consistent read-only
@@ -135,7 +136,7 @@ func LoadTimeline(ctx context.Context, s TimelineStore, eventID int64, rules []R
 		if err != nil {
 			return err
 		}
-		jobs, err = ts.ListJobsByEvent(ctx, eventID)
+		jobs, err = ts.ListJobsByEvent(ctx, eventID, opts.MaxJobs+1)
 		if err != nil {
 			return err
 		}
@@ -144,7 +145,7 @@ func LoadTimeline(ctx context.Context, s TimelineStore, eventID int64, rules []R
 			truncated = true
 		}
 		for _, j := range jobs {
-			atts, err := ts.ListAttempts(ctx, j.ID)
+			atts, err := ts.ListAttempts(ctx, j.ID, opts.MaxAttemptsPerJob+1)
 			if err != nil {
 				return err
 			}

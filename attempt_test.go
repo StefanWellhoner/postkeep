@@ -34,7 +34,7 @@ func TestRecordAttemptPersistsOnSuccessAndFailure(t *testing.T) {
 
 	okJob, _ := c.Enqueue(context.Background(), "ok", args{}, postkeep.EnqueueOpts{})
 	waitState(t, db, okJob.ID, store.JobStateCompleted)
-	as, err := db.ListAttempts(context.Background(), okJob.ID)
+	as, err := db.ListAttempts(context.Background(), okJob.ID, 0)
 	if err != nil || len(as) != 1 || string(as[0].Output) != "yes" ||
 		as[0].HTTPStatus == nil || *as[0].HTTPStatus != 201 || as[0].Error != "" {
 		t.Fatalf("success attempts = %+v err=%v", as, err)
@@ -42,7 +42,7 @@ func TestRecordAttemptPersistsOnSuccessAndFailure(t *testing.T) {
 
 	badJob, _ := c.Enqueue(context.Background(), "bad", args{}, postkeep.EnqueueOpts{MaxAttempts: 1})
 	waitState(t, db, badJob.ID, store.JobStateFailed)
-	as, err = db.ListAttempts(context.Background(), badJob.ID)
+	as, err = db.ListAttempts(context.Background(), badJob.ID, 0)
 	if err != nil || len(as) != 1 || string(as[0].Output) != "no" ||
 		as[0].HTTPStatus == nil || *as[0].HTTPStatus != 500 || as[0].Error != "boom" {
 		t.Fatalf("failure attempts = %+v err=%v", as, err)
@@ -56,7 +56,7 @@ func TestGenericWorkerLeavesHTTPStatusNull(t *testing.T) {
 	start(t, c)
 	j, _ := c.Enqueue(context.Background(), "plain", args{}, postkeep.EnqueueOpts{})
 	waitState(t, db, j.ID, store.JobStateCompleted)
-	as, err := db.ListAttempts(context.Background(), j.ID)
+	as, err := db.ListAttempts(context.Background(), j.ID, 0)
 	if err != nil || len(as) != 1 || as[0].HTTPStatus != nil || as[0].Output != nil || as[0].OutputTruncated {
 		t.Fatalf("generic attempts = %+v err=%v", as, err)
 	}

@@ -429,18 +429,26 @@ func (s *session) JobCountsByEvent(ctx context.Context, eventIDs []int64) ([]sto
 	return out, nil
 }
 
-// ListJobsByEvent implements store.JobStore (oldest first).
-func (s *session) ListJobsByEvent(ctx context.Context, eventID int64) ([]store.Job, error) {
-	rs, err := s.read().ListJobsByEvent(ctx, sql.NullInt64{Int64: eventID, Valid: true})
+// ListJobsByEvent implements store.JobStore (oldest first). A non-positive
+// limit uses store.DefaultListJobsByEventLimit; the query is always bounded.
+func (s *session) ListJobsByEvent(ctx context.Context, eventID int64, limit int) ([]store.Job, error) {
+	rs, err := s.read().ListJobsByEvent(ctx, ListJobsByEventParams{
+		EventID: sql.NullInt64{Int64: eventID, Valid: true},
+		Limit:   listBound(limit, store.DefaultListJobsByEventLimit),
+	})
 	if err != nil {
 		return nil, mapErr(fmt.Sprintf("list jobs of event %d", eventID), err)
 	}
 	return toJobs(rs), nil
 }
 
-// ListAttempts implements store.JobStore (oldest first).
-func (s *session) ListAttempts(ctx context.Context, jobID int64) ([]store.Attempt, error) {
-	rs, err := s.read().ListAttempts(ctx, jobID)
+// ListAttempts implements store.JobStore (oldest first). A non-positive
+// limit uses store.DefaultListAttemptsLimit; the query is always bounded.
+func (s *session) ListAttempts(ctx context.Context, jobID int64, limit int) ([]store.Attempt, error) {
+	rs, err := s.read().ListAttempts(ctx, ListAttemptsParams{
+		JobID: jobID,
+		Limit: listBound(limit, store.DefaultListAttemptsLimit),
+	})
 	if err != nil {
 		return nil, mapErr(fmt.Sprintf("list attempts of job %d", jobID), err)
 	}

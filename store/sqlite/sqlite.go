@@ -298,3 +298,14 @@ func listLimit(n int) int64 {
 	}
 	return int64(n)
 }
+
+// listBound applies defaultN when n is non-positive, then caps at maxListLimit.
+func listBound(n, defaultN int) int64 {
+	if n <= 0 {
+		n = defaultN
+	}
+	if n > maxListLimit {
+		return maxListLimit
+	}
+	return int64(n)
+}

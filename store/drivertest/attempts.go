@@ -130,7 +130,7 @@ func testJobAttemptFinalizeRollback(t *testing.T, s store.Store) {
 		t.Fatalf("WithTx error = %v, want rollback", err)
 	}
 	wantState(t, must(s.GetJob(ctx(t), j.ID)).get(t), store.JobStateRunning)
-	if as := must(s.ListAttempts(ctx(t), j.ID)).get(t); len(as) != 0 {
+	if as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t); len(as) != 0 {
 		t.Fatalf("rolled-back attempts = %+v", as)
 	}
 
@@ -143,14 +143,14 @@ func testJobAttemptFinalizeRollback(t *testing.T, s store.Store) {
 
 	_, err = s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID, Output: []byte("again")})
 	wantErr(t, err, store.ErrConflict)
-	if as := must(s.ListAttempts(ctx(t), j.ID)).get(t); len(as) != 1 {
+	if as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t); len(as) != 1 {
 		t.Fatalf("double complete left %d attempts: %+v", len(as), as)
 	}
 }
 
 func onlyAttempt(t *testing.T, s store.Store, jobID int64) store.Attempt {
 	t.Helper()
-	as := must(s.ListAttempts(ctx(t), jobID)).get(t)
+	as := must(s.ListAttempts(ctx(t), jobID, 0)).get(t)
 	if len(as) != 1 {
 		t.Fatalf("attempts = %+v, want exactly one", as)
 	}

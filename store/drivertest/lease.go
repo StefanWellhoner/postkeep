@@ -76,7 +76,7 @@ func testLeaseRescue(t *testing.T, s store.Store) {
 	if r.LastError != "lease expired" {
 		t.Fatalf("LastError = %q, want %q", r.LastError, "lease expired")
 	}
-	as := must(s.ListAttempts(ctx(t), j.ID)).get(t)
+	as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
 	if len(as) != 1 || as[0].Error != "lease expired" || as[0].Number != j.Attempt || as[0].HTTPStatus != nil || as[0].OutputTruncated || as[0].OutputOriginalSize != nil {
 		t.Fatalf("attempts = %+v, want one lease expired at number %d with no HTTP metadata", as, j.Attempt)
 	}
@@ -119,7 +119,7 @@ func testLeaseRescueAtMaxAttempts(t *testing.T, s store.Store) {
 	if r.LastError != "lease expired" {
 		t.Fatalf("LastError = %q, want %q", r.LastError, "lease expired")
 	}
-	as := must(s.ListAttempts(ctx(t), j.ID)).get(t)
+	as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
 	if len(as) != 1 || as[0].Error != "lease expired" || as[0].Number != 1 || as[0].HTTPStatus != nil {
 		t.Fatalf("attempts = %+v, want one lease expired at number 1 with no HTTP metadata", as)
 	}
