@@ -14,8 +14,12 @@ import {
   TableRow,
 } from "../../components";
 import { Page } from "../../containers";
-import { APIError, defaultListLimit } from "../../api/client";
-import { useCountsQuery, useJobsQuery, useQueuesQuery } from "../../api/query";
+import { APIError } from "../../api/client";
+import {
+  useCountsQuery,
+  useJobsQuery,
+  useQueueCatalogQuery,
+} from "../../api/query";
 import { displayStates, type DisplayState } from "../../api/schemas";
 import {
   formatCount,
@@ -23,6 +27,7 @@ import {
   formatRange,
   formatTimestamp,
 } from "../../lib/format";
+import { PAGE_FETCH_LIMIT, PAGE_SIZE, paginate } from "../../lib/page";
 import {
   displayStateColors,
   displayStateLabels,
@@ -30,8 +35,6 @@ import {
 } from "../../lib/status";
 import { useCursorPages } from "../../lib/useCursorPages";
 import "../listPage.css";
-
-const PAGE_SIZE = defaultListLimit;
 
 function parseDisplayState(value: string | null): DisplayState | undefined {
   if (value && (displayStates as readonly string[]).includes(value)) {
@@ -47,9 +50,9 @@ function JobsPage() {
   const kind = params.get("kind") ?? "";
   const pages = useCursorPages();
   const counts = useCountsQuery();
-  const queues = useQueuesQuery({ limit: 1000 });
+  const queues = useQueueCatalogQuery();
   const jobsQuery = useJobsQuery({
-    limit: PAGE_SIZE,
+    limit: PAGE_FETCH_LIMIT,
     before: pages.cursor,
     displayState,
     queue: queue || undefined,
@@ -61,12 +64,11 @@ function JobsPage() {
     resetPages();
   }, [displayState, queue, kind, resetPages]);
 
-  const items = jobsQuery.data?.jobs ?? [];
+  const { items, hasNext } = paginate(jobsQuery.data?.jobs ?? []);
   const start = items.length === 0 ? 0 : pages.pageIndex * PAGE_SIZE + 1;
   const end = pages.pageIndex * PAGE_SIZE + items.length;
   const filteredTotal =
     queue || kind ? undefined : filterTotal(counts.data?.jobs, displayState);
-  const hasNext = items.length === PAGE_SIZE;
   const isLoading = jobsQuery.isPending && !jobsQuery.data;
   const loadError = jobsQuery.isError && !jobsQuery.data;
   const staleError = jobsQuery.isError && Boolean(jobsQuery.data);
@@ -120,7 +122,6 @@ function JobsPage() {
               />
             ))}
           </nav>
-          <StatusBadge color="warning">State names provisional</StatusBadge>
         </div>
 
         <div className="list-page__filters">

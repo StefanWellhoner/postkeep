@@ -13,6 +13,7 @@ import {
 import { Page, StatsCard } from "../../containers";
 import { useCountsQuery, useEventsQuery, useJobsQuery } from "../../api/query";
 import type { Counts, JobCounts } from "../../api/schemas";
+import { classNames } from "../../lib/classNames";
 import { eventPath } from "../../lib/eventFields";
 import { formatCount, formatTimestamp } from "../../lib/format";
 import {
@@ -57,6 +58,7 @@ function OverviewPage() {
               value={data ? data.jobs.failed : "—"}
               description="Waiting for manual retry"
               to="/jobs?display_state=failed"
+              tone="danger"
             />
             <StatsCard
               title="Running jobs"
@@ -79,12 +81,9 @@ function OverviewPage() {
           <Card
             title="Jobs by state"
             actions={
-              <Flex gap="small" align="center">
-                <StatusBadge color="warning">Provisional</StatusBadge>
-                <Link className="overview-page__link" to="/jobs">
-                  View all jobs →
-                </Link>
-              </Flex>
+              <Link className="overview-page__link" to="/jobs">
+                View all jobs →
+              </Link>
             }
             size="small"
           >
@@ -98,7 +97,13 @@ function OverviewPage() {
                   <StatusBadge color={displayStateColors[state]}>
                     {displayStateLabels[state]}
                   </StatusBadge>
-                  <span className="overview-page__state-count">
+                  <span
+                    className={classNames(
+                      "overview-page__state-count",
+                      state === "failed" &&
+                        "overview-page__state-count--danger",
+                    )}
+                  >
                     {data ? formatCount(jobCount(data.jobs, state)) : "—"}
                   </span>
                 </Link>

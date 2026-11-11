@@ -15,6 +15,11 @@ describe("EventsPage", () => {
     expect(screen.getByText("/in/github")).toBeTruthy();
     expect(screen.getAllByText("POST").length).toBeGreaterThan(0);
     expect(screen.getByText("21")).toBeTruthy();
+    expect(screen.queryByText("evt_21")).toBeNull();
+    expect(
+      screen.getByText("8,912 events retained · kept 7 days"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/events in the last 24 hours/)).toBeNull();
   });
 
   it("shows a new event after a refetch when the list was empty", async () => {

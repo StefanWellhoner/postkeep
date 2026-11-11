@@ -23,7 +23,8 @@ describe("PK-68 foundation regressions", () => {
     stubApi();
     renderWithProviders(<OverviewPage />);
     expect(await screen.findByText("1,284")).toBeTruthy();
-    expect(screen.getByText("Provisional")).toBeTruthy();
+    expect(screen.queryByText("Provisional")).toBeNull();
+    expect(screen.getByRole("link", { name: "View all jobs →" })).toBeTruthy();
     expect(document.querySelector("h2 h3, h2 div")).toBeNull();
   });
   it("uses native navigation/list/link roles and aria-current", () => {
@@ -88,7 +89,7 @@ describe("PK-68 foundation regressions", () => {
     stubApi();
     renderWithProviders(<App />, { route: "/settings" });
     const nav = screen.getByRole("navigation", { name: "Primary" });
-    expect(await screen.findByText("Live")).toBeTruthy();
+    expect(await screen.findByText("Live · 5s")).toBeTruthy();
     expect(nav.textContent).not.toMatch(/\bLive\b/);
     expect(nav.textContent).not.toContain("Preview");
     expect(nav.textContent).not.toContain("Not connected");

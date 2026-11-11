@@ -4,4 +4,5 @@ export type StatsCardProps = {
   description?: React.ReactNode;
   to?: string;
   linkLabel?: string;
+  tone?: "danger";
 };

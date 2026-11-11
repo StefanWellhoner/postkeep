@@ -21,11 +21,10 @@ import {
 import type { EventsList } from "../../api/schemas";
 import { eventMethod, eventPath } from "../../lib/eventFields";
 import { formatCount, formatRange, formatTimestamp } from "../../lib/format";
+import { PAGE_FETCH_LIMIT, PAGE_SIZE, paginate } from "../../lib/page";
 import { eventOutcomeColors, eventOutcomeLabels } from "../../lib/status";
 import { useCursorPages } from "../../lib/useCursorPages";
 import "../listPage.css";
-
-const PAGE_SIZE = 20;
 const SAMPLE_BODY = '{"hello":"postkeep"}';
 
 function sampleCommand(): string {
@@ -35,7 +34,7 @@ function sampleCommand(): string {
 function EventsPage() {
   const pages = useCursorPages();
   const eventsQuery = useEventsQuery({
-    limit: PAGE_SIZE,
+    limit: PAGE_FETCH_LIMIT,
     before: pages.cursor,
   });
   const counts = useCountsQuery();
@@ -61,14 +60,13 @@ function EventsPage() {
   const displayed = isFirstPage
     ? (pin.data ?? eventsQuery.data)
     : eventsQuery.data;
-  const items = displayed?.events ?? [];
+  const { items, hasNext } = paginate(displayed?.events ?? []);
   const newCount = isFirstPage
     ? countNewerEvents(pin.headId, eventsQuery.data?.events ?? [])
     : 0;
   const total = counts.data?.events;
   const start = items.length === 0 ? 0 : pages.pageIndex * PAGE_SIZE + 1;
   const end = pages.pageIndex * PAGE_SIZE + items.length;
-  const hasNext = items.length === PAGE_SIZE;
   const isLoading = eventsQuery.isPending && !displayed;
   const loadError = eventsQuery.isError && !displayed;
   const staleError = eventsQuery.isError && Boolean(displayed);
@@ -104,8 +102,7 @@ function EventsPage() {
       <div className="list-page">
         {counts.data ? (
           <p className="list-page__meta">
-            {formatCount(counts.data.events_24h)} events in the last 24 hours ·
-            kept 7 days
+            {formatCount(counts.data.events)} events retained · kept 7 days
           </p>
         ) : null}
 

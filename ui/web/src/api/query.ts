@@ -19,6 +19,7 @@ import {
 import type { EventItem } from "./schemas";
 
 export const POLL_INTERVAL_MS = 5000;
+export const QUEUE_CATALOG_STALE_TIME_MS = 30 * 60 * 1000;
 
 export function pollInterval(): number | false {
   return import.meta.env.MODE === "test" ? false : POLL_INTERVAL_MS;
@@ -78,6 +79,16 @@ export function useQueuesQuery(query: QueuesQuery = {}) {
     queryKey: queryKeys.queues(request),
     queryFn: () => fetchQueues(request),
     ...listQueryOptions,
+  });
+}
+
+export function useQueueCatalogQuery() {
+  const request = { limit: 1000 };
+  return useQuery({
+    queryKey: queryKeys.queues(request),
+    queryFn: () => fetchQueues(request),
+    staleTime: QUEUE_CATALOG_STALE_TIME_MS,
+    refetchInterval: false,
   });
 }
 

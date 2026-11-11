@@ -1,15 +1,8 @@
 import { useCountsQuery } from "../../api/query";
 import { classNames } from "../../lib/classNames";
 import "./LiveIndicator.css";
-import type { LiveIndicatorProps, LiveStatus } from "./LiveIndicator.types";
-import { liveStatusFromQuery } from "./liveStatus";
-
-const labels: Record<LiveStatus, string> = {
-  live: "Live",
-  reconnecting: "Reconnecting…",
-  offline: "Offline",
-  loading: "Connecting…",
-};
+import type { LiveIndicatorProps } from "./LiveIndicator.types";
+import { liveLabel, liveStatusFromQuery } from "./liveStatus";
 
 function LiveIndicator({ status, onRefresh }: LiveIndicatorProps = {}) {
   const counts = useCountsQuery();
@@ -20,7 +13,7 @@ function LiveIndicator({ status, onRefresh }: LiveIndicatorProps = {}) {
       className={classNames("live-indicator", `live-indicator--${resolved}`)}
     >
       <span className="live-indicator__dot" aria-hidden="true" />
-      <span>{labels[resolved]}</span>
+      <span>{liveLabel(resolved)}</span>
       {onRefresh && (resolved === "offline" || resolved === "reconnecting") ? (
         <button
           type="button"

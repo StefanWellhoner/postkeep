@@ -42,6 +42,10 @@
   font-weight: 600;
 }
 
+.overview-page__state-count--danger {
+  color: var(--color-danger);
+}
+
 .overview-page__link {
   color: var(--color-primary);
   font-size: 13px;

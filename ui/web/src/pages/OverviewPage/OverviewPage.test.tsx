@@ -12,6 +12,18 @@ describe("Overview and 404 polish", () => {
     expect(await screen.findByText("1,284")).toBeTruthy();
     expect(screen.getByText("8,912 in last 7 days")).toBeTruthy();
     expect(screen.getByText("Waiting for manual retry")).toBeTruthy();
+    const failedStat = screen.getByText("Failed jobs").closest(".stats-card");
+    expect(
+      failedStat?.querySelector(".stats-card__value--danger"),
+    ).toBeTruthy();
+    expect(failedStat?.querySelector(".stats-card__value")?.textContent).toBe(
+      "12",
+    );
+    const failedState = screen.getByRole("link", { name: /Failed/ });
+    expect(
+      failedState.querySelector(".overview-page__state-count--danger"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Provisional")).toBeNull();
     expect(screen.getByText("38 waiting · 4 scheduled")).toBeTruthy();
     expect(screen.getByText("1 paused")).toBeTruthy();
     expect(screen.getAllByRole("link", { name: "View →" })).toHaveLength(4);
@@ -43,6 +55,6 @@ describe("Overview and 404 polish", () => {
     expect(nav.textContent).not.toMatch(
       /pi-5\.local|v\d+\.\d+|build [0-9a-f]{7}/,
     );
-    expect(await screen.findByText("Live")).toBeTruthy();
+    expect(await screen.findByText("Live · 5s")).toBeTruthy();
   });
 });

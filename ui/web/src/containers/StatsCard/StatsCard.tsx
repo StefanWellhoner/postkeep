@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { Card } from "../../components";
+import { classNames } from "../../lib/classNames";
 import { formatCount } from "../../lib/format";
 import "./StatsCard.css";
 import type { StatsCardProps } from "./StatsCard.types";
@@ -10,13 +11,21 @@ function StatsCard({
   description,
   to,
   linkLabel = "View →",
+  tone,
 }: StatsCardProps) {
   const displayValue = typeof value === "number" ? formatCount(value) : value;
 
   return (
     <Card size="small" className="stats-card">
       <p className="stats-card__title">{title}</p>
-      <p className="stats-card__value">{displayValue}</p>
+      <p
+        className={classNames(
+          "stats-card__value",
+          tone === "danger" && "stats-card__value--danger",
+        )}
+      >
+        {displayValue}
+      </p>
       {description || to ? (
         <div className="stats-card__footer">
           {description ? (

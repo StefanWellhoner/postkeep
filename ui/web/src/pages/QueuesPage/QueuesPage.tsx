@@ -13,7 +13,7 @@ import {
   TableRow,
 } from "../../components";
 import { Page } from "../../containers";
-import { APIError, defaultListLimit } from "../../api/client";
+import { APIError } from "../../api/client";
 import {
   useCountsQuery,
   usePauseQueueMutation,
@@ -22,11 +22,10 @@ import {
 } from "../../api/query";
 import type { QueueListItem } from "../../api/schemas";
 import { formatCount, formatRange, formatTimestamp } from "../../lib/format";
+import { PAGE_FETCH_LIMIT, PAGE_SIZE, paginate } from "../../lib/page";
 import { useCursorPages } from "../../lib/useCursorPages";
 import { useToast } from "../../hooks/useToast";
 import "../listPage.css";
-
-const PAGE_SIZE = defaultListLimit;
 
 type ConfirmAction = {
   type: "pause" | "resume";
@@ -37,7 +36,7 @@ function QueuesPage() {
   const pages = useCursorPages();
   const counts = useCountsQuery();
   const queuesQuery = useQueuesQuery({
-    limit: PAGE_SIZE,
+    limit: PAGE_FETCH_LIMIT,
     after: pages.cursor,
   });
   const pause = usePauseQueueMutation();
@@ -45,10 +44,9 @@ function QueuesPage() {
   const { pushToast } = useToast();
   const [confirm, setConfirm] = useState<ConfirmAction | undefined>();
 
-  const items = queuesQuery.data?.queues ?? [];
+  const { items, hasNext } = paginate(queuesQuery.data?.queues ?? []);
   const start = items.length === 0 ? 0 : pages.pageIndex * PAGE_SIZE + 1;
   const end = pages.pageIndex * PAGE_SIZE + items.length;
-  const hasNext = items.length === PAGE_SIZE;
   const isLoading = queuesQuery.isPending && !queuesQuery.data;
   const loadError = queuesQuery.isError && !queuesQuery.data;
   const staleError = queuesQuery.isError && Boolean(queuesQuery.data);
