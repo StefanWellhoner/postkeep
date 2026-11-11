@@ -480,3 +480,92 @@ func bytesOf(n int) []byte {
 	}
 	return b
 }
+
+func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
+	// Unique values so a leak is obvious in the raw JSON, including mixed-case
+	// names and a multi-value Cookie already joined the way the webhook source
+	// flattens headers.
+	const (
+		authVal   = "Bearer pk71-auth-secret-value"
+		proxyVal  = "Basic pk71-proxy-secret-value"
+		cookieVal = "a=1, b=pk71-cookie-secret-value"
+		sigVal    = "pk71-signature-secret-value"
+		safeVal   = "push"
+	)
+	headers := map[string]string{
+		"AUTHORIZATION":       authVal,
+		"proxy-authorization": proxyVal,
+		"cookie":              cookieVal,
+		"Postkeep-Signature":  sigVal,
+		"X-GitHub-Event":      safeVal,
+		":method":             "POST",
+		":path":               "/in/open",
+	}
+	ctx := context.Background()
+	db := openTestDB(t)
+	ev, err := db.InsertEvent(ctx, store.NewEvent{
+		Source: "webhook", Endpoint: "open", ContentType: "application/json",
+		Headers: headers, Body: []byte(`{"ok":true}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := db.GetEvent(ctx, ev.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Headers["AUTHORIZATION"] != authVal || stored.Headers["proxy-authorization"] != proxyVal || stored.Headers["cookie"] != cookieVal || stored.Headers["Postkeep-Signature"] != sigVal {
+		t.Fatalf("store lost original headers: %#v", stored.Headers)
+	}
+
+	client, err := postkeep.New(db, postkeep.Options{DisableRetention: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, err := client.Timeline(ctx, ev.ID, postkeep.TimelineOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tl.Event.Headers["AUTHORIZATION"] != authVal || tl.Event.Headers["proxy-authorization"] != proxyVal || tl.Event.Headers["cookie"] != cookieVal {
+		t.Fatalf("Client.Timeline redacted stored headers: %#v", tl.Event.Headers)
+	}
+
+	h := muxTimeline(timelineHandler{load: client})
+	rr := doTimeline(h, http.MethodGet, fmt.Sprintf("/api/events/%d/timeline", ev.ID))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.Bytes())
+	}
+	raw := rr.Body.String()
+	for _, secret := range []string{authVal, proxyVal, cookieVal, sigVal} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("secret %q leaked in timeline JSON:\n%s", secret, raw)
+		}
+	}
+	got := decodeTimeline(t, rr)
+	// The event object and the arrival entry are the only API surfaces that
+	// return inbound headers today; both must redact.
+	check := []map[string]string{got.Event.Headers}
+	if len(got.Entries) == 0 || got.Entries[0].Event == nil {
+		t.Fatalf("missing arrival entry: %+v", got.Entries)
+	}
+	check = append(check, got.Entries[0].Event.Headers)
+	for i, hdrs := range check {
+		if hdrs["AUTHORIZATION"] != redactedHeaderValue || hdrs["proxy-authorization"] != redactedHeaderValue || hdrs["cookie"] != redactedHeaderValue || hdrs["Postkeep-Signature"] != redactedHeaderValue {
+			t.Fatalf("headers %d = %#v, want secret values redacted", i, hdrs)
+		}
+		if _, ok := hdrs["AUTHORIZATION"]; !ok {
+			t.Fatalf("headers %d dropped the Authorization name: %#v", i, hdrs)
+		}
+		if hdrs["X-GitHub-Event"] != safeVal || hdrs[":method"] != "POST" {
+			t.Fatalf("headers %d changed a non-secret value: %#v", i, hdrs)
+		}
+	}
+	// Storage is unchanged after serving the response.
+	after, err := db.GetEvent(ctx, ev.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Headers["AUTHORIZATION"] != authVal || after.Headers["proxy-authorization"] != proxyVal || after.Headers["cookie"] != cookieVal || after.Headers["Postkeep-Signature"] != sigVal {
+		t.Fatalf("serving the API mutated stored headers: %#v", after.Headers)
+	}
+}
