@@ -68,16 +68,12 @@ func toEvent(r Event) (store.Event, error) {
 	}, nil
 }
 
-func toEvents(rs []Event) ([]store.Event, error) {
-	out := make([]store.Event, 0, len(rs))
-	for _, r := range rs {
-		e, err := toEvent(r)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, nil
+// toListedEvent maps a list-query row, which deliberately omits body.
+func toListedEvent(id, createdAt int64, source, endpoint, contentType, headers, dedupeKey string) (store.Event, error) {
+	return toEvent(Event{
+		ID: id, CreatedAt: createdAt, Source: source, Endpoint: endpoint,
+		ContentType: contentType, Headers: headers, DedupeKey: dedupeKey,
+	})
 }
 
 func toJob(r Job) store.Job {

@@ -44,7 +44,7 @@ go build -o bin/postkeepd ./cmd/postkeepd
 ./bin/postkeepd -config postkeepd.yaml   # or POSTKEEP_CONFIG=postkeepd.yaml
 ```
 
-Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`). One HTTP server serves webhooks at `/in/{name}`, `GET /healthz`, and `GET /api/events/{id}/timeline`; SIGINT/SIGTERM stops it gracefully.
+Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`). One HTTP server serves webhooks at `/in/{name}`, `GET /healthz`, `GET /api/events/{id}/timeline`, and the list APIs under `/api`; SIGINT/SIGTERM stops it gracefully.
 
 ```sh
 body='{"hello":"world"}'
@@ -94,6 +94,29 @@ The JSON object has:
 - `truncated` — true when jobs, attempts, or output were dropped to stay within the caps
 
 `body` and `output` are standard JSON base64 strings. `http_status` is omitted when an attempt never received an HTTP response (it is never `0`). `output_truncated` is true when capture or persistence already dropped bytes (stored output is capped at 64 KiB). `output_omitted` is true when the timeline dropped the raw output to stay within the in-memory cap; status, error, and `http_status` remain.
+
+The same `/api` tree (also behind Basic auth) serves list and queue-control endpoints used by the UI:
+
+- `GET /api/events` — recent events, newest first. Each item includes redacted `headers`, a `job_count`, and an `outcome` (`no_rule_matched`, `jobs_pending`, `all_succeeded`, `some_failed`, or `cancelled`). `cancelled` is used only when every job of the event is cancelled; a mix of succeeded and cancelled stays `all_succeeded`. Bodies are omitted; use the timeline API for one event's payload.
+- `GET /api/jobs` — jobs, newest first. Each item has the stored `state` (`pending`, `running`, `completed`, `failed`, `cancelled`) and a derived `display_state`. Filter with `state`, `display_state`, `queue`, and `kind`.
+- `GET /api/queues` — queues by name, with `paused`, `depth` (pending jobs), `running`, and `failed`.
+- `GET /api/counts` — totals for the sidebar and Overview: `events`, `events_24h`, `jobs` (by display state, plus `total`), `queues`, `queues_paused`, and the configured `webhook_endpoints`, `routing_rules`, and `http_targets`.
+- `POST /api/queues/{name}/pause` and `POST /api/queues/{name}/resume` — pause stops new claims from that queue; jobs already running finish. An unknown queue returns `404 {"error":"queue not found"}`.
+
+List results are bounded: `limit` defaults to 50 and is capped at 1000. Events and jobs take a `before` cursor (the `id` of the last item on the previous page). Queues are name-ascending and take `after` (the last name). Invalid `limit` or `before` values return `400`. Server errors are logged with the error, route, and status, never request or response headers or bodies.
+
+`display_state` splits pending jobs with a caller-supplied clock (never the database's own now):
+
+- `available` — `pending` and `scheduled_at <= now` (including a retry that is due)
+- `scheduled` — `pending`, `scheduled_at > now`, and `attempt = 0`
+- `retrying` — `pending`, `scheduled_at > now`, and `attempt > 0`
+- `running`, `completed`, `failed`, `cancelled` — the stored state under the same name
+
+```sh
+curl -s -u admin:change-me localhost:8080/api/counts
+curl -s -u admin:change-me 'localhost:8080/api/jobs?display_state=available&limit=20'
+curl -s -u admin:change-me -X POST localhost:8080/api/queues/default/pause
+```
 
 ## Developing
 

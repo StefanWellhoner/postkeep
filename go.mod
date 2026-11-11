@@ -2,7 +2,7 @@ module gitea.wellhoner.com/stefan.wellhoner/postkeep
 
 go 1.27
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 require (
 	github.com/rs/zerolog v1.35.1

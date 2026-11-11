@@ -36,7 +36,7 @@ func (s *session) GetQueue(ctx context.Context, id int64) (store.Queue, error) {
 	return toQueue(r), nil
 }
 
-// ListQueues implements store.QueueStore (Name ascending, keyset on Name, ID).
+// ListQueues implements store.QueueStore (Name ascending, exclusive name cursor).
 func (s *session) ListQueues(ctx context.Context, opts store.ListQueuesOpts) ([]store.Queue, error) {
 	limit := listLimit(opts.Limit)
 	var (
@@ -44,7 +44,7 @@ func (s *session) ListQueues(ctx context.Context, opts store.ListQueuesOpts) ([]
 		err error
 	)
 	if c := opts.After; c != nil {
-		rs, err = s.read().ListQueuesAfter(ctx, ListQueuesAfterParams{CursorName: c.Name, CursorID: c.ID, Limit: limit})
+		rs, err = s.read().ListQueuesAfter(ctx, ListQueuesAfterParams{CursorName: c.Name, Limit: limit})
 	} else {
 		rs, err = s.read().ListQueues(ctx, limit)
 	}
@@ -87,4 +87,47 @@ func (s *session) setPaused(ctx context.Context, name string, paused bool) (stor
 		return nil
 	})
 	return out, err
+}
+
+// ListQueueStats implements store.QueueStore (Name ascending, exclusive name cursor).
+func (s *session) ListQueueStats(ctx context.Context, opts store.ListQueuesOpts) ([]store.QueueStats, error) {
+	limit := listLimit(opts.Limit)
+	if c := opts.After; c != nil {
+		rs, err := s.read().ListQueueStatsAfter(ctx, ListQueueStatsAfterParams{CursorName: c.Name, Limit: limit})
+		if err != nil {
+			return nil, mapErr("list queue stats", err)
+		}
+		out := make([]store.QueueStats, 0, len(rs))
+		for _, r := range rs {
+			out = append(out, toQueueStats(r.ID, r.Name, r.Paused, r.CreatedAt, r.UpdatedAt, r.Depth, r.Running, r.Failed))
+		}
+		return out, nil
+	}
+	rs, err := s.read().ListQueueStats(ctx, limit)
+	if err != nil {
+		return nil, mapErr("list queue stats", err)
+	}
+	out := make([]store.QueueStats, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, toQueueStats(r.ID, r.Name, r.Paused, r.CreatedAt, r.UpdatedAt, r.Depth, r.Running, r.Failed))
+	}
+	return out, nil
+}
+
+// CountQueues implements store.QueueStore.
+func (s *session) CountQueues(ctx context.Context) (store.QueueCounts, error) {
+	r, err := s.read().CountQueues(ctx)
+	if err != nil {
+		return store.QueueCounts{}, mapErr("count queues", err)
+	}
+	return store.QueueCounts{Total: r.Total, Paused: r.Paused}, nil
+}
+
+func toQueueStats(id int64, name string, paused, createdAt, updatedAt, depth, running, failed int64) store.QueueStats {
+	return store.QueueStats{
+		Queue:   toQueue(Queue{ID: id, Name: name, Paused: paused, CreatedAt: createdAt, UpdatedAt: updatedAt}),
+		Depth:   depth,
+		Running: running,
+		Failed:  failed,
+	}
 }

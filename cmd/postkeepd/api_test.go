@@ -1,0 +1,496 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
+)
+
+func apiMux(s apiStore, now func() time.Time, log zerolog.Logger, extras apiExtras) http.Handler {
+	mux := http.NewServeMux()
+	apiHandler{store: s, log: log, now: now, extras: extras}.register(mux)
+	return mux
+}
+
+func doAPI(h http.Handler, method, path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+func doAPIAuth(h http.Handler, method, path, user, pass string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	if user != "" || pass != "" {
+		req.SetBasicAuth(user, pass)
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestAPIRequiresAuth(t *testing.T) {
+	s := openTestDB(t)
+	inner := apiMux(s, nil, zerolog.Nop(), apiExtras{})
+	wrap, err := AuthConfig{Username: "admin", Password: "s3cret"}.middleware(zerolog.Nop())
+	if err != nil || wrap == nil {
+		t.Fatalf("middleware: %v %v", wrap == nil, err)
+	}
+	h := wrap(inner)
+	paths := []struct {
+		method, path string
+	}{
+		{http.MethodGet, "/api/events"},
+		{http.MethodGet, "/api/jobs"},
+		{http.MethodGet, "/api/queues"},
+		{http.MethodGet, "/api/counts"},
+		{http.MethodPost, "/api/queues/default/pause"},
+		{http.MethodPost, "/api/queues/default/resume"},
+	}
+	for _, p := range paths {
+		t.Run(p.method+" "+p.path+" unauthenticated", func(t *testing.T) {
+			rr := doAPI(h, p.method, p.path)
+			if rr.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401: %s", rr.Code, rr.Body.Bytes())
+			}
+			if got := decodeError(t, rr); got != "unauthorized" {
+				t.Fatalf("error = %q", got)
+			}
+		})
+		t.Run(p.method+" "+p.path+" authenticated", func(t *testing.T) {
+			rr := doAPIAuth(h, p.method, p.path, "admin", "s3cret")
+			if rr.Code == http.StatusUnauthorized {
+				t.Fatalf("got 401 with valid creds: %s", rr.Body.Bytes())
+			}
+		})
+	}
+}
+
+func TestAPIEventsShapeLimitAndRedaction(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	var ids []int64
+	for i := 0; i < 5; i++ {
+		ev, err := s.InsertEvent(ctx, store.NewEvent{
+			Source: "webhook", Endpoint: "github", ContentType: "application/json",
+			Headers: map[string]string{
+				":method": "POST", ":path": "/in/github",
+				"Authorization": "Bearer secret-token", "X-Request-Id": "r1",
+			},
+			Body:      []byte(`{"n":1}`),
+			CreatedAt: now.Add(time.Duration(i) * time.Second),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, ev.ID)
+	}
+	// Newest event has a failed job and a pending job → some_failed.
+	eid := ids[len(ids)-1]
+	if _, err := s.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", EventID: &eid, MaxAttempts: 3}); err != nil {
+		t.Fatal(err)
+	}
+	fail, err := s.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", EventID: &eid, MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "w", Lease: time.Minute, Limit: 1})
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v %+v", err, claimed)
+	}
+	// Fail the older job (first enqueued, claimed first) so the event has one failed + one pending.
+	_ = fail
+	if _, err := s.FailJob(ctx, store.FailOpts{JobID: claimed[0].ID, Error: "boom", MaxAttempt: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := apiMux(s, func() time.Time { return now }, zerolog.Nop(), apiExtras{})
+	rr := doAPI(h, http.MethodGet, "/api/events?limit=2")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.Bytes())
+	}
+	var got eventsListJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Events) != 2 {
+		t.Fatalf("len = %d, want 2: %+v", len(got.Events), got.Events)
+	}
+	first := got.Events[0]
+	if first.ID != ids[4] || first.Endpoint != "github" || first.JobCount != 2 || first.Outcome != store.EventOutcomeSomeFailed {
+		t.Fatalf("first = %+v", first)
+	}
+	if first.Headers["Authorization"] != redactedHeaderValue || first.Headers["X-Request-Id"] != "r1" {
+		t.Fatalf("headers = %+v", first.Headers)
+	}
+	if _, hasBody := jsonRawField(t, rr.Body.Bytes(), "body"); hasBody {
+		t.Fatal("list payload included a body field")
+	}
+
+	rr = doAPI(h, http.MethodGet, "/api/events?limit=2&before="+itoa(first.ID))
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Code != http.StatusOK || len(got.Events) != 2 || got.Events[0].ID != ids[3] || got.Events[1].ID != ids[2] {
+		t.Fatalf("page 2 = %d %+v", rr.Code, got.Events)
+	}
+
+	rr = doAPI(h, http.MethodGet, "/api/events?limit=-1")
+	if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid limit" {
+		t.Fatalf("bad limit: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	rr = doAPI(h, http.MethodGet, "/api/events?before=0")
+	if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid before" {
+		t.Fatalf("bad before: %d %s", rr.Code, rr.Body.Bytes())
+	}
+}
+
+func TestAPIJobsDisplayStateAndLimit(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	// now must not be in the future of the driver's clock, or ClaimJobs will
+	// ignore jobs whose ScheduledAt we set relative to it.
+	now := time.Now().UTC()
+	mustEnqueue := func(queue, kind string, at time.Time) store.Job {
+		t.Helper()
+		j, err := s.EnqueueJob(ctx, store.NewJob{Queue: queue, Kind: kind, Args: []byte(`{}`), MaxAttempts: 3, ScheduledAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	avail := mustEnqueue("default", "send", now)
+	sched := mustEnqueue("default", "send", now.Add(time.Hour))
+	other := mustEnqueue("mail", "later", now)
+	_ = other
+
+	// Delayed retry on default/send.
+	src, err := s.EnqueueJob(ctx, store.NewJob{Queue: "default", Kind: "send", Args: []byte(`{}`), MaxAttempts: 3, ScheduledAt: now.Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: "default", WorkerID: "w", Lease: time.Minute, Limit: 1})
+	if err != nil || len(claimed) != 1 || claimed[0].ID != src.ID {
+		t.Fatalf("claim: %v %+v", err, claimed)
+	}
+	retryAt := now.Add(time.Minute)
+	retried, err := s.FailJob(ctx, store.FailOpts{JobID: claimed[0].ID, Error: "later", RetryAt: &retryAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := apiMux(s, func() time.Time { return now }, zerolog.Nop(), apiExtras{})
+	rr := doAPI(h, http.MethodGet, "/api/jobs?display_state=scheduled")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.Bytes())
+	}
+	var got jobsListJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Jobs) != 1 || got.Jobs[0].ID != sched.ID || got.Jobs[0].State != store.JobStatePending || got.Jobs[0].DisplayState != store.DisplayStateScheduled {
+		t.Fatalf("scheduled = %+v", got.Jobs)
+	}
+
+	rr = doAPI(h, http.MethodGet, "/api/jobs?display_state=retrying")
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Jobs) != 1 || got.Jobs[0].ID != retried.ID || got.Jobs[0].DisplayState != store.DisplayStateRetrying {
+		t.Fatalf("retrying = %+v", got.Jobs)
+	}
+
+	rr = doAPI(h, http.MethodGet, "/api/jobs?display_state=available&queue=default")
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Jobs) != 1 || got.Jobs[0].ID != avail.ID || got.Jobs[0].DisplayState != store.DisplayStateAvailable {
+		t.Fatalf("available default = %+v", got.Jobs)
+	}
+
+	rr = doAPI(h, http.MethodGet, "/api/jobs?limit=1")
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Jobs) != 1 {
+		t.Fatalf("limit 1 = %+v", got.Jobs)
+	}
+	rr = doAPI(h, http.MethodGet, "/api/jobs?limit=1&before="+itoa(got.Jobs[0].ID))
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Code != http.StatusOK || len(got.Jobs) != 1 {
+		t.Fatalf("before page: %d %+v", rr.Code, got.Jobs)
+	}
+
+	rr = doAPI(h, http.MethodGet, "/api/jobs?display_state=pending")
+	if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid display_state" {
+		t.Fatalf("pending as display_state: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	rr = doAPI(h, http.MethodGet, "/api/jobs?state=available")
+	if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid state" {
+		t.Fatalf("available as stored state: %d %s", rr.Code, rr.Body.Bytes())
+	}
+}
+
+func TestAPIQueuesAndPauseResume(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	if _, err := s.EnqueueJob(ctx, store.NewJob{Queue: "mail", Kind: "send", Args: []byte(`{}`), MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueJob(ctx, store.NewJob{Queue: "default", Kind: "send", Args: []byte(`{}`), MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := apiMux(s, nil, zerolog.Nop(), apiExtras{})
+	rr := doAPI(h, http.MethodGet, "/api/queues")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.Bytes())
+	}
+	var got queuesListJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Queues) != 2 || got.Queues[0].Name != "default" || got.Queues[1].Name != "mail" {
+		t.Fatalf("queues = %+v", got.Queues)
+	}
+	if got.Queues[1].Depth != 1 || got.Queues[1].Paused {
+		t.Fatalf("mail = %+v", got.Queues[1])
+	}
+
+	rr = doAPI(h, http.MethodPost, "/api/queues/mail/pause")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("pause: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	var q queueJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &q); err != nil {
+		t.Fatal(err)
+	}
+	if q.Name != "mail" || !q.Paused {
+		t.Fatalf("pause body = %+v", q)
+	}
+	_, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: "mail", WorkerID: "w", Lease: time.Minute, Limit: 1})
+	if !errors.Is(err, store.ErrQueuePaused) {
+		t.Fatalf("claim after pause: %v, want ErrQueuePaused", err)
+	}
+	// The other queue stays claimable.
+	claimed, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: "default", WorkerID: "w", Lease: time.Minute, Limit: 1})
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim default after mail pause: %v %+v", err, claimed)
+	}
+
+	rr = doAPI(h, http.MethodPost, "/api/queues/mail/resume")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("resume: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &q); err != nil {
+		t.Fatal(err)
+	}
+	if q.Paused {
+		t.Fatalf("resume body = %+v", q)
+	}
+	claimed, err = s.ClaimJobs(ctx, store.ClaimOpts{Queue: "mail", WorkerID: "w", Lease: time.Minute, Limit: 1})
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim after resume: %v %+v", err, claimed)
+	}
+
+	rr = doAPI(h, http.MethodPost, "/api/queues/missing/pause")
+	if rr.Code != http.StatusNotFound || decodeError(t, rr) != "queue not found" {
+		t.Fatalf("missing pause: %d %s", rr.Code, rr.Body.Bytes())
+	}
+}
+
+func TestAPIQueuesAfterCursor(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		if _, err := s.EnsureQueue(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := apiMux(s, nil, zerolog.Nop(), apiExtras{})
+	var seen []string
+	after := ""
+	for page := 0; ; page++ {
+		if page > 5 {
+			t.Fatal("pagination did not terminate")
+		}
+		path := "/api/queues?limit=1"
+		if after != "" {
+			path += "&after=" + after
+		}
+		rr := doAPI(h, http.MethodGet, path)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d: %s", path, rr.Code, rr.Body.Bytes())
+		}
+		var got queuesListJSON
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Queues) == 0 {
+			break
+		}
+		if len(got.Queues) != 1 {
+			t.Fatalf("%s: page size = %d, want 1: %+v", path, len(got.Queues), got.Queues)
+		}
+		name := got.Queues[0].Name
+		for _, prev := range seen {
+			if prev == name {
+				t.Fatalf("repeated queue %q in %v", name, seen)
+			}
+		}
+		seen = append(seen, name)
+		after = name
+	}
+	if want := []string{"alpha", "beta", "gamma"}; !slices.Equal(seen, want) {
+		t.Fatalf("paged names = %v, want %v", seen, want)
+	}
+}
+
+func TestAPICounts(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	if _, err := s.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "gh", Body: []byte(`{}`), CreatedAt: now.Add(-48 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "gh", Body: []byte(`{}`), CreatedAt: now.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueJob(ctx, store.NewJob{Queue: "default", Kind: "k", Args: []byte(`{}`), MaxAttempts: 1, ScheduledAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueJob(ctx, store.NewJob{Queue: "mail", Kind: "k", Args: []byte(`{}`), MaxAttempts: 1, ScheduledAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PauseQueue(ctx, "mail"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := apiMux(s, func() time.Time { return now }, zerolog.Nop(), apiExtras{WebhookEndpoints: 4, RoutingRules: 6, HTTPTargets: 2})
+	rr := doAPI(h, http.MethodGet, "/api/counts")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.Bytes())
+	}
+	var got countsJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Events != 2 || got.Events24h != 1 {
+		t.Fatalf("events = %d events_24h = %d", got.Events, got.Events24h)
+	}
+	if got.Jobs.Available != 1 || got.Jobs.Scheduled != 1 || got.Jobs.Total != 2 {
+		t.Fatalf("jobs = %+v", got.Jobs)
+	}
+	if got.Queues != 2 || got.QueuesPaused != 1 {
+		t.Fatalf("queues = %d paused = %d", got.Queues, got.QueuesPaused)
+	}
+	if got.WebhookEndpoints != 4 || got.RoutingRules != 6 || got.HTTPTargets != 2 {
+		t.Fatalf("extras = %+v", got)
+	}
+}
+
+func TestAPILogs500WithoutHeadersOrBodies(t *testing.T) {
+	var buf bytes.Buffer
+	log := zerolog.New(&buf)
+	h := apiMux(stubAPIError{err: errors.New("db down")}, nil, log, apiExtras{})
+	const (
+		auth   = "Bearer secret-token"
+		cookie = "session=secret-cookie"
+		body   = `{"secret":"do-not-log"}`
+	)
+	for _, path := range []string{"/api/events", "/api/jobs", "/api/queues", "/api/counts"} {
+		buf.Reset()
+		req := httptest.NewRequest(http.MethodGet, path, strings.NewReader(body))
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Cookie", cookie)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusInternalServerError {
+			t.Fatalf("%s: status = %d: %s", path, rr.Code, rr.Body.Bytes())
+		}
+		out := buf.String()
+		if !strings.Contains(out, "db down") || !strings.Contains(out, path) {
+			t.Fatalf("%s: log = %s", path, out)
+		}
+		for _, leak := range []string{
+			"Authorization", "Cookie", "Bearer", "secret-token",
+			"secret-cookie", "do-not-log", body,
+		} {
+			if strings.Contains(out, leak) {
+				t.Fatalf("%s: log leaked %q: %s", path, leak, out)
+			}
+		}
+	}
+}
+
+type stubAPIError struct{ err error }
+
+func (s stubAPIError) ListEvents(context.Context, store.ListEventsOpts) ([]store.Event, error) {
+	return nil, s.err
+}
+func (s stubAPIError) GetEvent(context.Context, int64) (store.Event, error) {
+	return store.Event{}, s.err
+}
+func (s stubAPIError) CountEvents(context.Context, time.Time) (int64, error) { return 0, s.err }
+func (s stubAPIError) ListJobs(context.Context, store.ListJobsOpts) ([]store.Job, error) {
+	return nil, s.err
+}
+func (s stubAPIError) GetJob(context.Context, int64) (store.Job, error) { return store.Job{}, s.err }
+func (s stubAPIError) CountJobs(context.Context, time.Time) (store.JobCounts, error) {
+	return store.JobCounts{}, s.err
+}
+func (s stubAPIError) JobCountsByEvent(context.Context, []int64) ([]store.EventJobCounts, error) {
+	return nil, s.err
+}
+func (s stubAPIError) ListQueueStats(context.Context, store.ListQueuesOpts) ([]store.QueueStats, error) {
+	return nil, s.err
+}
+func (s stubAPIError) CountQueues(context.Context) (store.QueueCounts, error) {
+	return store.QueueCounts{}, s.err
+}
+func (s stubAPIError) PauseQueue(context.Context, string) (store.Queue, error) {
+	return store.Queue{}, s.err
+}
+func (s stubAPIError) ResumeQueue(context.Context, string) (store.Queue, error) {
+	return store.Queue{}, s.err
+}
+
+func jsonRawField(t *testing.T, raw []byte, field string) (json.RawMessage, bool) {
+	t.Helper()
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	events, ok := top["events"]
+	if !ok {
+		return nil, false
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(events, &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) == 0 {
+		return nil, false
+	}
+	v, ok := items[0][field]
+	return v, ok
+}
+
+func itoa(id int64) string {
+	return strconv.FormatInt(id, 10)
+}
