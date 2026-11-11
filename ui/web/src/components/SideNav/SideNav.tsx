@@ -1,5 +1,4 @@
 import { useId } from "react";
-import StatusBadge from "../StatusBadge";
 import { NavLink } from "react-router";
 import { classNames } from "../../lib/classNames";
 import "./SideNav.css";
@@ -60,6 +59,7 @@ function SideNav({
   subtitle,
   sections,
   footerLinks,
+  connection,
   meta,
   detail,
   className,
@@ -83,10 +83,9 @@ function SideNav({
           {subtitle ? <p className="side-nav__subtitle">{subtitle}</p> : null}
         </div>
       </div>
-      <div className="side-nav__connection">
-        <StatusBadge variant="outline">Preview</StatusBadge>
-        <small>Not connected</small>
-      </div>
+      {connection ? (
+        <div className="side-nav__connection">{connection}</div>
+      ) : null}
       <div className="side-nav__sections">
         {sections.map((section, index) => (
           <SideNavSectionBlock

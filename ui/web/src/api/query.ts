@@ -1,0 +1,130 @@
+import {
+  QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  defaultListLimit,
+  fetchCounts,
+  fetchEvents,
+  fetchJobs,
+  fetchQueues,
+  pauseQueue,
+  resumeQueue,
+  type EventsQuery,
+  type JobsQuery,
+  type QueuesQuery,
+} from "./client";
+import type { EventItem } from "./schemas";
+
+export const POLL_INTERVAL_MS = 5000;
+export const QUEUE_CATALOG_STALE_TIME_MS = 30 * 60 * 1000;
+
+export function pollInterval(): number | false {
+  return import.meta.env.MODE === "test" ? false : POLL_INTERVAL_MS;
+}
+
+export function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: 1,
+        refetchOnWindowFocus: true,
+      },
+    },
+  });
+}
+
+export const queryKeys = {
+  counts: ["counts"] as const,
+  events: (query: EventsQuery) => ["events", query] as const,
+  jobs: (query: JobsQuery) => ["jobs", query] as const,
+  queues: (query: QueuesQuery) => ["queues", query] as const,
+};
+
+const listQueryOptions = {
+  refetchInterval: pollInterval(),
+};
+
+export function useCountsQuery() {
+  return useQuery({
+    queryKey: queryKeys.counts,
+    queryFn: fetchCounts,
+    ...listQueryOptions,
+  });
+}
+
+export function useEventsQuery(query: EventsQuery = {}) {
+  const request = { limit: defaultListLimit, ...query };
+  return useQuery({
+    queryKey: queryKeys.events(request),
+    queryFn: () => fetchEvents(request),
+    ...listQueryOptions,
+  });
+}
+
+export function useJobsQuery(query: JobsQuery = {}) {
+  const request = { limit: defaultListLimit, ...query };
+  return useQuery({
+    queryKey: queryKeys.jobs(request),
+    queryFn: () => fetchJobs(request),
+    ...listQueryOptions,
+  });
+}
+
+export function useQueuesQuery(query: QueuesQuery = {}) {
+  const request = { limit: defaultListLimit, ...query };
+  return useQuery({
+    queryKey: queryKeys.queues(request),
+    queryFn: () => fetchQueues(request),
+    ...listQueryOptions,
+  });
+}
+
+export function useQueueCatalogQuery() {
+  const request = { limit: 1000 };
+  return useQuery({
+    queryKey: queryKeys.queues(request),
+    queryFn: () => fetchQueues(request),
+    staleTime: QUEUE_CATALOG_STALE_TIME_MS,
+    refetchInterval: false,
+  });
+}
+
+export function usePauseQueueMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: pauseQueue,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
+    },
+  });
+}
+
+export function useResumeQueueMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: resumeQueue,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
+    },
+  });
+}
+
+export function countNewerEvents(
+  pinnedHeadId: number | undefined,
+  incoming: EventItem[],
+): number {
+  if (pinnedHeadId === undefined || incoming.length === 0) {
+    return 0;
+  }
+  const index = incoming.findIndex((event) => event.id === pinnedHeadId);
+  if (index >= 0) {
+    return index;
+  }
+  if (incoming.every((event) => event.id > pinnedHeadId)) {
+    return incoming.length;
+  }
+  return 0;
+}

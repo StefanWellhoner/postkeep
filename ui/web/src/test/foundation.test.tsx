@@ -6,6 +6,7 @@ import OverviewPage from "../pages/OverviewPage";
 import SettingsPage from "../pages/SettingsPage";
 import { setTheme } from "../hooks/useTheme";
 import App from "../App";
+import { renderWithProviders, stubApi } from "./render";
 
 describe("PK-68 foundation regressions", () => {
   it("keeps card actions outside a single level-two heading", () => {
@@ -18,15 +19,12 @@ describe("PK-68 foundation regressions", () => {
     expect(heading.contains(screen.getByText("Provisional"))).toBe(false);
     expect(screen.getByRole("region", { name: "Jobs by state" })).toBeTruthy();
   });
-  it("shows safe mock fixtures, not live counts or dead view buttons", () => {
-    render(
-      <MemoryRouter>
-        <OverviewPage />
-      </MemoryRouter>,
-    );
-    expect(screen.getByText("1284")).toBeTruthy();
-    expect(screen.getAllByText("Provisional")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "View" })).toBeNull();
+  it("keeps overview headings clean when live counts are shown", async () => {
+    stubApi();
+    renderWithProviders(<OverviewPage />);
+    expect(await screen.findByText("1,284")).toBeTruthy();
+    expect(screen.queryByText("Provisional")).toBeNull();
+    expect(screen.getByRole("link", { name: "View all jobs →" })).toBeTruthy();
     expect(document.querySelector("h2 h3, h2 div")).toBeNull();
   });
   it("uses native navigation/list/link roles and aria-current", () => {
@@ -60,12 +58,9 @@ describe("PK-68 foundation regressions", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
   it("locks retention, links helper text and persists keyboard theme selection", () => {
+    stubApi();
     setTheme("system");
-    render(
-      <MemoryRouter>
-        <SettingsPage />
-      </MemoryRouter>,
-    );
+    renderWithProviders(<SettingsPage />);
     const retention = screen.getByRole("textbox", {
       name: "Retention window",
     }) as HTMLInputElement;
@@ -90,29 +85,24 @@ describe("PK-68 foundation regressions", () => {
     expect(localStorage.getItem("postkeep-theme")).toBe("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
-  it("labels the sidebar as a disconnected preview, not live", () => {
-    render(
-      <MemoryRouter initialEntries={["/settings"]}>
-        <App />
-      </MemoryRouter>,
-    );
+  it("does not invent a host or version in the sidebar", async () => {
+    stubApi();
+    renderWithProviders(<App />, { route: "/settings" });
     const nav = screen.getByRole("navigation", { name: "Primary" });
-    expect(nav.textContent).toContain("Preview");
-    expect(nav.textContent).toContain("Not connected");
+    expect(await screen.findByText("Live · 5s")).toBeTruthy();
     expect(nav.textContent).not.toMatch(/\bLive\b/);
-    expect(nav.querySelector(".status-badge--live")).toBeNull();
-    expect(nav.textContent).toContain("Development preview");
-    expect(nav.textContent).toContain("Mock data · Not connected");
+    expect(nav.textContent).not.toContain("Preview");
+    expect(nav.textContent).not.toContain("Not connected");
+    expect(nav.textContent).not.toContain("Mock data");
+    expect(nav.textContent).not.toContain("Development preview");
+    expect(nav.textContent).toContain("Retention 7 days · SQLite");
     expect(nav.textContent).not.toMatch(
       /pi-5\.local|v\d+\.\d+|build [0-9a-f]{7}/,
     );
   });
   it("marks Settings fixture values as mock", () => {
-    render(
-      <MemoryRouter>
-        <SettingsPage />
-      </MemoryRouter>,
-    );
+    stubApi();
+    renderWithProviders(<SettingsPage />);
     expect(
       screen.getByText(
         "Basic auth (user: stefan) — or none for local use (mock)",

@@ -1,10 +1,12 @@
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { Button, Flex } from "../../components";
 import { Page } from "../../containers";
 import "./NotFoundPage.css";
 
 function NotFoundPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const requested = `${location.pathname}${location.search}`;
 
   return (
     <Page
@@ -20,6 +22,9 @@ function NotFoundPage() {
         <p className="not-found-page__description">
           There&apos;s nothing at this address in Postkeep. It may have moved,
           or the link is mistyped.
+        </p>
+        <p className="not-found-page__chip">
+          Requested <code>{requested}</code>
         </p>
         <Flex>
           <Button onClick={() => navigate("/")}>Go to Overview</Button>

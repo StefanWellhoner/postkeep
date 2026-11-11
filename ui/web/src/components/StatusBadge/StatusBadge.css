@@ -85,6 +85,19 @@
   --status-badge-color: var(--color-danger);
 }
 
+.status-badge--color-replay {
+  --status-badge-background: var(--color-replay-bg);
+  --status-badge-border-color: var(--color-replay-border);
+  --status-badge-color: var(--color-replay);
+}
+
+.status-badge--color-paused {
+  --status-badge-background: var(--color-surface);
+  --status-badge-border-color: var(--color-paused-border);
+  --status-badge-color: var(--color-paused);
+  border-style: dashed;
+}
+
 .status-badge--variant-outline {
   --status-badge-background: var(--color-surface);
   --status-badge-border-color: var(--status-badge-color);

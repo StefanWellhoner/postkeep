@@ -1,0 +1,148 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, type RenderOptions } from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
+import { MemoryRouter } from "react-router";
+import { vi } from "vitest";
+import { ToastProvider } from "../components";
+import {
+  countsFixture,
+  eventFixture,
+  jobFixture,
+  queueFixture,
+} from "./fixtures";
+
+export function createTestQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, refetchOnWindowFocus: false },
+      mutations: { retry: false },
+    },
+  });
+}
+
+export function jsonResponse(data: unknown, status = 200): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(data), {
+      status,
+      statusText: status === 200 ? "OK" : "Error",
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+}
+
+export type ApiStub = {
+  counts?: unknown;
+  events?: unknown;
+  jobs?: unknown;
+  queues?: unknown;
+  pause?: unknown;
+  resume?: unknown;
+};
+
+export function defaultApiData() {
+  return {
+    counts: countsFixture,
+    events: {
+      events: [
+        eventFixture(21),
+        eventFixture(20, {
+          endpoint: "stripe",
+          outcome: "all_succeeded",
+          job_count: 1,
+          headers: { ":method": "POST", ":path": "/in/stripe" },
+        }),
+      ],
+    },
+    jobs: {
+      jobs: [
+        jobFixture(5),
+        jobFixture(4, {
+          state: "failed",
+          display_state: "failed",
+          last_error: "HTTP 502 from orders-svc",
+          attempt: 3,
+        }),
+      ],
+    },
+    queues: {
+      queues: [
+        queueFixture(1, "default"),
+        queueFixture(2, "mail", {
+          paused: true,
+          depth: 38,
+          running: 0,
+          failed: 6,
+        }),
+        queueFixture(3, "webhooks-out", { depth: 0, running: 3 }),
+      ],
+    },
+  };
+}
+
+export function stubApi(data: ApiStub = {}): ReturnType<typeof vi.fn> {
+  const resolved = { ...defaultApiData(), ...data };
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.startsWith("/api/counts")) return jsonResponse(resolved.counts);
+    if (url.startsWith("/api/events")) return jsonResponse(resolved.events);
+    if (url.startsWith("/api/jobs")) return jsonResponse(resolved.jobs);
+    if (method === "POST" && url.includes("/pause")) {
+      return jsonResponse(
+        resolved.pause ?? {
+          id: 1,
+          name: "default",
+          paused: true,
+          created_at: "2026-11-11T12:02:11.204Z",
+          updated_at: "2026-11-11T12:03:00Z",
+        },
+      );
+    }
+    if (method === "POST" && url.includes("/resume")) {
+      return jsonResponse(
+        resolved.resume ?? {
+          id: 2,
+          name: "mail",
+          paused: false,
+          created_at: "2026-11-11T12:02:11.204Z",
+          updated_at: "2026-11-11T12:03:00Z",
+        },
+      );
+    }
+    if (url.startsWith("/api/queues")) return jsonResponse(resolved.queues);
+    return jsonResponse({ error: "not found" }, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+type ProvidersOptions = Omit<RenderOptions, "wrapper"> & {
+  route?: string;
+  queryClient?: QueryClient;
+};
+
+export function renderWithProviders(
+  ui: ReactElement,
+  options: ProvidersOptions = {},
+) {
+  const {
+    route = "/",
+    queryClient = createTestQueryClient(),
+    ...renderOptions
+  } = options;
+
+  function Wrapper({ children }: { children: ReactNode }) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[route]}>
+          <ToastProvider>{children}</ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+
+  return {
+    queryClient,
+    ...render(ui, { wrapper: Wrapper, ...renderOptions }),
+  };
+}

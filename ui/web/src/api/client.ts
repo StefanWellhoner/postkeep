@@ -1,0 +1,159 @@
+import type { z } from "zod";
+import {
+  countsSchema,
+  eventsListSchema,
+  jobsListSchema,
+  queueSchema,
+  queuesListSchema,
+  type Counts,
+  type DisplayState,
+  type EventsList,
+  type JobsList,
+  type Queue,
+  type QueuesList,
+} from "./schemas";
+
+export class APIError extends Error {
+  readonly status: number;
+  readonly path: string;
+
+  constructor(status: number, message: string, path: string) {
+    super(message);
+    this.name = "APIError";
+    this.status = status;
+    this.path = path;
+  }
+}
+
+export class APIValidationError extends Error {
+  readonly path: string;
+
+  constructor(path: string) {
+    super(`Invalid response from ${path}`);
+    this.name = "APIValidationError";
+    this.path = path;
+  }
+}
+
+async function readErrorMessage(response: Response): Promise<string> {
+  try {
+    const body: unknown = await response.json();
+    if (
+      typeof body === "object" &&
+      body !== null &&
+      "error" in body &&
+      typeof body.error === "string" &&
+      body.error.length > 0
+    ) {
+      return body.error;
+    }
+  } catch {
+    // Fall back to the status text when the body is not JSON.
+  }
+  return response.statusText || `Request failed (${response.status})`;
+}
+
+async function request(path: string, init?: RequestInit): Promise<unknown> {
+  const response = await fetch(path, {
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...init?.headers,
+    },
+  });
+  if (!response.ok) {
+    throw new APIError(response.status, await readErrorMessage(response), path);
+  }
+  if (response.status === 204) {
+    return null;
+  }
+  return response.json();
+}
+
+function parse<T>(schema: z.ZodType<T>, data: unknown, path: string): T {
+  const result = schema.safeParse(data);
+  if (!result.success) {
+    throw new APIValidationError(path);
+  }
+  return result.data;
+}
+
+export const defaultListLimit = 20;
+
+export type EventsQuery = {
+  limit?: number;
+  before?: string;
+};
+
+export type JobsQuery = {
+  limit?: number;
+  before?: string;
+  displayState?: DisplayState;
+  queue?: string;
+  kind?: string;
+};
+
+export type QueuesQuery = {
+  limit?: number;
+  after?: string;
+};
+
+function withParams(
+  path: string,
+  params: Record<string, string | undefined>,
+): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") {
+      search.set(key, value);
+    }
+  }
+  const query = search.toString();
+  return query ? `${path}?${query}` : path;
+}
+
+export async function fetchEvents(
+  query: EventsQuery = {},
+): Promise<EventsList> {
+  const path = withParams("/api/events", {
+    limit: String(query.limit ?? defaultListLimit),
+    before: query.before,
+  });
+  return parse(eventsListSchema, await request(path), path);
+}
+
+export async function fetchJobs(query: JobsQuery = {}): Promise<JobsList> {
+  const path = withParams("/api/jobs", {
+    limit: String(query.limit ?? defaultListLimit),
+    before: query.before,
+    display_state: query.displayState,
+    queue: query.queue,
+    kind: query.kind,
+  });
+  return parse(jobsListSchema, await request(path), path);
+}
+
+export async function fetchQueues(
+  query: QueuesQuery = {},
+): Promise<QueuesList> {
+  const path = withParams("/api/queues", {
+    limit: String(query.limit ?? defaultListLimit),
+    after: query.after,
+  });
+  return parse(queuesListSchema, await request(path), path);
+}
+
+export async function fetchCounts(): Promise<Counts> {
+  const path = "/api/counts";
+  return parse(countsSchema, await request(path), path);
+}
+
+export async function pauseQueue(name: string): Promise<Queue> {
+  const path = `/api/queues/${encodeURIComponent(name)}/pause`;
+  return parse(queueSchema, await request(path, { method: "POST" }), path);
+}
+
+export async function resumeQueue(name: string): Promise<Queue> {
+  const path = `/api/queues/${encodeURIComponent(name)}/resume`;
+  return parse(queueSchema, await request(path, { method: "POST" }), path);
+}

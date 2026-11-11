@@ -1,0 +1,65 @@
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.live-indicator__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--color-text-muted);
+}
+
+.live-indicator--live {
+  color: var(--color-success);
+}
+
+.live-indicator--live .live-indicator__dot {
+  background-color: var(--color-success);
+}
+
+.live-indicator--reconnecting {
+  color: var(--color-warning-text);
+}
+
+.live-indicator--reconnecting .live-indicator__dot {
+  background-color: var(--color-warning);
+}
+
+.live-indicator--offline {
+  color: var(--color-danger);
+}
+
+.live-indicator--offline .live-indicator__dot {
+  background-color: var(--color-danger);
+}
+
+.live-indicator__refresh {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.live-indicator__refresh:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.live-indicator__refresh:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
