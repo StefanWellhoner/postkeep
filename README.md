@@ -97,7 +97,7 @@ The JSON object has:
 
 The same `/api` tree (also behind Basic auth) serves list and queue-control endpoints used by the UI:
 
-- `GET /api/events` — recent events, newest first. Each item includes redacted `headers`, a `job_count`, and an `outcome` (`no_rule_matched`, `jobs_pending`, `all_succeeded`, or `some_failed`). Bodies are omitted; use the timeline API for one event's payload.
+- `GET /api/events` — recent events, newest first. Each item includes redacted `headers`, a `job_count`, and an `outcome` (`no_rule_matched`, `jobs_pending`, `all_succeeded`, `some_failed`, or `cancelled`). `cancelled` is used only when every job of the event is cancelled; a mix of succeeded and cancelled stays `all_succeeded`. Bodies are omitted; use the timeline API for one event's payload.
 - `GET /api/jobs` — jobs, newest first. Each item has the stored `state` (`pending`, `running`, `completed`, `failed`, `cancelled`) and a derived `display_state`. Filter with `state`, `display_state`, `queue`, and `kind`.
 - `GET /api/queues` — queues by name, with `paused`, `depth` (pending jobs), `running`, and `failed`.
 - `GET /api/counts` — totals for the sidebar and Overview: `events`, `events_24h`, `jobs` (by display state, plus `total`), `queues`, `queues_paused`, and the configured `webhook_endpoints`, `routing_rules`, and `http_targets`.
