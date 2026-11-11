@@ -16,7 +16,7 @@ pnpm build
 pnpm preview
 ```
 
-Commit `dist` after a passing full build. A second build must leave it unchanged; the existing UI workflow checks drift. `make check` at the repository root covers Go. Go embedding remains PK-43, outside this ticket.
+Commit `dist` after a passing full build. A second build must leave it unchanged; the UI workflow checks that `ui/web/dist` matches a clean `pnpm install --frozen-lockfile && pnpm run build`. `make check` at the repository root covers Go. `postkeepd` embeds `dist` with `go:embed` and serves it (PK-43).
 
 ## Manual checks
 

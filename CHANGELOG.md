@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- postkeepd serves the built web UI from the binary (`go:embed` of `ui/web/dist`) with an SPA fallback for unknown non-`/api` paths, gzip when the client accepts it, long-cache immutable headers for hashed assets, and `Cache-Control: no-cache` for `index.html` (PK-43). The same Basic auth as `/api` covers the UI; `/in/*`, `/healthz` and `/metrics` stay unauthenticated. CI fails if committed `ui/web/dist` does not match a clean `pnpm install --frozen-lockfile && pnpm run build`.
 - postkeepd JSON APIs under `/api` for listing events, jobs and queues, a counts endpoint for the sidebar and Overview, and queue pause/resume (PK-73).
 - `display_state` on listed jobs, derived in Go from the stored state plus `scheduled_at` and `attempt` (available, scheduled, or retrying for pending jobs). Store counts and filters use the same rule, with `now` passed as a query parameter.
 - An index on `jobs (state, scheduled_at)` so those display-state counts and filters can use it.
