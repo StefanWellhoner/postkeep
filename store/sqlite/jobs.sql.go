@@ -124,6 +124,79 @@ func (q *Queries) ClaimJobs(ctx context.Context, arg ClaimJobsParams) ([]Job, er
 	return items, nil
 }
 
+const countJobsByStoredState = `-- name: CountJobsByStoredState :many
+SELECT state, COUNT(*) AS n
+FROM jobs
+WHERE state != 'pending'
+GROUP BY state
+`
+
+type CountJobsByStoredStateRow struct {
+	State string
+	N     int64
+}
+
+func (q *Queries) CountJobsByStoredState(ctx context.Context) ([]CountJobsByStoredStateRow, error) {
+	rows, err := q.db.QueryContext(ctx, countJobsByStoredState)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountJobsByStoredStateRow{}
+	for rows.Next() {
+		var i CountJobsByStoredStateRow
+		if err := rows.Scan(&i.State, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countPendingAvailable = `-- name: CountPendingAvailable :one
+SELECT COUNT(*) FROM jobs
+WHERE state = 'pending' AND scheduled_at <= ?1
+`
+
+// Predicates match store.JobDisplayState. now is a caller-supplied Unix-nanos
+// parameter (never SQLite's own now). Sargable on (state, scheduled_at).
+func (q *Queries) CountPendingAvailable(ctx context.Context, now int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPendingAvailable, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingRetrying = `-- name: CountPendingRetrying :one
+SELECT COUNT(*) FROM jobs
+WHERE state = 'pending' AND scheduled_at > ?1 AND attempt > 0
+`
+
+func (q *Queries) CountPendingRetrying(ctx context.Context, now int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPendingRetrying, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingScheduled = `-- name: CountPendingScheduled :one
+SELECT COUNT(*) FROM jobs
+WHERE state = 'pending' AND scheduled_at > ?1 AND attempt = 0
+`
+
+func (q *Queries) CountPendingScheduled(ctx context.Context, now int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPendingScheduled, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const extendLease = `-- name: ExtendLease :one
 UPDATE jobs
 SET lease_expires_at = CAST(?1 AS INTEGER), updated_at = ?2
@@ -336,6 +409,56 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (Job, erro
 	return i, err
 }
 
+const jobCountsByEventIDs = `-- name: JobCountsByEventIDs :many
+SELECT
+    event_id,
+    COUNT(*) AS total,
+    CAST(SUM(CASE WHEN state IN ('pending', 'running') THEN 1 ELSE 0 END) AS INTEGER) AS unfinished,
+    CAST(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS INTEGER) AS failed,
+    CAST(SUM(CASE WHEN state = 'cancelled' THEN 1 ELSE 0 END) AS INTEGER) AS cancelled
+FROM jobs
+WHERE event_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?1))
+GROUP BY event_id
+`
+
+type JobCountsByEventIDsRow struct {
+	EventID    sql.NullInt64
+	Total      int64
+	Unfinished int64
+	Failed     int64
+	Cancelled  int64
+}
+
+// event_ids is a JSON array of integers, decoded with json_each.
+func (q *Queries) JobCountsByEventIDs(ctx context.Context, eventIds interface{}) ([]JobCountsByEventIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, jobCountsByEventIDs, eventIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []JobCountsByEventIDsRow{}
+	for rows.Next() {
+		var i JobCountsByEventIDsRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.Total,
+			&i.Unfinished,
+			&i.Failed,
+			&i.Cancelled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAttempts = `-- name: ListAttempts :many
 SELECT id, job_id, number, started_at, finished_at, error, output, http_status, output_truncated, output_original_size FROM job_attempts
 WHERE job_id = ?1
@@ -431,19 +554,40 @@ const listJobs = `-- name: ListJobs :many
 SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM jobs
 WHERE (CAST(?1 AS TEXT) = '' OR queue = ?1)
   AND (CAST(?2 AS TEXT) = '' OR state = ?2)
+  AND (CAST(?3 AS TEXT) = '' OR kind = ?3)
+  AND (
+        CAST(?4 AS TEXT) = ''
+        OR (?4 = 'available' AND state = 'pending' AND scheduled_at <= ?5)
+        OR (?4 = 'scheduled' AND state = 'pending' AND scheduled_at > ?5 AND attempt = 0)
+        OR (?4 = 'retrying' AND state = 'pending' AND scheduled_at > ?5 AND attempt > 0)
+        OR (?4 = 'running' AND state = 'running')
+        OR (?4 = 'completed' AND state = 'completed')
+        OR (?4 = 'failed' AND state = 'failed')
+        OR (?4 = 'cancelled' AND state = 'cancelled')
+      )
 ORDER BY created_at DESC, id DESC
-LIMIT ?3
+LIMIT ?6
 `
 
 type ListJobsParams struct {
-	Queue string
-	State string
-	Limit int64
+	Queue        string
+	State        string
+	Kind         string
+	DisplayState string
+	Now          int64
+	Limit        int64
 }
 
-// Empty queue/state filters match everything.
+// Empty queue/state/kind/display_state filters match everything.
 func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, error) {
-	rows, err := q.db.QueryContext(ctx, listJobs, arg.Queue, arg.State, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listJobs,
+		arg.Queue,
+		arg.State,
+		arg.Kind,
+		arg.DisplayState,
+		arg.Now,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -485,15 +629,29 @@ const listJobsBefore = `-- name: ListJobsBefore :many
 SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM jobs
 WHERE (CAST(?1 AS TEXT) = '' OR queue = ?1)
   AND (CAST(?2 AS TEXT) = '' OR state = ?2)
-  AND (created_at < ?3
-       OR (created_at = ?3 AND id < ?4))
+  AND (CAST(?3 AS TEXT) = '' OR kind = ?3)
+  AND (
+        CAST(?4 AS TEXT) = ''
+        OR (?4 = 'available' AND state = 'pending' AND scheduled_at <= ?5)
+        OR (?4 = 'scheduled' AND state = 'pending' AND scheduled_at > ?5 AND attempt = 0)
+        OR (?4 = 'retrying' AND state = 'pending' AND scheduled_at > ?5 AND attempt > 0)
+        OR (?4 = 'running' AND state = 'running')
+        OR (?4 = 'completed' AND state = 'completed')
+        OR (?4 = 'failed' AND state = 'failed')
+        OR (?4 = 'cancelled' AND state = 'cancelled')
+      )
+  AND (created_at < ?6
+       OR (created_at = ?6 AND id < ?7))
 ORDER BY created_at DESC, id DESC
-LIMIT ?5
+LIMIT ?8
 `
 
 type ListJobsBeforeParams struct {
 	Queue           string
 	State           string
+	Kind            string
+	DisplayState    string
+	Now             int64
 	CursorCreatedAt int64
 	CursorID        int64
 	Limit           int64
@@ -503,6 +661,9 @@ func (q *Queries) ListJobsBefore(ctx context.Context, arg ListJobsBeforeParams) 
 	rows, err := q.db.QueryContext(ctx, listJobsBefore,
 		arg.Queue,
 		arg.State,
+		arg.Kind,
+		arg.DisplayState,
+		arg.Now,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.Limit,

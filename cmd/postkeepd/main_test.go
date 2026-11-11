@@ -146,7 +146,14 @@ func TestPostkeepdAcceptsAndStoresWebhooks(t *testing.T) {
 	}
 	byEP := map[string]store.Event{}
 	for _, e := range evs {
-		byEP[e.Endpoint] = e
+		full, err := db.GetEvent(context.Background(), e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(e.Body) != 0 {
+			t.Fatalf("ListEvents included body for event %d", e.ID)
+		}
+		byEP[full.Endpoint] = full
 	}
 	gh, ok := byEP["gh"]
 	if !ok || string(gh.Body) != `{"a":1}` || gh.DedupeKey != "d-signed ok" || gh.Source != webhook.DefaultName {

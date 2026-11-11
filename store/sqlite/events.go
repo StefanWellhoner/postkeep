@@ -52,25 +52,41 @@ func (s *session) GetEvent(ctx context.Context, id int64) (store.Event, error) {
 }
 
 // ListEvents implements store.EventStore (newest first, keyset on CreatedAt, ID).
+// Listed rows omit Body; callers that need the payload should use GetEvent.
 func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]store.Event, error) {
 	limit := listLimit(opts.Limit)
-	var (
-		rs  []Event
-		err error
-	)
 	if c := opts.Before; c != nil {
-		rs, err = s.read().ListEventsBefore(ctx, ListEventsBeforeParams{
+		rs, err := s.read().ListEventsBefore(ctx, ListEventsBeforeParams{
 			CursorCreatedAt: toNanos(c.CreatedAt),
 			CursorID:        c.ID,
 			Limit:           limit,
 		})
-	} else {
-		rs, err = s.read().ListEvents(ctx, limit)
+		if err != nil {
+			return nil, mapErr("list events", err)
+		}
+		out := make([]store.Event, 0, len(rs))
+		for _, r := range rs {
+			e, err := toListedEvent(r.ID, r.CreatedAt, r.Source, r.Endpoint, r.ContentType, r.Headers, r.DedupeKey)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, e)
+		}
+		return out, nil
 	}
+	rs, err := s.read().ListEvents(ctx, limit)
 	if err != nil {
 		return nil, mapErr("list events", err)
 	}
-	return toEvents(rs)
+	out := make([]store.Event, 0, len(rs))
+	for _, r := range rs {
+		e, err := toListedEvent(r.ID, r.CreatedAt, r.Source, r.Endpoint, r.ContentType, r.Headers, r.DedupeKey)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // PurgeOlderThan implements store.EventStore. Events created before cutoff
@@ -85,4 +101,21 @@ func (s *session) PurgeOlderThan(ctx context.Context, cutoff time.Time) (int64, 
 		return mapErr("purge events", err)
 	})
 	return n, err
+}
+
+// CountEvents implements store.EventStore. A zero since counts every event.
+func (s *session) CountEvents(ctx context.Context, since time.Time) (int64, error) {
+	var (
+		n   int64
+		err error
+	)
+	if since.IsZero() {
+		n, err = s.read().CountEvents(ctx)
+	} else {
+		n, err = s.read().CountEventsSince(ctx, toNanos(since))
+	}
+	if err != nil {
+		return 0, mapErr("count events", err)
+	}
+	return n, nil
 }

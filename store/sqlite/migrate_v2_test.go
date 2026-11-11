@@ -71,8 +71,8 @@ func TestMigrateAttemptMetadataFromV1(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2}) {
-		t.Fatalf("schema versions = %v, want [1 2]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3}) {
+		t.Fatalf("schema versions = %v, want [1 2 3]", versions)
 	}
 
 	atts := must(db.ListAttempts(ctx, 1, 0)).get(t)
@@ -81,5 +81,52 @@ func TestMigrateAttemptMetadataFromV1(t *testing.T) {
 	}
 	if atts[0].HTTPStatus != nil || atts[0].OutputTruncated || atts[0].OutputOriginalSize != nil {
 		t.Fatalf("migrated attempt has unexpected metadata: %+v", atts[0])
+	}
+}
+
+// A database that already has the v2 schema must pick up the PK-73
+// (state, scheduled_at) index on Open.
+func TestMigrateDisplayStateIndexFromV2(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v2.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migs, err := sqlite.LoadMigrationsForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uptoV2 []migrate.Migration
+	for _, m := range migs {
+		if m.Version <= 2 {
+			uptoV2 = append(uptoV2, m)
+		}
+	}
+	if len(uptoV2) != 2 {
+		t.Fatalf("v1+v2 migrations = %d", len(uptoV2))
+	}
+	if err := migrate.Apply(ctx, raw, uptoV2); err != nil {
+		t.Fatal(err)
+	}
+	var had string
+	if err := raw.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='index' AND name='jobs_state_scheduled_at_idx'`).Scan(&had); err == nil {
+		t.Fatal("index already present on v2 schema")
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sqlite.OpenDB(ctx, path, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var name string
+	if err := db.RawForTest().QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='index' AND name='jobs_state_scheduled_at_idx'`).Scan(&name); err != nil {
+		t.Fatalf("index after Open: %v", err)
+	}
+	if name != "jobs_state_scheduled_at_idx" {
+		t.Fatalf("index name = %q", name)
 	}
 }

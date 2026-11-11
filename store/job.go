@@ -47,6 +47,13 @@ type JobStore interface {
 	// ListJobs returns jobs newest-first using a keyset cursor.
 	ListJobs(ctx context.Context, opts ListJobsOpts) ([]Job, error)
 
+	// CountJobs returns job totals by display state at now.
+	CountJobs(ctx context.Context, now time.Time) (JobCounts, error)
+
+	// JobCountsByEvent returns per-event job tallies for the given IDs.
+	// Events with no jobs are omitted. The order of the result is undefined.
+	JobCountsByEvent(ctx context.Context, eventIDs []int64) ([]EventJobCounts, error)
+
 	// ListJobsByEvent returns jobs linked to eventID, oldest-first (timeline order).
 	// A non-positive limit uses DefaultListJobsByEventLimit. The result is always bounded.
 	ListJobsByEvent(ctx context.Context, eventID int64, limit int) ([]Job, error)

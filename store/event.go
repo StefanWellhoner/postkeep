@@ -15,7 +15,12 @@ type EventStore interface {
 	GetEvent(ctx context.Context, id int64) (Event, error)
 
 	// ListEvents returns events newest-first using a keyset cursor.
+	// Listed events omit Body; use GetEvent for the payload.
 	ListEvents(ctx context.Context, opts ListEventsOpts) ([]Event, error)
+
+	// CountEvents returns how many events are stored. When since is non-zero,
+	// only events with CreatedAt >= since are counted.
+	CountEvents(ctx context.Context, since time.Time) (int64, error)
 
 	// PurgeOlderThan deletes events (and their finished job/attempt history per
 	// driver rules) with CreatedAt strictly before cutoff. Returns how many

@@ -16,6 +16,7 @@ var queueCases = []testCase{
 	{"PauseBlocksClaimResumeUnblocks", testQueuePauseResume},
 	{"PauseUnknownIsNotFound", testQueuePauseUnknown},
 	{"EnqueueCreatesQueue", testQueueCreatedByEnqueue},
+	{"StatsAndCounts", testQueueStatsAndCounts},
 }
 
 func testQueueEnsure(t *testing.T, s store.Store) {
@@ -66,7 +67,7 @@ func testQueueListCursor(t *testing.T, s store.Store) {
 			}
 			got = append(got, queueNames(qs)...)
 			last := qs[len(qs)-1]
-			cur = &store.QueueCursor{Name: last.Name, ID: last.ID}
+			cur = &store.QueueCursor{Name: last.Name}
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("limit %d: paged names = %v, want %v", limit, got, want)
@@ -118,4 +119,57 @@ func testQueueCreatedByEnqueue(t *testing.T, s store.Store) {
 	if !slices.Equal(queueNames(qs), []string{"implicit"}) {
 		t.Fatalf("queues after enqueue = %v, want [implicit]", queueNames(qs))
 	}
+}
+
+func testQueueStatsAndCounts(t *testing.T, s store.Store) {
+	if c := must(s.CountQueues(ctx(t))).get(t); c != (store.QueueCounts{}) {
+		t.Fatalf("empty CountQueues = %+v", c)
+	}
+
+	a := must(s.EnsureQueue(ctx(t), "alpha")).get(t)
+	must(s.EnsureQueue(ctx(t), "beta")).get(t)
+
+	// alpha: 2 pending, 1 running, 1 failed
+	enqueue(t, s, "alpha")
+	enqueue(t, s, "alpha")
+	running := enqueue(t, s, "alpha")
+	claimOne(t, s, "alpha", "w", time.Minute)
+	fail := enqueue(t, s, "alpha")
+	must(s.FailJob(ctx(t), store.FailOpts{
+		JobID: claimOne(t, s, "alpha", "w", time.Minute).ID, Error: "x", MaxAttempt: true,
+	})).get(t)
+	_ = running
+	_ = fail
+
+	// beta: 1 pending, then paused
+	enqueue(t, s, "beta")
+	must(s.PauseQueue(ctx(t), "beta")).get(t)
+
+	if c := must(s.CountQueues(ctx(t))).get(t); c != (store.QueueCounts{Total: 2, Paused: 1}) {
+		t.Fatalf("CountQueues = %+v, want total=2 paused=1", c)
+	}
+
+	stats := must(s.ListQueueStats(ctx(t), store.ListQueuesOpts{})).get(t)
+	if len(stats) != 2 || stats[0].Name != "alpha" || stats[1].Name != "beta" {
+		t.Fatalf("ListQueueStats names = %v", stats)
+	}
+	if stats[0].Depth != 2 || stats[0].Running != 1 || stats[0].Failed != 1 || stats[0].Paused {
+		t.Fatalf("alpha stats = %+v, want depth=2 running=1 failed=1 unpaused", stats[0])
+	}
+	if stats[1].Depth != 1 || stats[1].Running != 0 || stats[1].Failed != 0 || !stats[1].Paused {
+		t.Fatalf("beta stats = %+v, want depth=1 paused", stats[1])
+	}
+
+	page := must(s.ListQueueStats(ctx(t), store.ListQueuesOpts{Limit: 1})).get(t)
+	if len(page) != 1 || page[0].Name != "alpha" {
+		t.Fatalf("limit 1 = %+v, want alpha", page)
+	}
+	rest := must(s.ListQueueStats(ctx(t), store.ListQueuesOpts{
+		After: &store.QueueCursor{Name: page[0].Name}, Limit: 10,
+	})).get(t)
+	if len(rest) != 1 || rest[0].Name != "beta" {
+		t.Fatalf("after alpha = %+v, want beta", rest)
+	}
+
+	_ = a
 }

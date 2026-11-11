@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- postkeepd JSON APIs under `/api` for listing events, jobs and queues, a counts endpoint for the sidebar and Overview, and queue pause/resume (PK-73).
+- `display_state` on listed jobs, derived in Go from the stored state plus `scheduled_at` and `attempt` (available, scheduled, or retrying for pending jobs). Store counts and filters use the same rule, with `now` passed as a query parameter.
+- An index on `jobs (state, scheduled_at)` so those display-state counts and filters can use it.
+- Event list `outcome` value `cancelled`, used only when every job of the event is cancelled. A mix of succeeded and cancelled stays `all_succeeded`.
+
 ### Changed
 
 - `postkeep.TimelineStore`'s `ListJobsByEvent` and `ListAttempts` now take a `limit` argument (`0` means the default).
@@ -11,4 +18,6 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Bump the Go toolchain to 1.27.4 to pick up the `net/http` MaxBytesReader fix (GO-2026-6859).
+- Queue list `after` is exclusive on name (names are unique), so a small `limit` no longer repeats the cursor row.
+- `ListEvents` selects list columns only and does not load bodies. `GET /api/queues` counts pending, running and failed jobs via a grouped subquery instead of joining every job. Multi-query list and counts reads use one read snapshot.
+- Bump the Go toolchain to 1.27.4 to address [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (`net/http` MaxBytesReader header race).

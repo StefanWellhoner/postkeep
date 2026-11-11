@@ -9,6 +9,28 @@ import (
 	"context"
 )
 
+const countEvents = `-- name: CountEvents :one
+SELECT COUNT(*) FROM events
+`
+
+func (q *Queries) CountEvents(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEvents)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countEventsSince = `-- name: CountEventsSince :one
+SELECT COUNT(*) FROM events WHERE created_at >= ?1
+`
+
+func (q *Queries) CountEventsSince(ctx context.Context, since int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEventsSince, since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getEvent = `-- name: GetEvent :one
 SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key FROM events WHERE id = ?
 `
@@ -70,20 +92,31 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 }
 
 const listEvents = `-- name: ListEvents :many
-SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key FROM events
+SELECT id, created_at, source, endpoint, content_type, headers, dedupe_key
+FROM events
 ORDER BY created_at DESC, id DESC
 LIMIT ?1
 `
 
-func (q *Queries) ListEvents(ctx context.Context, limit int64) ([]Event, error) {
+type ListEventsRow struct {
+	ID          int64
+	CreatedAt   int64
+	Source      string
+	Endpoint    string
+	ContentType string
+	Headers     string
+	DedupeKey   string
+}
+
+func (q *Queries) ListEvents(ctx context.Context, limit int64) ([]ListEventsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEvents, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Event{}
+	items := []ListEventsRow{}
 	for rows.Next() {
-		var i Event
+		var i ListEventsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.CreatedAt,
@@ -91,7 +124,6 @@ func (q *Queries) ListEvents(ctx context.Context, limit int64) ([]Event, error) 
 			&i.Endpoint,
 			&i.ContentType,
 			&i.Headers,
-			&i.Body,
 			&i.DedupeKey,
 		); err != nil {
 			return nil, err
@@ -108,7 +140,8 @@ func (q *Queries) ListEvents(ctx context.Context, limit int64) ([]Event, error) 
 }
 
 const listEventsBefore = `-- name: ListEventsBefore :many
-SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key FROM events
+SELECT id, created_at, source, endpoint, content_type, headers, dedupe_key
+FROM events
 WHERE created_at < ?1
    OR (created_at = ?1 AND id < ?2)
 ORDER BY created_at DESC, id DESC
@@ -121,15 +154,25 @@ type ListEventsBeforeParams struct {
 	Limit           int64
 }
 
-func (q *Queries) ListEventsBefore(ctx context.Context, arg ListEventsBeforeParams) ([]Event, error) {
+type ListEventsBeforeRow struct {
+	ID          int64
+	CreatedAt   int64
+	Source      string
+	Endpoint    string
+	ContentType string
+	Headers     string
+	DedupeKey   string
+}
+
+func (q *Queries) ListEventsBefore(ctx context.Context, arg ListEventsBeforeParams) ([]ListEventsBeforeRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEventsBefore, arg.CursorCreatedAt, arg.CursorID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Event{}
+	items := []ListEventsBeforeRow{}
 	for rows.Next() {
-		var i Event
+		var i ListEventsBeforeRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.CreatedAt,
@@ -137,7 +180,6 @@ func (q *Queries) ListEventsBefore(ctx context.Context, arg ListEventsBeforePara
 			&i.Endpoint,
 			&i.ContentType,
 			&i.Headers,
-			&i.Body,
 			&i.DedupeKey,
 		); err != nil {
 			return nil, err

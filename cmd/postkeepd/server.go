@@ -17,15 +17,18 @@ import (
 // httpSource is the source.Source postkeepd registers with the Client. Its
 // Run serves postkeepd's single HTTP server: the webhook Handler is mounted
 // on the shared mux with the Client as Ingester (so there is no second
-// ingest path), next to /healthz and GET /api/events/{id}/timeline. The
+// ingest path), next to /healthz, GET /api/events/{id}/timeline, and the list APIs. The
 // webhook Source's own listener (Run / Serve) is never used.
 type httpSource struct {
-	wh   *webhook.Source
-	ln   net.Listener
-	errc chan error // receives a non-shutdown Serve error
-	tl   timelineLoader
-	auth func(http.Handler) http.Handler
-	log  zerolog.Logger
+	wh     *webhook.Source
+	ln     net.Listener
+	errc   chan error // receives a non-shutdown Serve error
+	tl     timelineLoader
+	store  apiStore
+	log    zerolog.Logger
+	now    func() time.Time
+	extras apiExtras
+	auth   func(http.Handler) http.Handler
 }
 
 var _ source.Source = (*httpSource)(nil)
@@ -65,7 +68,8 @@ func (s *httpSource) Run(ctx context.Context, in source.Ingester) error {
 	return nil
 }
 
-// mux is the shared HTTP surface: webhooks, health, and the timeline API.
+// mux is the shared HTTP surface: webhooks, health, the timeline API,
+// and the list / counts / pause-resume APIs.
 func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/in/", s.wh.Handler(in))
@@ -74,5 +78,6 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.Handle(timelinePattern, timelineHandler{load: s.tl, log: s.log})
+	apiHandler{store: s.store, log: s.log, now: s.now, extras: s.extras}.register(mux)
 	return mux
 }
