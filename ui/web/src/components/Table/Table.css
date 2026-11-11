@@ -1,7 +1,7 @@
 .table {
   --table-background: var(--color-surface);
   --table-color: var(--color-text);
-  --table-header-background: var(--color-surface-muted);
+  --table-header-background: var(--color-surface-hover);
   --table-header-color: var(--color-text-muted);
   --table-border-color: var(--color-border);
   --table-row-background: var(--color-surface);

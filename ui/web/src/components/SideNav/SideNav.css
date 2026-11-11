@@ -2,7 +2,7 @@
   --side-nav-background: var(--color-sidebar);
   --side-nav-color: var(--color-text);
   --side-nav-color-muted: var(--color-text-muted);
-  --side-nav-border-color: var(--color-border);
+  --side-nav-border-color: var(--color-sidebar-border);
   --side-nav-background-hover: var(--color-surface-hover);
   --side-nav-background-active: var(--color-surface-active);
   --side-nav-mark: var(--color-primary);

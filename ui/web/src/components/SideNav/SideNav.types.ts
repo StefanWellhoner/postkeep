@@ -15,6 +15,7 @@ export type SideNavProps = Omit<React.ComponentPropsWithRef<"nav">, "title"> & {
   subtitle?: React.ReactNode;
   sections: SideNavSection[];
   footerLinks?: SideNavItem[];
+  connection?: React.ReactNode;
   meta?: React.ReactNode;
   detail?: React.ReactNode;
 };

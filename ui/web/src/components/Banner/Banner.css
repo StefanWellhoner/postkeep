@@ -1,0 +1,81 @@
+.banner {
+  --banner-background: var(--color-accent-subtle);
+  --banner-border-color: var(--color-accent-border);
+  --banner-color: var(--color-text);
+  --banner-title-color: var(--color-primary);
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  border: 1px solid var(--banner-border-color);
+  border-radius: 8px;
+  background-color: var(--banner-background);
+  color: var(--banner-color);
+}
+
+.banner--info {
+  --banner-background: var(--color-accent-subtle);
+  --banner-border-color: var(--color-accent-border);
+  --banner-title-color: var(--color-primary);
+}
+
+.banner--success {
+  --banner-background: var(--color-accent-subtle);
+  --banner-border-color: var(--color-accent-border);
+  --banner-title-color: var(--color-success);
+}
+
+.banner--warning {
+  --banner-background: var(--color-warning-bg);
+  --banner-border-color: var(--color-warning-border);
+  --banner-title-color: var(--color-warning-text);
+}
+
+.banner--danger {
+  --banner-background: color-mix(
+    in srgb,
+    var(--color-danger) 12%,
+    var(--color-surface)
+  );
+  --banner-border-color: color-mix(
+    in srgb,
+    var(--color-danger) 32%,
+    var(--color-surface)
+  );
+  --banner-title-color: var(--color-danger);
+}
+
+.banner__main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.banner__title {
+  margin: 0;
+  color: var(--banner-title-color);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.banner__body {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.banner__action {
+  flex: none;
+}
+
+@media (forced-colors: active) {
+  .banner {
+    border-color: CanvasText;
+    background-color: Canvas;
+    color: CanvasText;
+  }
+}
