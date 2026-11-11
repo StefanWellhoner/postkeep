@@ -17,7 +17,7 @@ auth:
   # disabled: true  # explicit opt-out; leaves /api and the UI open
 
 webhook:
-  max_body_bytes: 1048576  # 0 = default (1 MiB)
+  max_body_bytes: 1048576  # 0 = default (1 MiB); negative is refused
   # At least one endpoint is required; postkeepd refuses to start without.
   endpoints:
     - name: github

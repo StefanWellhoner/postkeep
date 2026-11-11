@@ -158,6 +158,7 @@ func TestLoadConfig(t *testing.T) {
 		{name: "target duplicate name", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: https://h.example/x\n  - name: x\n    url: https://h.example/y\n", wantErr: "duplicate target"},
 		{name: "target timeout above lease", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: https://h.example/x\n    timeout: 10m\n", wantErr: "below the job lease"},
 		{name: "rule forwards to unknown target", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - source: webhook\n      kind: forward.nope\n", wantErr: "no configured target"},
+		{name: "negative max_body_bytes", file: "c.yaml", body: "webhook:\n  max_body_bytes: -1\n  endpoints:\n    - name: a\n", wantErr: "max_body_bytes"},
 		{name: "zero endpoints refused", file: "c.yaml", body: "listen: :1\n", wantErr: "no webhook endpoints"},
 		{name: "empty endpoint list refused", file: "c.yaml", body: "webhook:\n  endpoints: []\n", wantErr: "no webhook endpoints"},
 		{name: "duplicate names", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\n    - name: a\n", wantErr: "duplicate endpoint"},

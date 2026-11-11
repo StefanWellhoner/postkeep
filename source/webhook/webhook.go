@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,10 +27,25 @@ const (
 	DefaultName = "webhook"
 	// DefaultMaxBodyBytes is the read limit used when Config.MaxBodyBytes is 0.
 	DefaultMaxBodyBytes = 1 << 20 // 1 MiB
+	// DefaultMaxConcurrent caps how many /in/ requests may run at once.
+	// Extra requests get 503 and Retry-After. Zero MaxConcurrent uses this.
+	DefaultMaxConcurrent = 16
+	// DefaultBodyTimeout is the per-request body read deadline on /in/.
+	// Zero BodyTimeout uses this.
+	DefaultBodyTimeout = 10 * time.Second
+	// DefaultRetryAfter is sent with 503 when the ingest semaphore is full.
+	DefaultRetryAfter = 5 * time.Second
 	// MethodKey and PathKey are the reserved header keys for the request
 	// method and path in the stored event.
 	MethodKey = ":method"
 	PathKey   = ":path"
+
+	// Server timeouts and header cap applied by [HTTPServer] and postkeepd.
+	DefaultReadHeaderTimeout = 10 * time.Second
+	DefaultReadTimeout       = 10 * time.Second
+	DefaultWriteTimeout      = 10 * time.Second
+	DefaultIdleTimeout       = 60 * time.Second
+	DefaultMaxHeaderBytes    = 64 << 10 // 64 KiB
 )
 
 // Endpoint is one named input, reachable at /in/{Name}.
@@ -54,14 +70,24 @@ type Config struct {
 	// DefaultMaxBodyBytes; negative disables the limit. The store's own body
 	// cap still applies.
 	MaxBodyBytes int64
+	// BodyTimeout is the per-request body read deadline at /in/{name},
+	// applied with http.ResponseController.SetReadDeadline. Zero means
+	// DefaultBodyTimeout.
+	BodyTimeout time.Duration
+	// MaxConcurrent caps concurrent /in/ handlers. Zero means
+	// DefaultMaxConcurrent.
+	MaxConcurrent int
 }
 
 // Source is the webhook input. It implements source.Source.
 type Source struct {
-	name      string
-	addr      string
-	maxBody   int64
-	endpoints map[string]Endpoint
+	name        string
+	addr        string
+	maxBody     int64
+	bodyTimeout time.Duration
+	retryAfter  string
+	ingestSem   chan struct{}
+	endpoints   map[string]Endpoint
 }
 
 var _ source.Source = (*Source)(nil)
@@ -75,6 +101,16 @@ func New(cfg Config) (*Source, error) {
 	if s.maxBody == 0 {
 		s.maxBody = DefaultMaxBodyBytes
 	}
+	s.bodyTimeout = cfg.BodyTimeout
+	if s.bodyTimeout == 0 {
+		s.bodyTimeout = DefaultBodyTimeout
+	}
+	n := cfg.MaxConcurrent
+	if n <= 0 {
+		n = DefaultMaxConcurrent
+	}
+	s.ingestSem = make(chan struct{}, n)
+	s.retryAfter = strconv.Itoa(int(DefaultRetryAfter / time.Second))
 	for _, ep := range cfg.Endpoints {
 		if ep.Name == "" || strings.Contains(ep.Name, "/") {
 			return nil, fmt.Errorf("webhook: invalid endpoint name %q", ep.Name)
@@ -90,6 +126,20 @@ func New(cfg Config) (*Source, error) {
 // Name returns the Source name.
 func (s *Source) Name() string { return s.name }
 
+// HTTPServer returns an http.Server with Postkeep's ingest-hardening
+// timeouts and header cap (PK-75). The caller may set Handler, Addr,
+// BaseContext, and similar fields on the result.
+func HTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: DefaultReadHeaderTimeout,
+		ReadTimeout:       DefaultReadTimeout,
+		WriteTimeout:      DefaultWriteTimeout,
+		IdleTimeout:       DefaultIdleTimeout,
+		MaxHeaderBytes:    DefaultMaxHeaderBytes,
+	}
+}
+
 // Run serves Handler(in) on Config.Addr until ctx is cancelled, then shuts
 // the server down gracefully. It returns nil on clean shutdown.
 func (s *Source) Run(ctx context.Context, in source.Ingester) error {
@@ -102,11 +152,8 @@ func (s *Source) Run(ctx context.Context, in source.Ingester) error {
 
 // Serve is Run on an existing listener. It closes ln.
 func (s *Source) Serve(ctx context.Context, ln net.Listener, in source.Ingester) error {
-	srv := &http.Server{
-		Handler:           s.Handler(in),
-		ReadHeaderTimeout: 10 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
-	}
+	srv := HTTPServer(s.Handler(in))
+	srv.BaseContext = func(net.Listener) context.Context { return context.WithoutCancel(ctx) }
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
@@ -125,10 +172,10 @@ func (s *Source) Serve(ctx context.Context, ln net.Listener, in source.Ingester)
 	return nil
 }
 
-// Handler returns the HTTP handler serving /in/{name}, committing through in.
+// Handler returns the HTTP handler serving POST /in/{name}, committing through in.
 func (s *Source) Handler(in source.Ingester) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/in/{name}", func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, in) })
+	mux.HandleFunc("POST /in/{name}", func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, in) })
 	return mux
 }
 
@@ -137,6 +184,21 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 	if !ok {
 		http.NotFound(w, r)
 		return
+	}
+	if ep.Secret != "" && !plausibleSignature(r.Header.Get(SignatureHeader)) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	select {
+	case s.ingestSem <- struct{}{}:
+		defer func() { <-s.ingestSem }()
+	default:
+		w.Header().Set("Retry-After", s.retryAfter)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if s.bodyTimeout > 0 {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
 	}
 	var rd io.Reader = r.Body
 	if s.maxBody > 0 {
@@ -193,6 +255,14 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 		// Commit failed: no ack, the sender retries.
 		http.Error(w, "commit failed", http.StatusInternalServerError)
 	}
+}
+
+func plausibleSignature(got string) bool {
+	if got == "" {
+		return false
+	}
+	_, err := hex.DecodeString(got)
+	return err == nil
 }
 
 func validSignature(secret string, body []byte, got string) bool {
