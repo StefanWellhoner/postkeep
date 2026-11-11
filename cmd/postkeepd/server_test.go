@@ -10,7 +10,7 @@ import (
 
 func TestHTTPServerTimeouts(t *testing.T) {
 	ctx := context.Background()
-	srv := newHTTPServer(http.NotFoundHandler(), ctx)
+	srv := newHTTPServer(ctx, http.NotFoundHandler())
 	if srv.ReadHeaderTimeout != webhook.DefaultReadHeaderTimeout ||
 		srv.ReadTimeout != webhook.DefaultReadTimeout ||
 		srv.WriteTimeout != webhook.DefaultWriteTimeout ||
