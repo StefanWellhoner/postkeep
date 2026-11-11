@@ -21,11 +21,22 @@ import (
 func apiMux(s apiStore, now func() time.Time, log zerolog.Logger, extras apiExtras) http.Handler {
 	mux := http.NewServeMux()
 	apiHandler{store: s, log: log, now: now, extras: extras}.register(mux)
-	return mux
+	return requireAPICSRF(mux)
 }
 
 func doAPI(h http.Handler, method, path string) *httptest.ResponseRecorder {
+	return doAPIHeader(h, method, path, nil)
+}
+
+func doAPICSRF(h http.Handler, method, path string) *httptest.ResponseRecorder {
+	return doAPIHeader(h, method, path, http.Header{csrfRequestHeader: []string{"1"}})
+}
+
+func doAPIHeader(h http.Handler, method, path string, header http.Header) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, nil)
+	for k, vs := range header {
+		req.Header[k] = append([]string(nil), vs...)
+	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	return rr
@@ -70,7 +81,13 @@ func TestAPIRequiresAuth(t *testing.T) {
 			}
 		})
 		t.Run(p.method+" "+p.path+" authenticated", func(t *testing.T) {
-			rr := doAPIAuth(h, p.method, p.path, "admin", "s3cret")
+			req := httptest.NewRequest(p.method, p.path, nil)
+			req.SetBasicAuth("admin", "s3cret")
+			if p.method != http.MethodGet {
+				req.Header.Set(csrfRequestHeader, "1")
+			}
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
 			if rr.Code == http.StatusUnauthorized {
 				t.Fatalf("got 401 with valid creds: %s", rr.Body.Bytes())
 			}
@@ -272,7 +289,7 @@ func TestAPIQueuesAndPauseResume(t *testing.T) {
 		t.Fatalf("mail = %+v", got.Queues[1])
 	}
 
-	rr = doAPI(h, http.MethodPost, "/api/queues/mail/pause")
+	rr = doAPICSRF(h, http.MethodPost, "/api/queues/mail/pause")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("pause: %d %s", rr.Code, rr.Body.Bytes())
 	}
@@ -293,7 +310,7 @@ func TestAPIQueuesAndPauseResume(t *testing.T) {
 		t.Fatalf("claim default after mail pause: %v %+v", err, claimed)
 	}
 
-	rr = doAPI(h, http.MethodPost, "/api/queues/mail/resume")
+	rr = doAPICSRF(h, http.MethodPost, "/api/queues/mail/resume")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("resume: %d %s", rr.Code, rr.Body.Bytes())
 	}
@@ -308,7 +325,7 @@ func TestAPIQueuesAndPauseResume(t *testing.T) {
 		t.Fatalf("claim after resume: %v %+v", err, claimed)
 	}
 
-	rr = doAPI(h, http.MethodPost, "/api/queues/missing/pause")
+	rr = doAPICSRF(h, http.MethodPost, "/api/queues/missing/pause")
 	if rr.Code != http.StatusNotFound || decodeError(t, rr) != "queue not found" {
 		t.Fatalf("missing pause: %d %s", rr.Code, rr.Body.Bytes())
 	}
