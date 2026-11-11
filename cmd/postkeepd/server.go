@@ -12,12 +12,13 @@ import (
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/ui"
 )
 
 // httpSource is the source.Source postkeepd registers with the Client. Its
 // Run serves postkeepd's single HTTP server: the webhook Handler is mounted
 // on the shared mux with the Client as Ingester (so there is no second
-// ingest path), next to /healthz, GET /api/events/{id}/timeline, and the list APIs. The
+// ingest path), next to /healthz, the /api routes, and the embedded UI. The
 // webhook Source's own listener (Run / Serve) is never used.
 type httpSource struct {
 	wh     *webhook.Source
@@ -68,8 +69,8 @@ func (s *httpSource) Run(ctx context.Context, in source.Ingester) error {
 	return nil
 }
 
-// mux is the shared HTTP surface: webhooks, health, the timeline API,
-// and the list / counts / pause-resume APIs.
+// mux is the shared HTTP surface: webhooks, health, the timeline and
+// list APIs, and the embedded UI (SPA fallback on unknown non-/api paths).
 func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/in/", s.wh.Handler(in))
@@ -79,5 +80,11 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 	})
 	mux.Handle(timelinePattern, timelineHandler{load: s.tl, log: s.log})
 	apiHandler{store: s.store, log: s.log, now: s.now, extras: s.extras}.register(mux)
+	uih, err := ui.Handler()
+	if err != nil {
+		// The UI is go:embed'd at compile time; a failure here is a broken binary.
+		panic(err)
+	}
+	mux.Handle("/", uih)
 	return mux
 }
