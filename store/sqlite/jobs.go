@@ -350,10 +350,20 @@ func (s *session) ListJobs(ctx context.Context, opts store.ListJobsOpts) ([]stor
 	return toJobs(rs), nil
 }
 
-// CountJobs implements store.JobStore.
+// CountJobs implements store.JobStore. The four count statements run in one
+// read-only snapshot when the caller is not already inside a transaction.
 func (s *session) CountJobs(ctx context.Context, now time.Time) (store.JobCounts, error) {
 	if now.IsZero() {
 		now = s.now()
+	}
+	if s.tx == nil {
+		var out store.JobCounts
+		err := s.WithReadTx(ctx, func(tx store.Store) error {
+			var err error
+			out, err = tx.CountJobs(ctx, now)
+			return err
+		})
+		return out, err
 	}
 	nanos := toNanos(now)
 	q := s.read()
@@ -413,6 +423,7 @@ func (s *session) JobCountsByEvent(ctx context.Context, eventIDs []int64) ([]sto
 			Total:      r.Total,
 			Unfinished: r.Unfinished,
 			Failed:     r.Failed,
+			Cancelled:  r.Cancelled,
 		})
 	}
 	return out, nil

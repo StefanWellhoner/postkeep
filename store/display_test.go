@@ -68,7 +68,11 @@ func TestOutcomeForEventJobs(t *testing.T) {
 		{name: "mixed unfinished and completed", c: EventJobCounts{Total: 3, Unfinished: 1}, want: EventOutcomeJobsPending},
 		{name: "some failed", c: EventJobCounts{Total: 2, Failed: 1}, want: EventOutcomeSomeFailed},
 		{name: "failed wins over unfinished", c: EventJobCounts{Total: 3, Unfinished: 1, Failed: 1}, want: EventOutcomeSomeFailed},
-		{name: "cancelled only", c: EventJobCounts{Total: 1}, want: EventOutcomeAllSucceeded},
+		{name: "cancelled only", c: EventJobCounts{Total: 1, Cancelled: 1}, want: EventOutcomeCancelled},
+		{name: "all cancelled", c: EventJobCounts{Total: 2, Cancelled: 2}, want: EventOutcomeCancelled},
+		{name: "succeeded and cancelled", c: EventJobCounts{Total: 2, Cancelled: 1}, want: EventOutcomeAllSucceeded},
+		{name: "failed and cancelled", c: EventJobCounts{Total: 2, Failed: 1, Cancelled: 1}, want: EventOutcomeSomeFailed},
+		{name: "unfinished and cancelled", c: EventJobCounts{Total: 2, Unfinished: 1, Cancelled: 1}, want: EventOutcomeJobsPending},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

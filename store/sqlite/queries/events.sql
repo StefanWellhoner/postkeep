@@ -7,12 +7,14 @@ RETURNING *;
 SELECT * FROM events WHERE id = ?;
 
 -- name: ListEvents :many
-SELECT * FROM events
+SELECT id, created_at, source, endpoint, content_type, headers, dedupe_key
+FROM events
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(limit);
 
 -- name: ListEventsBefore :many
-SELECT * FROM events
+SELECT id, created_at, source, endpoint, content_type, headers, dedupe_key
+FROM events
 WHERE created_at < sqlc.arg(cursor_created_at)
    OR (created_at = sqlc.arg(cursor_created_at) AND id < sqlc.arg(cursor_id))
 ORDER BY created_at DESC, id DESC

@@ -36,7 +36,7 @@ func (s *session) GetQueue(ctx context.Context, id int64) (store.Queue, error) {
 	return toQueue(r), nil
 }
 
-// ListQueues implements store.QueueStore (Name ascending, keyset on Name, ID).
+// ListQueues implements store.QueueStore (Name ascending, exclusive name cursor).
 func (s *session) ListQueues(ctx context.Context, opts store.ListQueuesOpts) ([]store.Queue, error) {
 	limit := listLimit(opts.Limit)
 	var (
@@ -44,7 +44,7 @@ func (s *session) ListQueues(ctx context.Context, opts store.ListQueuesOpts) ([]
 		err error
 	)
 	if c := opts.After; c != nil {
-		rs, err = s.read().ListQueuesAfter(ctx, ListQueuesAfterParams{CursorName: c.Name, CursorID: c.ID, Limit: limit})
+		rs, err = s.read().ListQueuesAfter(ctx, ListQueuesAfterParams{CursorName: c.Name, Limit: limit})
 	} else {
 		rs, err = s.read().ListQueues(ctx, limit)
 	}
@@ -89,11 +89,11 @@ func (s *session) setPaused(ctx context.Context, name string, paused bool) (stor
 	return out, err
 }
 
-// ListQueueStats implements store.QueueStore (Name ascending, keyset on Name, ID).
+// ListQueueStats implements store.QueueStore (Name ascending, exclusive name cursor).
 func (s *session) ListQueueStats(ctx context.Context, opts store.ListQueuesOpts) ([]store.QueueStats, error) {
 	limit := listLimit(opts.Limit)
 	if c := opts.After; c != nil {
-		rs, err := s.read().ListQueueStatsAfter(ctx, ListQueueStatsAfterParams{CursorName: c.Name, CursorID: c.ID, Limit: limit})
+		rs, err := s.read().ListQueueStatsAfter(ctx, ListQueueStatsAfterParams{CursorName: c.Name, Limit: limit})
 		if err != nil {
 			return nil, mapErr("list queue stats", err)
 		}

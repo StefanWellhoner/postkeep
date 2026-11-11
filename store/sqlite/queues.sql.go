@@ -87,13 +87,21 @@ func (q *Queries) GetQueueByName(ctx context.Context, name string) (Queue, error
 const listQueueStats = `-- name: ListQueueStats :many
 SELECT
     q.id, q.name, q.paused, q.created_at, q.updated_at,
-    CAST(COALESCE(SUM(CASE WHEN j.state = 'pending' THEN 1 ELSE 0 END), 0) AS INTEGER) AS depth,
-    CAST(COALESCE(SUM(CASE WHEN j.state = 'running' THEN 1 ELSE 0 END), 0) AS INTEGER) AS running,
-    CAST(COALESCE(SUM(CASE WHEN j.state = 'failed' THEN 1 ELSE 0 END), 0) AS INTEGER) AS failed
+    CAST(COALESCE(j.depth, 0) AS INTEGER) AS depth,
+    CAST(COALESCE(j.running, 0) AS INTEGER) AS running,
+    CAST(COALESCE(j.failed, 0) AS INTEGER) AS failed
 FROM queues AS q
-LEFT JOIN jobs AS j ON j.queue = q.name
-GROUP BY q.id, q.name, q.paused, q.created_at, q.updated_at
-ORDER BY q.name, q.id
+LEFT JOIN (
+    SELECT
+        queue,
+        CAST(SUM(CASE WHEN state = 'pending' THEN 1 ELSE 0 END) AS INTEGER) AS depth,
+        CAST(SUM(CASE WHEN state = 'running' THEN 1 ELSE 0 END) AS INTEGER) AS running,
+        CAST(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS INTEGER) AS failed
+    FROM jobs
+    WHERE state IN ('pending', 'running', 'failed')
+    GROUP BY queue
+) AS j ON j.queue = q.name
+ORDER BY q.name
 LIMIT ?1
 `
 
@@ -143,21 +151,27 @@ func (q *Queries) ListQueueStats(ctx context.Context, limit int64) ([]ListQueueS
 const listQueueStatsAfter = `-- name: ListQueueStatsAfter :many
 SELECT
     q.id, q.name, q.paused, q.created_at, q.updated_at,
-    CAST(COALESCE(SUM(CASE WHEN j.state = 'pending' THEN 1 ELSE 0 END), 0) AS INTEGER) AS depth,
-    CAST(COALESCE(SUM(CASE WHEN j.state = 'running' THEN 1 ELSE 0 END), 0) AS INTEGER) AS running,
-    CAST(COALESCE(SUM(CASE WHEN j.state = 'failed' THEN 1 ELSE 0 END), 0) AS INTEGER) AS failed
+    CAST(COALESCE(j.depth, 0) AS INTEGER) AS depth,
+    CAST(COALESCE(j.running, 0) AS INTEGER) AS running,
+    CAST(COALESCE(j.failed, 0) AS INTEGER) AS failed
 FROM queues AS q
-LEFT JOIN jobs AS j ON j.queue = q.name
+LEFT JOIN (
+    SELECT
+        queue,
+        CAST(SUM(CASE WHEN state = 'pending' THEN 1 ELSE 0 END) AS INTEGER) AS depth,
+        CAST(SUM(CASE WHEN state = 'running' THEN 1 ELSE 0 END) AS INTEGER) AS running,
+        CAST(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS INTEGER) AS failed
+    FROM jobs
+    WHERE state IN ('pending', 'running', 'failed')
+    GROUP BY queue
+) AS j ON j.queue = q.name
 WHERE q.name > ?1
-   OR (q.name = ?1 AND q.id > ?2)
-GROUP BY q.id, q.name, q.paused, q.created_at, q.updated_at
-ORDER BY q.name, q.id
-LIMIT ?3
+ORDER BY q.name
+LIMIT ?2
 `
 
 type ListQueueStatsAfterParams struct {
 	CursorName string
-	CursorID   int64
 	Limit      int64
 }
 
@@ -173,7 +187,7 @@ type ListQueueStatsAfterRow struct {
 }
 
 func (q *Queries) ListQueueStatsAfter(ctx context.Context, arg ListQueueStatsAfterParams) ([]ListQueueStatsAfterRow, error) {
-	rows, err := q.db.QueryContext(ctx, listQueueStatsAfter, arg.CursorName, arg.CursorID, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listQueueStatsAfter, arg.CursorName, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +220,7 @@ func (q *Queries) ListQueueStatsAfter(ctx context.Context, arg ListQueueStatsAft
 
 const listQueues = `-- name: ListQueues :many
 SELECT id, name, paused, created_at, updated_at FROM queues
-ORDER BY name, id
+ORDER BY name
 LIMIT ?1
 `
 
@@ -242,19 +256,18 @@ func (q *Queries) ListQueues(ctx context.Context, limit int64) ([]Queue, error) 
 const listQueuesAfter = `-- name: ListQueuesAfter :many
 SELECT id, name, paused, created_at, updated_at FROM queues
 WHERE name > ?1
-   OR (name = ?1 AND id > ?2)
-ORDER BY name, id
-LIMIT ?3
+ORDER BY name
+LIMIT ?2
 `
 
 type ListQueuesAfterParams struct {
 	CursorName string
-	CursorID   int64
 	Limit      int64
 }
 
+// Queue names are unique, so the cursor is exclusive on name only.
 func (q *Queries) ListQueuesAfter(ctx context.Context, arg ListQueuesAfterParams) ([]Queue, error) {
-	rows, err := q.db.QueryContext(ctx, listQueuesAfter, arg.CursorName, arg.CursorID, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listQueuesAfter, arg.CursorName, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

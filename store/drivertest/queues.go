@@ -67,7 +67,7 @@ func testQueueListCursor(t *testing.T, s store.Store) {
 			}
 			got = append(got, queueNames(qs)...)
 			last := qs[len(qs)-1]
-			cur = &store.QueueCursor{Name: last.Name, ID: last.ID}
+			cur = &store.QueueCursor{Name: last.Name}
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("limit %d: paged names = %v, want %v", limit, got, want)
@@ -165,7 +165,7 @@ func testQueueStatsAndCounts(t *testing.T, s store.Store) {
 		t.Fatalf("limit 1 = %+v, want alpha", page)
 	}
 	rest := must(s.ListQueueStats(ctx(t), store.ListQueuesOpts{
-		After: &store.QueueCursor{Name: page[0].Name, ID: page[0].ID}, Limit: 10,
+		After: &store.QueueCursor{Name: page[0].Name}, Limit: 10,
 	})).get(t)
 	if len(rest) != 1 || rest[0].Name != "beta" {
 		t.Fatalf("after alpha = %+v, want beta", rest)

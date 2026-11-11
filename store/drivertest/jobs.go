@@ -462,8 +462,11 @@ func testJobCountsByEvent(t *testing.T, s store.Store) {
 	// e1 now has one pending and one failed (the claimed job was jFail if claim order is FIFO by scheduled_at, id).
 	_ = jFail
 	must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q2", Kind: "k", EventID: &e2.ID, MaxAttempts: 1})).get(t)
+	e4 := must(s.InsertEvent(ctx(t), newEvent("stats-d"))).get(t)
+	cj := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q3", Kind: "k", EventID: &e4.ID, MaxAttempts: 1})).get(t)
+	must(s.CancelJob(ctx(t), cj.ID)).get(t)
 
-	got := must(s.JobCountsByEvent(ctx(t), []int64{e1.ID, e2.ID, e3.ID})).get(t)
+	got := must(s.JobCountsByEvent(ctx(t), []int64{e1.ID, e2.ID, e3.ID, e4.ID})).get(t)
 	byID := map[int64]store.EventJobCounts{}
 	for _, c := range got {
 		byID[c.EventID] = c
@@ -472,12 +475,16 @@ func testJobCountsByEvent(t *testing.T, s store.Store) {
 		t.Fatalf("event %d with no jobs was returned: %+v", e3.ID, byID[e3.ID])
 	}
 	c1 := byID[e1.ID]
-	if c1.Total != 2 || c1.Unfinished != 1 || c1.Failed != 1 {
-		t.Fatalf("event %d counts = %+v, want total=2 unfinished=1 failed=1", e1.ID, c1)
+	if c1.Total != 2 || c1.Unfinished != 1 || c1.Failed != 1 || c1.Cancelled != 0 {
+		t.Fatalf("event %d counts = %+v, want total=2 unfinished=1 failed=1 cancelled=0", e1.ID, c1)
 	}
 	c2 := byID[e2.ID]
-	if c2.Total != 1 || c2.Unfinished != 1 || c2.Failed != 0 {
-		t.Fatalf("event %d counts = %+v, want total=1 unfinished=1 failed=0", e2.ID, c2)
+	if c2.Total != 1 || c2.Unfinished != 1 || c2.Failed != 0 || c2.Cancelled != 0 {
+		t.Fatalf("event %d counts = %+v, want total=1 unfinished=1 failed=0 cancelled=0", e2.ID, c2)
+	}
+	c4 := byID[e4.ID]
+	if c4.Total != 1 || c4.Unfinished != 0 || c4.Failed != 0 || c4.Cancelled != 1 {
+		t.Fatalf("event %d counts = %+v, want total=1 cancelled=1", e4.ID, c4)
 	}
 	if got := must(s.JobCountsByEvent(ctx(t), nil)).get(t); len(got) != 0 {
 		t.Fatalf("JobCountsByEvent(nil) = %+v, want empty", got)

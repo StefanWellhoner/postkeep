@@ -68,12 +68,14 @@ const (
 	EventOutcomeJobsPending   EventOutcome = "jobs_pending"
 	EventOutcomeAllSucceeded  EventOutcome = "all_succeeded"
 	EventOutcomeSomeFailed    EventOutcome = "some_failed"
+	EventOutcomeCancelled     EventOutcome = "cancelled"
 )
 
 // OutcomeForEventJobs derives the list-page outcome from a job tally.
 // No jobs means no rule matched. Any failed job wins over still-running work.
 // Unfinished (pending or running) jobs with no failures are "jobs pending".
-// Otherwise every job has finished without failure.
+// cancelled is used only when every job of the event is cancelled.
+// A mix of succeeded and cancelled stays all_succeeded.
 func OutcomeForEventJobs(c EventJobCounts) EventOutcome {
 	if c.Total == 0 {
 		return EventOutcomeNoRuleMatched
@@ -83,6 +85,9 @@ func OutcomeForEventJobs(c EventJobCounts) EventOutcome {
 	}
 	if c.Unfinished > 0 {
 		return EventOutcomeJobsPending
+	}
+	if c.Cancelled == c.Total {
+		return EventOutcomeCancelled
 	}
 	return EventOutcomeAllSucceeded
 }

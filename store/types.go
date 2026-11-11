@@ -174,7 +174,8 @@ type Queue struct {
 	UpdatedAt time.Time
 }
 
-// QueueCursor is a keyset cursor for listing queues by Name, ID.
+// QueueCursor is a keyset cursor for listing queues.
+// Queue names are unique, so After is exclusive on Name; ID is ignored.
 type QueueCursor struct {
 	Name string
 	ID   int64
@@ -182,7 +183,7 @@ type QueueCursor struct {
 
 // ListQueuesOpts controls QueueStore.List.
 type ListQueuesOpts struct {
-	After *QueueCursor // nil = start from first name; exclusive lower bound
+	After *QueueCursor // nil = start from first name; exclusive on Name
 	Limit int
 }
 
@@ -204,6 +205,7 @@ type EventJobCounts struct {
 	Total      int64
 	Unfinished int64 // pending or running
 	Failed     int64
+	Cancelled  int64
 }
 
 // QueueStats is a queue plus the depth of work on it.

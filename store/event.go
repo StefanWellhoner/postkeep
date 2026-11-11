@@ -15,6 +15,7 @@ type EventStore interface {
 	GetEvent(ctx context.Context, id int64) (Event, error)
 
 	// ListEvents returns events newest-first using a keyset cursor.
+	// Listed events omit Body; use GetEvent for the payload.
 	ListEvents(ctx context.Context, opts ListEventsOpts) ([]Event, error)
 
 	// CountEvents returns how many events are stored. When since is non-zero,

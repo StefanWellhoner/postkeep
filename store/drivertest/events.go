@@ -17,6 +17,7 @@ var eventCases = []testCase{
 	{"DedupeKeyStoredWithoutSuppress", testEventDedupeNoSuppress},
 	{"ListKeysetCursor", testEventListCursor},
 	{"CountEvents", testEventCounts},
+	{"ListOmitsBody", testEventListOmitsBody},
 }
 
 func testEventsEmpty(t *testing.T, s store.Store) {
@@ -183,5 +184,36 @@ func testEventCounts(t *testing.T, s store.Store) {
 	}
 	if n := must(s.CountEvents(ctx(t), base.Add(3*time.Hour))).get(t); n != 0 {
 		t.Fatalf("CountEvents(since after all) = %d, want 0", n)
+	}
+}
+
+func testEventListOmitsBody(t *testing.T, s store.Store) {
+	in := newEvent("omit-body")
+	in.Body = []byte(`{"secret":"payload"}`)
+	in.Headers = map[string]string{"X-Test": "1"}
+	got := must(s.InsertEvent(ctx(t), in)).get(t)
+	if !sameBytes(got.Body, in.Body) {
+		t.Fatalf("InsertEvent dropped the body")
+	}
+	listed := must(s.ListEvents(ctx(t), store.ListEventsOpts{Limit: 10})).get(t)
+	var found *store.Event
+	for i := range listed {
+		if listed[i].ID == got.ID {
+			found = &listed[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("ListEvents did not return the event")
+	}
+	if len(found.Body) != 0 {
+		t.Fatalf("ListEvents body = %q, want empty", found.Body)
+	}
+	if !sameHeaders(found.Headers, in.Headers) {
+		t.Fatalf("ListEvents headers = %v, want %v", found.Headers, in.Headers)
+	}
+	loaded := must(s.GetEvent(ctx(t), got.ID)).get(t)
+	if !sameBytes(loaded.Body, in.Body) {
+		t.Fatalf("GetEvent body = %q, want %q", loaded.Body, in.Body)
 	}
 }

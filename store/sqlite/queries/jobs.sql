@@ -154,7 +154,8 @@ SELECT
     event_id,
     COUNT(*) AS total,
     CAST(SUM(CASE WHEN state IN ('pending', 'running') THEN 1 ELSE 0 END) AS INTEGER) AS unfinished,
-    CAST(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS INTEGER) AS failed
+    CAST(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS INTEGER) AS failed,
+    CAST(SUM(CASE WHEN state = 'cancelled' THEN 1 ELSE 0 END) AS INTEGER) AS cancelled
 FROM jobs
 WHERE event_id IN (SELECT CAST(value AS INTEGER) FROM json_each(sqlc.arg(event_ids)))
 GROUP BY event_id;

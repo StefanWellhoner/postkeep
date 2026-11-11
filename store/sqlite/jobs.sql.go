@@ -414,7 +414,8 @@ SELECT
     event_id,
     COUNT(*) AS total,
     CAST(SUM(CASE WHEN state IN ('pending', 'running') THEN 1 ELSE 0 END) AS INTEGER) AS unfinished,
-    CAST(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS INTEGER) AS failed
+    CAST(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS INTEGER) AS failed,
+    CAST(SUM(CASE WHEN state = 'cancelled' THEN 1 ELSE 0 END) AS INTEGER) AS cancelled
 FROM jobs
 WHERE event_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?1))
 GROUP BY event_id
@@ -425,6 +426,7 @@ type JobCountsByEventIDsRow struct {
 	Total      int64
 	Unfinished int64
 	Failed     int64
+	Cancelled  int64
 }
 
 // event_ids is a JSON array of integers, decoded with json_each.
@@ -442,6 +444,7 @@ func (q *Queries) JobCountsByEventIDs(ctx context.Context, eventIds interface{})
 			&i.Total,
 			&i.Unfinished,
 			&i.Failed,
+			&i.Cancelled,
 		); err != nil {
 			return nil, err
 		}
