@@ -16,6 +16,7 @@ var eventCases = []testCase{
 	{"GetMissingIsNotFound", testEventGetMissing},
 	{"DedupeKeyStoredWithoutSuppress", testEventDedupeNoSuppress},
 	{"ListKeysetCursor", testEventListCursor},
+	{"CountEvents", testEventCounts},
 }
 
 func testEventsEmpty(t *testing.T, s store.Store) {
@@ -162,4 +163,25 @@ func cmp64(a, b int64) int {
 		return 1
 	}
 	return 0
+}
+
+func testEventCounts(t *testing.T, s store.Store) {
+	if n := must(s.CountEvents(ctx(t), time.Time{})).get(t); n != 0 {
+		t.Fatalf("empty CountEvents = %d, want 0", n)
+	}
+	for i, off := range []time.Duration{0, time.Hour, 2 * time.Hour} {
+		in := newEvent("count")
+		in.DedupeKey = string(rune('a' + i))
+		in.CreatedAt = base.Add(off)
+		must(s.InsertEvent(ctx(t), in)).get(t)
+	}
+	if n := must(s.CountEvents(ctx(t), time.Time{})).get(t); n != 3 {
+		t.Fatalf("CountEvents(all) = %d, want 3", n)
+	}
+	if n := must(s.CountEvents(ctx(t), base.Add(time.Hour))).get(t); n != 2 {
+		t.Fatalf("CountEvents(since base+1h) = %d, want 2", n)
+	}
+	if n := must(s.CountEvents(ctx(t), base.Add(3*time.Hour))).get(t); n != 0 {
+		t.Fatalf("CountEvents(since after all) = %d, want 0", n)
+	}
 }

@@ -86,3 +86,20 @@ func (s *session) PurgeOlderThan(ctx context.Context, cutoff time.Time) (int64, 
 	})
 	return n, err
 }
+
+// CountEvents implements store.EventStore. A zero since counts every event.
+func (s *session) CountEvents(ctx context.Context, since time.Time) (int64, error) {
+	var (
+		n   int64
+		err error
+	)
+	if since.IsZero() {
+		n, err = s.read().CountEvents(ctx)
+	} else {
+		n, err = s.read().CountEventsSince(ctx, toNanos(since))
+	}
+	if err != nil {
+		return 0, mapErr("count events", err)
+	}
+	return n, nil
+}

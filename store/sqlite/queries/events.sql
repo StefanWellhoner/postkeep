@@ -28,3 +28,9 @@ WHERE events.created_at < sqlc.arg(cutoff)
       WHERE jobs.event_id = events.id
         AND jobs.state IN ('pending', 'running')
   );
+
+-- name: CountEvents :one
+SELECT COUNT(*) FROM events;
+
+-- name: CountEventsSince :one
+SELECT COUNT(*) FROM events WHERE created_at >= sqlc.arg(since);

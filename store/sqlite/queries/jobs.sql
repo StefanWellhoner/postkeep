@@ -74,10 +74,21 @@ WHERE state = 'running' AND lease_expires_at <= CAST(sqlc.arg(now) AS INTEGER)
 ORDER BY lease_expires_at, id;
 
 -- name: ListJobs :many
--- Empty queue/state filters match everything.
+-- Empty queue/state/kind/display_state filters match everything.
 SELECT * FROM jobs
 WHERE (CAST(sqlc.arg(queue) AS TEXT) = '' OR queue = sqlc.arg(queue))
   AND (CAST(sqlc.arg(state) AS TEXT) = '' OR state = sqlc.arg(state))
+  AND (CAST(sqlc.arg(kind) AS TEXT) = '' OR kind = sqlc.arg(kind))
+  AND (
+        CAST(sqlc.arg(display_state) AS TEXT) = ''
+        OR (sqlc.arg(display_state) = 'available' AND state = 'pending' AND scheduled_at <= sqlc.arg(now))
+        OR (sqlc.arg(display_state) = 'scheduled' AND state = 'pending' AND scheduled_at > sqlc.arg(now) AND attempt = 0)
+        OR (sqlc.arg(display_state) = 'retrying' AND state = 'pending' AND scheduled_at > sqlc.arg(now) AND attempt > 0)
+        OR (sqlc.arg(display_state) = 'running' AND state = 'running')
+        OR (sqlc.arg(display_state) = 'completed' AND state = 'completed')
+        OR (sqlc.arg(display_state) = 'failed' AND state = 'failed')
+        OR (sqlc.arg(display_state) = 'cancelled' AND state = 'cancelled')
+      )
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(limit);
 
@@ -85,6 +96,17 @@ LIMIT sqlc.arg(limit);
 SELECT * FROM jobs
 WHERE (CAST(sqlc.arg(queue) AS TEXT) = '' OR queue = sqlc.arg(queue))
   AND (CAST(sqlc.arg(state) AS TEXT) = '' OR state = sqlc.arg(state))
+  AND (CAST(sqlc.arg(kind) AS TEXT) = '' OR kind = sqlc.arg(kind))
+  AND (
+        CAST(sqlc.arg(display_state) AS TEXT) = ''
+        OR (sqlc.arg(display_state) = 'available' AND state = 'pending' AND scheduled_at <= sqlc.arg(now))
+        OR (sqlc.arg(display_state) = 'scheduled' AND state = 'pending' AND scheduled_at > sqlc.arg(now) AND attempt = 0)
+        OR (sqlc.arg(display_state) = 'retrying' AND state = 'pending' AND scheduled_at > sqlc.arg(now) AND attempt > 0)
+        OR (sqlc.arg(display_state) = 'running' AND state = 'running')
+        OR (sqlc.arg(display_state) = 'completed' AND state = 'completed')
+        OR (sqlc.arg(display_state) = 'failed' AND state = 'failed')
+        OR (sqlc.arg(display_state) = 'cancelled' AND state = 'cancelled')
+      )
   AND (created_at < sqlc.arg(cursor_created_at)
        OR (created_at = sqlc.arg(cursor_created_at) AND id < sqlc.arg(cursor_id)))
 ORDER BY created_at DESC, id DESC
@@ -105,3 +127,34 @@ RETURNING *;
 SELECT * FROM job_attempts
 WHERE job_id = ?
 ORDER BY number, id;
+
+-- name: CountPendingAvailable :one
+-- Predicates match store.JobDisplayState. now is a caller-supplied Unix-nanos
+-- parameter (never SQLite's own now). Sargable on (state, scheduled_at).
+SELECT COUNT(*) FROM jobs
+WHERE state = 'pending' AND scheduled_at <= sqlc.arg(now);
+
+-- name: CountPendingScheduled :one
+SELECT COUNT(*) FROM jobs
+WHERE state = 'pending' AND scheduled_at > sqlc.arg(now) AND attempt = 0;
+
+-- name: CountPendingRetrying :one
+SELECT COUNT(*) FROM jobs
+WHERE state = 'pending' AND scheduled_at > sqlc.arg(now) AND attempt > 0;
+
+-- name: CountJobsByStoredState :many
+SELECT state, COUNT(*) AS n
+FROM jobs
+WHERE state != 'pending'
+GROUP BY state;
+
+-- name: JobCountsByEventIDs :many
+-- event_ids is a JSON array of integers, decoded with json_each.
+SELECT
+    event_id,
+    COUNT(*) AS total,
+    CAST(SUM(CASE WHEN state IN ('pending', 'running') THEN 1 ELSE 0 END) AS INTEGER) AS unfinished,
+    CAST(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS INTEGER) AS failed
+FROM jobs
+WHERE event_id IN (SELECT CAST(value AS INTEGER) FROM json_each(sqlc.arg(event_ids)))
+GROUP BY event_id;

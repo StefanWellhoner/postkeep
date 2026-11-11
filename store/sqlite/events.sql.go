@@ -9,6 +9,28 @@ import (
 	"context"
 )
 
+const countEvents = `-- name: CountEvents :one
+SELECT COUNT(*) FROM events
+`
+
+func (q *Queries) CountEvents(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEvents)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countEventsSince = `-- name: CountEventsSince :one
+SELECT COUNT(*) FROM events WHERE created_at >= ?1
+`
+
+func (q *Queries) CountEventsSince(ctx context.Context, since int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEventsSince, since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getEvent = `-- name: GetEvent :one
 SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key FROM events WHERE id = ?
 `

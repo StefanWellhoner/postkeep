@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -314,6 +315,10 @@ func (s *session) GetJob(ctx context.Context, id int64) (store.Job, error) {
 // ListJobs implements store.JobStore (newest first, keyset on CreatedAt, ID).
 func (s *session) ListJobs(ctx context.Context, opts store.ListJobsOpts) ([]store.Job, error) {
 	limit := listLimit(opts.Limit)
+	now := opts.Now
+	if now.IsZero() {
+		now = s.now()
+	}
 	var (
 		rs  []Job
 		err error
@@ -322,17 +327,95 @@ func (s *session) ListJobs(ctx context.Context, opts store.ListJobsOpts) ([]stor
 		rs, err = s.read().ListJobsBefore(ctx, ListJobsBeforeParams{
 			Queue:           opts.Queue,
 			State:           string(opts.State),
+			Kind:            opts.Kind,
+			DisplayState:    string(opts.DisplayState),
+			Now:             toNanos(now),
 			CursorCreatedAt: toNanos(c.CreatedAt),
 			CursorID:        c.ID,
 			Limit:           limit,
 		})
 	} else {
-		rs, err = s.read().ListJobs(ctx, ListJobsParams{Queue: opts.Queue, State: string(opts.State), Limit: limit})
+		rs, err = s.read().ListJobs(ctx, ListJobsParams{
+			Queue:        opts.Queue,
+			State:        string(opts.State),
+			Kind:         opts.Kind,
+			DisplayState: string(opts.DisplayState),
+			Now:          toNanos(now),
+			Limit:        limit,
+		})
 	}
 	if err != nil {
 		return nil, mapErr("list jobs", err)
 	}
 	return toJobs(rs), nil
+}
+
+// CountJobs implements store.JobStore.
+func (s *session) CountJobs(ctx context.Context, now time.Time) (store.JobCounts, error) {
+	if now.IsZero() {
+		now = s.now()
+	}
+	nanos := toNanos(now)
+	q := s.read()
+	available, err := q.CountPendingAvailable(ctx, nanos)
+	if err != nil {
+		return store.JobCounts{}, mapErr("count jobs", err)
+	}
+	scheduled, err := q.CountPendingScheduled(ctx, nanos)
+	if err != nil {
+		return store.JobCounts{}, mapErr("count jobs", err)
+	}
+	retrying, err := q.CountPendingRetrying(ctx, nanos)
+	if err != nil {
+		return store.JobCounts{}, mapErr("count jobs", err)
+	}
+	rows, err := q.CountJobsByStoredState(ctx)
+	if err != nil {
+		return store.JobCounts{}, mapErr("count jobs", err)
+	}
+	c := store.JobCounts{Available: available, Scheduled: scheduled, Retrying: retrying}
+	for _, r := range rows {
+		switch store.JobState(r.State) {
+		case store.JobStateRunning:
+			c.Running = r.N
+		case store.JobStateCompleted:
+			c.Completed = r.N
+		case store.JobStateFailed:
+			c.Failed = r.N
+		case store.JobStateCancelled:
+			c.Cancelled = r.N
+		}
+	}
+	c.Total = c.Scheduled + c.Available + c.Running + c.Retrying + c.Completed + c.Failed + c.Cancelled
+	return c, nil
+}
+
+// JobCountsByEvent implements store.JobStore.
+func (s *session) JobCountsByEvent(ctx context.Context, eventIDs []int64) ([]store.EventJobCounts, error) {
+	if len(eventIDs) == 0 {
+		return nil, nil
+	}
+	payload, err := json.Marshal(eventIDs)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: encode event ids: %w", err)
+	}
+	rows, err := s.read().JobCountsByEventIDs(ctx, string(payload))
+	if err != nil {
+		return nil, mapErr("job counts by event", err)
+	}
+	out := make([]store.EventJobCounts, 0, len(rows))
+	for _, r := range rows {
+		if !r.EventID.Valid {
+			continue
+		}
+		out = append(out, store.EventJobCounts{
+			EventID:    r.EventID.Int64,
+			Total:      r.Total,
+			Unfinished: r.Unfinished,
+			Failed:     r.Failed,
+		})
+	}
+	return out, nil
 }
 
 // ListJobsByEvent implements store.JobStore (oldest first).

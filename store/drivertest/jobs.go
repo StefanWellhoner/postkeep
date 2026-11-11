@@ -24,6 +24,8 @@ var jobCases = []testCase{
 	{"AttemptMetadata", testJobAttemptMetadata},
 	{"AttemptOutputCap", testJobAttemptOutputCap},
 	{"AttemptFinalizeRollback", testJobAttemptFinalizeRollback},
+	{"DisplayStateAgreesWithSQL", testJobDisplayStateAgreesWithSQL},
+	{"JobCountsByEvent", testJobCountsByEvent},
 }
 
 func testJobEnqueue(t *testing.T, s store.Store) {
@@ -333,5 +335,151 @@ func testJobListByEvent(t *testing.T, s store.Store) {
 	}
 	if got := must(s.ListJobsByEvent(ctx(t), 424242)).get(t); len(got) != 0 {
 		t.Fatalf("ListJobsByEvent(unknown) = %v, want none", jobIDs(got))
+	}
+}
+
+func testJobDisplayStateAgreesWithSQL(t *testing.T, s store.Store) {
+	// Parker's derivation, including the scheduled_at = now edge. now is
+	// passed into both the Go function and the store queries (never the
+	// driver's wall clock).
+	now := base.Add(24 * time.Hour)
+	type seed struct {
+		name string
+		job  store.Job
+	}
+	var seeds []seed
+
+	enqueueAt := func(name, queue string, scheduledAt time.Time) store.Job {
+		t.Helper()
+		j := must(s.EnqueueJob(ctx(t), store.NewJob{
+			Queue: queue, Kind: "deliver", Args: []byte(`{}`), MaxAttempts: 3, ScheduledAt: scheduledAt,
+		})).get(t)
+		seeds = append(seeds, seed{name: name, job: j})
+		return j
+	}
+
+	enqueueAt("available equal now", "disp", now)
+	enqueueAt("available overdue", "disp", now.Add(-time.Minute))
+	enqueueAt("scheduled future", "disp", now.Add(time.Minute))
+
+	// Retries: claim a due job, then fail it back to pending at a chosen RetryAt.
+	retry := func(name string, retryAt time.Time) {
+		t.Helper()
+		j := enqueueAt(name+" source", "disp-retry", now.Add(-time.Hour))
+		claimed := claimOne(t, s, j.Queue, "w-disp", time.Minute)
+		retried := must(s.FailJob(ctx(t), store.FailOpts{JobID: claimed.ID, Error: "boom", RetryAt: &retryAt})).get(t)
+		// Replace the source seed (now running/failed mid-flight) with the retried job.
+		seeds[len(seeds)-1] = seed{name: name, job: retried}
+	}
+	retry("retry available equal now", now)
+	retry("retry available overdue", now.Add(-time.Second))
+	retry("retrying backoff", now.Add(time.Minute))
+
+	running := claimOne(t, s, enqueueAt("running source", "disp-run", now.Add(-time.Hour)).Queue, "w-run", time.Minute)
+	seeds[len(seeds)-1] = seed{name: "running", job: running}
+
+	done := enqueueAt("completed source", "disp-done", now.Add(-time.Hour))
+	completed := must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: claimOne(t, s, done.Queue, "w-done", time.Minute).ID})).get(t)
+	seeds[len(seeds)-1] = seed{name: "completed", job: completed}
+
+	failSrc := enqueueAt("failed source", "disp-fail", now.Add(-time.Hour))
+	failed := must(s.FailJob(ctx(t), store.FailOpts{
+		JobID: claimOne(t, s, failSrc.Queue, "w-fail", time.Minute).ID, Error: "nope", MaxAttempt: true,
+	})).get(t)
+	seeds[len(seeds)-1] = seed{name: "failed", job: failed}
+
+	cancelled := must(s.CancelJob(ctx(t), enqueueAt("cancelled source", "disp-cancel", now).ID)).get(t)
+	seeds[len(seeds)-1] = seed{name: "cancelled", job: cancelled}
+
+	want := map[store.DisplayState][]int64{}
+	var wantCounts store.JobCounts
+	for _, sd := range seeds {
+		got := must(s.GetJob(ctx(t), sd.job.ID)).get(t)
+		ds := store.JobDisplayState(got, now)
+		want[ds] = append(want[ds], got.ID)
+		wantCounts.Total++
+		switch ds {
+		case store.DisplayStateAvailable:
+			wantCounts.Available++
+		case store.DisplayStateScheduled:
+			wantCounts.Scheduled++
+		case store.DisplayStateRetrying:
+			wantCounts.Retrying++
+		case store.DisplayStateRunning:
+			wantCounts.Running++
+		case store.DisplayStateCompleted:
+			wantCounts.Completed++
+		case store.DisplayStateFailed:
+			wantCounts.Failed++
+		case store.DisplayStateCancelled:
+			wantCounts.Cancelled++
+		default:
+			t.Fatalf("%s: unexpected display state %q for %+v", sd.name, ds, got)
+		}
+	}
+
+	// Sanity: the = now edges landed in available, and a future retry is retrying.
+	if wantCounts.Available < 4 { // two first-run + two due retries
+		t.Fatalf("available count = %d, want at least 4 (including scheduled_at = now)", wantCounts.Available)
+	}
+	if wantCounts.Scheduled != 1 || wantCounts.Retrying != 1 {
+		t.Fatalf("scheduled=%d retrying=%d, want 1 and 1", wantCounts.Scheduled, wantCounts.Retrying)
+	}
+
+	gotCounts := must(s.CountJobs(ctx(t), now)).get(t)
+	if gotCounts != wantCounts {
+		t.Fatalf("CountJobs = %+v, want %+v (from JobDisplayState)", gotCounts, wantCounts)
+	}
+
+	for _, ds := range []store.DisplayState{
+		store.DisplayStateAvailable, store.DisplayStateScheduled, store.DisplayStateRetrying,
+		store.DisplayStateRunning, store.DisplayStateCompleted, store.DisplayStateFailed,
+		store.DisplayStateCancelled,
+	} {
+		js := must(s.ListJobs(ctx(t), store.ListJobsOpts{DisplayState: ds, Now: now, Limit: 100})).get(t)
+		gotIDs := jobIDs(js)
+		slices.Sort(gotIDs)
+		wantIDs := append([]int64(nil), want[ds]...)
+		slices.Sort(wantIDs)
+		if !slices.Equal(gotIDs, wantIDs) {
+			t.Fatalf("ListJobs(display_state=%s) = %v, want %v", ds, gotIDs, wantIDs)
+		}
+		for _, j := range js {
+			if store.JobDisplayState(j, now) != ds {
+				t.Fatalf("ListJobs(%s) returned job %d with Go display state %q", ds, j.ID, store.JobDisplayState(j, now))
+			}
+		}
+	}
+}
+
+func testJobCountsByEvent(t *testing.T, s store.Store) {
+	e1 := must(s.InsertEvent(ctx(t), newEvent("stats-a"))).get(t)
+	e2 := must(s.InsertEvent(ctx(t), newEvent("stats-b"))).get(t)
+	e3 := must(s.InsertEvent(ctx(t), newEvent("stats-c"))).get(t)
+	must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q", Kind: "k", EventID: &e1.ID, MaxAttempts: 3})).get(t)
+	jFail := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q", Kind: "k", EventID: &e1.ID, MaxAttempts: 1})).get(t)
+	must(s.FailJob(ctx(t), store.FailOpts{JobID: claimOne(t, s, "q", "w", time.Minute).ID, Error: "x", MaxAttempt: true})).get(t)
+	// e1 now has one pending and one failed (the claimed job was jFail if claim order is FIFO by scheduled_at, id).
+	_ = jFail
+	must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q2", Kind: "k", EventID: &e2.ID, MaxAttempts: 1})).get(t)
+
+	got := must(s.JobCountsByEvent(ctx(t), []int64{e1.ID, e2.ID, e3.ID})).get(t)
+	byID := map[int64]store.EventJobCounts{}
+	for _, c := range got {
+		byID[c.EventID] = c
+	}
+	if _, ok := byID[e3.ID]; ok {
+		t.Fatalf("event %d with no jobs was returned: %+v", e3.ID, byID[e3.ID])
+	}
+	c1 := byID[e1.ID]
+	if c1.Total != 2 || c1.Unfinished != 1 || c1.Failed != 1 {
+		t.Fatalf("event %d counts = %+v, want total=2 unfinished=1 failed=1", e1.ID, c1)
+	}
+	c2 := byID[e2.ID]
+	if c2.Total != 1 || c2.Unfinished != 1 || c2.Failed != 0 {
+		t.Fatalf("event %d counts = %+v, want total=1 unfinished=1 failed=0", e2.ID, c2)
+	}
+	if got := must(s.JobCountsByEvent(ctx(t), nil)).get(t); len(got) != 0 {
+		t.Fatalf("JobCountsByEvent(nil) = %+v, want empty", got)
 	}
 }

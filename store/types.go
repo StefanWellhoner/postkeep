@@ -130,10 +130,15 @@ type JobCursor struct {
 
 // ListJobsOpts controls JobStore.List.
 type ListJobsOpts struct {
-	Queue  string     // empty = all queues
-	State  JobState   // empty = all states
-	Before *JobCursor // nil = start from newest
-	Limit  int
+	Queue        string       // empty = all queues
+	State        JobState     // empty = all stored states
+	Kind         string       // empty = all kinds
+	DisplayState DisplayState // empty = no display-state filter
+	Before       *JobCursor   // nil = start from newest
+	Limit        int
+	// Now is the clock used to split pending jobs when DisplayState is set.
+	// Zero means the driver uses its own clock.
+	Now time.Time
 }
 
 // Attempt is one execution attempt of a job (appended on Complete/Fail).
@@ -179,4 +184,39 @@ type QueueCursor struct {
 type ListQueuesOpts struct {
 	After *QueueCursor // nil = start from first name; exclusive lower bound
 	Limit int
+}
+
+// JobCounts is a tally of jobs by display state.
+type JobCounts struct {
+	Scheduled int64
+	Available int64
+	Running   int64
+	Retrying  int64
+	Completed int64
+	Failed    int64
+	Cancelled int64
+	Total     int64
+}
+
+// EventJobCounts is the per-event job tally used to derive EventOutcome.
+type EventJobCounts struct {
+	EventID    int64
+	Total      int64
+	Unfinished int64 // pending or running
+	Failed     int64
+}
+
+// QueueStats is a queue plus the depth of work on it.
+// Depth is the number of pending jobs (waiting, including scheduled and retrying).
+type QueueStats struct {
+	Queue
+	Depth   int64 // pending jobs
+	Running int64
+	Failed  int64
+}
+
+// QueueCounts is a tally of queues.
+type QueueCounts struct {
+	Total  int64
+	Paused int64
 }

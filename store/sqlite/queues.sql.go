@@ -9,6 +9,22 @@ import (
 	"context"
 )
 
+const countQueues = `-- name: CountQueues :one
+SELECT COUNT(*) AS total, CAST(COALESCE(SUM(paused), 0) AS INTEGER) AS paused FROM queues
+`
+
+type CountQueuesRow struct {
+	Total  int64
+	Paused int64
+}
+
+func (q *Queries) CountQueues(ctx context.Context) (CountQueuesRow, error) {
+	row := q.db.QueryRowContext(ctx, countQueues)
+	var i CountQueuesRow
+	err := row.Scan(&i.Total, &i.Paused)
+	return i, err
+}
+
 const ensureQueue = `-- name: EnsureQueue :one
 INSERT INTO queues (name, paused, created_at, updated_at)
 VALUES (?1, 0, ?2, ?2)
@@ -66,6 +82,126 @@ func (q *Queries) GetQueueByName(ctx context.Context, name string) (Queue, error
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listQueueStats = `-- name: ListQueueStats :many
+SELECT
+    q.id, q.name, q.paused, q.created_at, q.updated_at,
+    CAST(COALESCE(SUM(CASE WHEN j.state = 'pending' THEN 1 ELSE 0 END), 0) AS INTEGER) AS depth,
+    CAST(COALESCE(SUM(CASE WHEN j.state = 'running' THEN 1 ELSE 0 END), 0) AS INTEGER) AS running,
+    CAST(COALESCE(SUM(CASE WHEN j.state = 'failed' THEN 1 ELSE 0 END), 0) AS INTEGER) AS failed
+FROM queues AS q
+LEFT JOIN jobs AS j ON j.queue = q.name
+GROUP BY q.id, q.name, q.paused, q.created_at, q.updated_at
+ORDER BY q.name, q.id
+LIMIT ?1
+`
+
+type ListQueueStatsRow struct {
+	ID        int64
+	Name      string
+	Paused    int64
+	CreatedAt int64
+	UpdatedAt int64
+	Depth     int64
+	Running   int64
+	Failed    int64
+}
+
+func (q *Queries) ListQueueStats(ctx context.Context, limit int64) ([]ListQueueStatsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listQueueStats, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListQueueStatsRow{}
+	for rows.Next() {
+		var i ListQueueStatsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Paused,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Depth,
+			&i.Running,
+			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueueStatsAfter = `-- name: ListQueueStatsAfter :many
+SELECT
+    q.id, q.name, q.paused, q.created_at, q.updated_at,
+    CAST(COALESCE(SUM(CASE WHEN j.state = 'pending' THEN 1 ELSE 0 END), 0) AS INTEGER) AS depth,
+    CAST(COALESCE(SUM(CASE WHEN j.state = 'running' THEN 1 ELSE 0 END), 0) AS INTEGER) AS running,
+    CAST(COALESCE(SUM(CASE WHEN j.state = 'failed' THEN 1 ELSE 0 END), 0) AS INTEGER) AS failed
+FROM queues AS q
+LEFT JOIN jobs AS j ON j.queue = q.name
+WHERE q.name > ?1
+   OR (q.name = ?1 AND q.id > ?2)
+GROUP BY q.id, q.name, q.paused, q.created_at, q.updated_at
+ORDER BY q.name, q.id
+LIMIT ?3
+`
+
+type ListQueueStatsAfterParams struct {
+	CursorName string
+	CursorID   int64
+	Limit      int64
+}
+
+type ListQueueStatsAfterRow struct {
+	ID        int64
+	Name      string
+	Paused    int64
+	CreatedAt int64
+	UpdatedAt int64
+	Depth     int64
+	Running   int64
+	Failed    int64
+}
+
+func (q *Queries) ListQueueStatsAfter(ctx context.Context, arg ListQueueStatsAfterParams) ([]ListQueueStatsAfterRow, error) {
+	rows, err := q.db.QueryContext(ctx, listQueueStatsAfter, arg.CursorName, arg.CursorID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListQueueStatsAfterRow{}
+	for rows.Next() {
+		var i ListQueueStatsAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Paused,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Depth,
+			&i.Running,
+			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listQueues = `-- name: ListQueues :many

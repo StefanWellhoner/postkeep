@@ -115,7 +115,7 @@ func TestOpenMigratesAndSetsPragmas(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2}) {
+	if !slices.Equal(versions, []int64{1, 2, 3}) {
 		t.Fatalf("schema versions = %v", versions)
 	}
 	for _, tbl := range []string{"events", "jobs", "job_attempts", "queues"} {
