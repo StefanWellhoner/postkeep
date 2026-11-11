@@ -8,7 +8,7 @@ Dawn `text.primary` is `#575279` on purpose: that is the official Dawn text toke
 
 `colors.css` is the source of truth for tokens that already have a variable, even when a mix percentage in a component is slightly different from the design map. Proposed values in [New variables needed](#new-variables-needed) come from the official palette only (Dawn / Rosé Pine role names and hex). Unknowns would be marked TBD; there are none in this list.
 
-This file does not change `colors.css`. Adding any proposed variable is a follow-up in the UI implementation.
+The nine variables below were added to `colors.css` in PK-40. StatusBadge uses `--color-paused-*` and `--color-replay-*`; the Table header uses `--color-surface-hover` (`bg.tableHeader`); SideNav uses `--color-sidebar-border`.
 
 ## Existing variables
 

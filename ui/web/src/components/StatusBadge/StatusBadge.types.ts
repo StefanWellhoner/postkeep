@@ -1,5 +1,12 @@
 export type StatusBadgeColor =
-  "neutral" | "info" | "accent" | "warning" | "success" | "danger";
+  | "neutral"
+  | "info"
+  | "accent"
+  | "warning"
+  | "success"
+  | "danger"
+  | "paused"
+  | "replay";
 
 export type StatusBadgeVariant = "soft" | "outline";
 
