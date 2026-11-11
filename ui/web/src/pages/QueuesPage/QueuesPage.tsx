@@ -258,8 +258,7 @@ function QueuesPage() {
             </div>
             <p className="list-page__hint">
               Depth and running counts update live. Pause and resume ask for
-              confirmation. Queue pausing is cut-order #2 — the action column
-              can be removed without changing the layout.
+              confirmation.
             </p>
           </>
         ) : null}
