@@ -22,6 +22,12 @@
   flex-wrap: wrap;
 }
 
+.list-page__filters .select {
+  width: auto;
+  min-width: 12rem;
+  max-width: 16rem;
+}
+
 .list-page__pagination {
   justify-content: space-between;
 }
