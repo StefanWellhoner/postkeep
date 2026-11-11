@@ -1,4 +1,4 @@
-import PageHeader from "../../components/PageHeader";
+import { LiveIndicator, PageHeader } from "../../components";
 import { classNames } from "../../lib/classNames";
 import "./Page.css";
 import type { PageProps } from "./Page.types";
@@ -12,7 +12,16 @@ function Page({
 }: PageProps) {
   return (
     <div className="page">
-      <PageHeader title={title} breadcrumb={breadcrumb} aside={aside} />
+      <PageHeader
+        title={title}
+        breadcrumb={breadcrumb}
+        aside={
+          <div className="page__aside">
+            {aside}
+            <LiveIndicator />
+          </div>
+        }
+      />
       <div
         className={classNames(
           "page__content",

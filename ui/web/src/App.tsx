@@ -1,55 +1,44 @@
 import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router";
 import "./App.css";
-import { SideNav, ToastProvider } from "./components";
+import { SideNav, StatusBadge, ToastProvider } from "./components";
+import { useCountsQuery } from "./api/query";
+import { navigationForCounts } from "./appNav";
 import SettingsPage from "./pages/SettingsPage";
 
 const OverviewPage = lazy(() => import("./pages/OverviewPage"));
+const EventsPage = lazy(() => import("./pages/EventsPage"));
+const JobsPage = lazy(() => import("./pages/JobsPage"));
+const QueuesPage = lazy(() => import("./pages/QueuesPage"));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
-const navigation = [
-  {
-    items: [{ label: "Overview", to: "/", end: true }],
-  },
-  {
-    label: "Inbox",
-    items: [
-      { label: "Events", to: "/events" },
-      { label: "Webhook endpoints", to: "/webhooks" },
-    ],
-  },
-  {
-    label: "Processing",
-    items: [
-      { label: "Jobs", to: "/jobs" },
-      { label: "Queues", to: "/queues" },
-    ],
-  },
-  {
-    label: "Routing",
-    items: [
-      { label: "Routing rules", to: "/routing" },
-      { label: "HTTP targets", to: "/targets" },
-    ],
-  },
-];
-
 function App() {
+  const counts = useCountsQuery();
+
   return (
     <ToastProvider>
       <div className="app">
         <SideNav
           title="Postkeep"
-          subtitle="Development preview"
-          sections={navigation}
+          sections={navigationForCounts(counts.data)}
           footerLinks={[{ label: "Settings", to: "/settings" }]}
-          meta="Mock data · Not connected"
+          connection={
+            counts.isError ? (
+              <>
+                <StatusBadge color="danger">Offline</StatusBadge>
+                <small>Can&apos;t reach API</small>
+              </>
+            ) : undefined
+          }
           detail="Retention 7 days · SQLite"
         />
         <main className="app__main">
           <Suspense fallback={null}>
             <Routes>
               <Route path="/" element={<OverviewPage />} />
+              <Route path="/events" element={<EventsPage />} />
+              <Route path="/jobs" element={<JobsPage />} />
+              <Route path="/queues" element={<QueuesPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>

@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import QueuesPage from "./QueuesPage";
+import { queueFixture } from "../../test/fixtures";
+import { renderWithProviders, stubApi } from "../../test/render";
+
+describe("QueuesPage", () => {
+  it("shows queue depth, paused state, and confirms pause", async () => {
+    const fetchMock = stubApi();
+    renderWithProviders(<QueuesPage />, { route: "/queues" });
+    expect(await screen.findByText("default")).toBeTruthy();
+    expect(screen.getAllByText("Active").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Paused").length).toBeGreaterThan(0);
+    expect(screen.getByText("mail is paused")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Pause" })[0]!);
+    expect(
+      await screen.findByRole("heading", { name: "Pause queue “default”?" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pause queue" }));
+
+    await waitFor(() => {
+      const pauseCall = fetchMock.mock.calls.find((call) =>
+        String(call[0]).includes("/api/queues/default/pause"),
+      );
+      expect(pauseCall).toBeTruthy();
+      expect((pauseCall?.[1] as RequestInit | undefined)?.method).toBe("POST");
+    });
+  });
+
+  it("confirms resume from the paused banner", async () => {
+    const fetchMock = stubApi({
+      queues: {
+        queues: [
+          queueFixture(2, "mail", { paused: true, depth: 38, running: 0 }),
+        ],
+      },
+    });
+    renderWithProviders(<QueuesPage />, { route: "/queues" });
+    expect(await screen.findByText("mail is paused")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Resume" })[0]!);
+    expect(
+      await screen.findByRole("heading", { name: "Resume queue “mail”?" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume queue" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((call) =>
+          String(call[0]).includes("/api/queues/mail/resume"),
+        ),
+      ).toBe(true);
+    });
+  });
+});
