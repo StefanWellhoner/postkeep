@@ -47,6 +47,9 @@ func doAPIAuth(h http.Handler, method, path, user, pass string) *httptest.Respon
 	if user != "" || pass != "" {
 		req.SetBasicAuth(user, pass)
 	}
+	if isMutatingMethod(method) {
+		req.Header.Set(csrfRequestHeader, "1")
+	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	return rr
@@ -81,13 +84,7 @@ func TestAPIRequiresAuth(t *testing.T) {
 			}
 		})
 		t.Run(p.method+" "+p.path+" authenticated", func(t *testing.T) {
-			req := httptest.NewRequest(p.method, p.path, nil)
-			req.SetBasicAuth("admin", "s3cret")
-			if p.method != http.MethodGet {
-				req.Header.Set(csrfRequestHeader, "1")
-			}
-			rr := httptest.NewRecorder()
-			h.ServeHTTP(rr, req)
+			rr := doAPIAuth(h, p.method, p.path, "admin", "s3cret")
 			if rr.Code == http.StatusUnauthorized {
 				t.Fatalf("got 401 with valid creds: %s", rr.Body.Bytes())
 			}
