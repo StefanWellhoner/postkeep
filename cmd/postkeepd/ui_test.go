@@ -184,7 +184,7 @@ func TestUIGzipAndHashedCacheHeaders(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("GET %s = %d", asset, rr.Code)
 	}
-	if cc := rr.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+	if cc := rr.Header().Get("Cache-Control"); cc != "private, max-age=31536000, immutable" {
 		t.Fatalf("%s Cache-Control = %q", asset, cc)
 	}
 	if !strings.Contains(asset, ".css") && rr.Header().Get("Content-Encoding") != "gzip" {
@@ -222,4 +222,28 @@ func hashedAssetFromIndex(t *testing.T, html string) string {
 	}
 	t.Fatal("no hashed /assets/* reference in index.html")
 	return ""
+}
+
+func TestUITrailingSlashAndSecurityHeaders(t *testing.T) {
+	h := uiTestHandler(t, nil)
+
+	rr := doUI(h, http.MethodGet, "/settings/", nil, "", "")
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("GET /settings/ = %d %q", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(decodeMaybeGzip(t, rr), "Postkeep") {
+		t.Fatal("/settings/ did not serve the app")
+	}
+
+	rr = doUI(h, http.MethodGet, "/", nil, "", "")
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", rr.Header().Get("X-Content-Type-Options"))
+	}
+	csp := rr.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("CSP = %q", csp)
+	}
+	if v := rr.Header().Get("Access-Control-Allow-Origin"); v != "" {
+		t.Fatalf("unexpected CORS header: %q", v)
+	}
 }

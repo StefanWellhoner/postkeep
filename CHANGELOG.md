@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- UI responses send `X-Content-Type-Options: nosniff` and a Content-Security-Policy that includes `frame-ancestors 'none'`. The theme boot script moved from an inline tag in `index.html` to `/theme.js` so the CSP can use `script-src 'self'` (PK-83).
 - postkeepd and the webhook Source set ReadTimeout, WriteTimeout, IdleTimeout, and MaxHeaderBytes (64 KiB) on their HTTP servers (PK-75). `/in/{name}` is POST-only (405 otherwise), caps concurrent ingest with 503 and Retry-After, applies a per-request body read deadline, wraps the body in MaxBytesReader (413 on overflow), and rejects a missing or non-hex `Postkeep-Signature` before reading the body when a secret is set. `validate()` rejects a negative `webhook.max_body_bytes`.
 - The web UI lists recent events, jobs by display state, and queues, with polling refresh, live sidebar/Overview counts, and queue pause/resume (PK-40). Responses are loaded with TanStack Query and checked with zod. Nine `--color-*` tokens from the PK-40 design pack were added to `ui/web/src/colors.css`.
 - postkeepd serves the built web UI from the binary (`go:embed` of `ui/web/dist`) with an SPA fallback for unknown non-`/api` paths, gzip when the client accepts it, long-cache immutable headers for hashed assets, and `Cache-Control: no-cache` for `index.html` (PK-43). The same Basic auth as `/api` covers the UI; `/in/*`, `/healthz` and `/metrics` stay unauthenticated. CI fails if committed `ui/web/dist` does not match a clean `pnpm install --frozen-lockfile && pnpm run build`.
@@ -16,12 +17,16 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Hashed UI assets are served with `Cache-Control: private, max-age=31536000, immutable` instead of `public`, so a shared cache cannot store Authorization-gated files (PK-83).
+- Gzip for compressible UI files is precomputed when the handler is built, not on every request (PK-83).
 - POST, PUT, PATCH and DELETE under `/api` now require a non-empty `X-Postkeep-Request` header and, when `Sec-Fetch-Site` is present, a value of `same-origin` or `none`. `cross-site` and `same-site` requests are rejected with `403 {"error":"forbidden"}`. Non-browser clients that omit `Sec-Fetch-Site` are allowed when the custom header is present (PK-76). GET, HEAD and OPTIONS, and webhook ingest at `/in/{name}`, are unchanged.
 - `postkeep.TimelineStore`'s `ListJobsByEvent` and `ListAttempts` now take a `limit` argument (`0` means the default).
 - Timeline list queries are bounded, and postkeepd logs API 500s with the error, route, and status, never request or response headers or bodies.
 
 ### Fixed
 
+- `isPublicPath` matches the cleaned path, so `/in/../x` is not treated as public (PK-83).
+- SPA routes with a trailing slash (for example `/settings/`) serve the app instead of 404 (PK-83).
 - Queue list `after` is exclusive on name (names are unique), so a small `limit` no longer repeats the cursor row.
 - `ListEvents` selects list columns only and does not load bodies. `GET /api/queues` counts pending, running and failed jobs via a grouped subquery instead of joining every job. Multi-query list and counts reads use one read snapshot.
 - Bump the Go toolchain to 1.27.4 to address [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (`net/http` MaxBytesReader header race).

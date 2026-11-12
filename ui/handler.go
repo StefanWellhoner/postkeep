@@ -3,7 +3,6 @@ package ui
 import (
 	"bytes"
 	"compress/gzip"
-	"io"
 	"io/fs"
 	"net/http"
 	"path"
@@ -11,31 +10,94 @@ import (
 	"strings"
 )
 
-const hashedCacheControl = "public, max-age=31536000, immutable"
+const hashedCacheControl = "private, max-age=31536000, immutable"
+
+// contentSecurityPolicy is sent on every UI response. The theme boot
+// script lives in /theme.js so script-src can stay at 'self' with no
+// hash or nonce. style-src-attr allows React style={...} attributes;
+// style elements still have to come from 'self'.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 // Handler returns an HTTP handler that serves the embedded web UI.
-// Hashed Vite assets are cached immutably and gzipped when the client
-// accepts it; index.html and unknown non-API routes (the SPA fallback)
-// are served with Cache-Control: no-cache. Paths under /api, /in,
-// /healthz and /metrics are not served by this handler so the daemon
-// mux can keep those routes.
+// Hashed Vite assets are cached privately and immutably, and gzipped
+// when the client accepts it (gzip is precomputed at init). index.html
+// and unknown non-API routes (the SPA fallback) are served with
+// Cache-Control: no-cache. Paths under /api, /in, /healthz and /metrics
+// are not served by this handler so the daemon mux can keep those routes.
 func Handler() (http.Handler, error) {
 	fsys, err := FS()
 	if err != nil {
 		return nil, err
 	}
-	return newHandler(fsys), nil
+	h, err := loadHandler(fsys)
+	if err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+type cachedFile struct {
+	raw, gz []byte
+	typ     string
 }
 
 type handler struct {
-	fsys fs.FS
+	fsys  fs.FS
+	files map[string]cachedFile
 }
 
 func newHandler(fsys fs.FS) http.Handler {
-	return handler{fsys: fsys}
+	h, err := loadHandler(fsys)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+func loadHandler(fsys fs.FS) (handler, error) {
+	files := make(map[string]cachedFile)
+	err := fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return err
+		}
+		cf := cachedFile{raw: data, typ: contentType(name)}
+		if compressible(name) {
+			var buf bytes.Buffer
+			gz, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+			if err != nil {
+				return err
+			}
+			if _, err := gz.Write(data); err != nil {
+				return err
+			}
+			if err := gz.Close(); err != nil {
+				return err
+			}
+			cf.gz = buf.Bytes()
+		}
+		files[name] = cf
+		return nil
+	})
+	if err != nil {
+		return handler{}, err
+	}
+	return handler{fsys: fsys, files: files}, nil
+}
+
+func setSecurityHeaders(w http.ResponseWriter) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 }
 
 func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	setSecurityHeaders(w)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -51,18 +113,15 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveFile(w, r, "index.html")
 		return
 	}
-	if strings.HasSuffix(p, "/") {
-		// No directory listings, and no implicit index.html in subdirectories.
-		http.NotFound(w, r)
+	if _, ok := h.files[rel]; ok {
+		h.serveFile(w, r, rel)
 		return
 	}
-	info, err := fs.Stat(h.fsys, rel)
-	if err == nil {
-		if info.IsDir() {
-			http.NotFound(w, r)
-			return
-		}
-		h.serveFile(w, r, rel)
+	// requestPath already strips a trailing slash, so /settings/ is
+	// treated as /settings and falls through to the SPA. /assets/ becomes
+	// /assets, which is a directory and 404s here (no listings).
+	if info, err := fs.Stat(h.fsys, rel); err == nil && info.IsDir() {
+		http.NotFound(w, r)
 		return
 	}
 	if isStaticAsset(rel) {
@@ -73,40 +132,24 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) serveFile(w http.ResponseWriter, r *http.Request, name string) {
-	f, err := h.fsys.Open(name)
-	if err != nil {
+	f, ok := h.files[name]
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	defer f.Close()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
-	}
 
-	typ := contentType(name)
-	w.Header().Set("Content-Type", typ)
+	w.Header().Set("Content-Type", f.typ)
 	if name == "index.html" || !isHashedAsset(name) {
 		w.Header().Set("Cache-Control", "no-cache")
 	} else {
 		w.Header().Set("Cache-Control", hashedCacheControl)
 	}
 
-	if compressible(name) {
+	data := f.raw
+	if f.gz != nil {
 		w.Header().Set("Vary", "Accept-Encoding")
 		if acceptsGzip(r) {
-			var buf bytes.Buffer
-			gz := gzip.NewWriter(&buf)
-			if _, err := gz.Write(data); err != nil {
-				http.Error(w, "internal server error", http.StatusInternalServerError)
-				return
-			}
-			if err := gz.Close(); err != nil {
-				http.Error(w, "internal server error", http.StatusInternalServerError)
-				return
-			}
-			data = buf.Bytes()
+			data = f.gz
 			w.Header().Set("Content-Encoding", "gzip")
 		}
 	}

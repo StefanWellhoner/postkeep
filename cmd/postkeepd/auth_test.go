@@ -188,3 +188,60 @@ func TestPostkeepdBasicAuthEndToEnd(t *testing.T) {
 		t.Fatalf("healthz: %d", resp.StatusCode)
 	}
 }
+
+func TestIsPublicPathUsesCleanedPath(t *testing.T) {
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{"/healthz", true},
+		{"/metrics", true},
+		{"/in", true},
+		{"/in/", true},
+		{"/in/open", true},
+		{"/in/../x", false},
+		{"/in/../settings", false},
+		{"/in/../../etc/passwd", false},
+		{"/in/../healthz", true},
+		{"/in/../metrics", true},
+		{"/in/../in/open", true},
+		{"/settings", false},
+		{"/api/events", false},
+		{"/", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		if got := isPublicPath(tt.path); got != tt.want {
+			t.Errorf("isPublicPath(%q) = %v, want %v", tt.path, got, tt.want)
+		}
+	}
+
+	// A raw /in/../settings path must 401 (the mux must not see it as public
+	// and redirect before auth runs).
+	h := testAuthHandler(t)
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	req.URL.Path = "/in/../settings"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /in/../settings = %d, want 401", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.URL.Path = "/in/../x"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /in/../x = %d, want 401", rec.Code)
+	}
+
+	// /in/../in/gh is still public. The mux may 307 to the cleaned
+	// path; the important part is that auth does not 401.
+	req = httptest.NewRequest(http.MethodGet, "/in/gh", nil)
+	req.URL.Path = "/in/../in/gh"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code == http.StatusUnauthorized {
+		t.Fatalf("GET /in/../in/gh = %d, want no auth challenge", rec.Code)
+	}
+}
