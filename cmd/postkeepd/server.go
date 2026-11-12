@@ -40,14 +40,16 @@ func newHTTPSource(wh *webhook.Source, ln net.Listener, tl timelineLoader) *http
 
 func (s *httpSource) Name() string { return s.wh.Name() }
 
+func newHTTPServer(ctx context.Context, h http.Handler) *http.Server {
+	srv := webhook.HTTPServer(h)
+	// In-flight requests keep their context through shutdown so their
+	// commits finish.
+	srv.BaseContext = func(net.Listener) context.Context { return context.WithoutCancel(ctx) }
+	return srv
+}
+
 func (s *httpSource) Run(ctx context.Context, in source.Ingester) error {
-	srv := &http.Server{
-		Handler:           s.handler(in),
-		ReadHeaderTimeout: 10 * time.Second,
-		// In-flight requests keep their context through shutdown so their
-		// commits finish.
-		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
-	}
+	srv := newHTTPServer(ctx, s.handler(in))
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(s.ln) }()
 	select {

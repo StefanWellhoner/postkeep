@@ -89,6 +89,7 @@ func (r RuleConfig) Rule() postkeep.Rule {
 // WebhookConfig configures the webhook Source mounted at /in/{name}.
 type WebhookConfig struct {
 	// MaxBodyBytes is the request read limit; 0 means the webhook default.
+	// Negative values are rejected by validate.
 	MaxBodyBytes int64            `mapstructure:"max_body_bytes"`
 	Endpoints    []EndpointConfig `mapstructure:"endpoints"`
 }
@@ -147,6 +148,9 @@ func (c Config) validate() error {
 	}
 	if len(c.Webhook.Endpoints) == 0 {
 		return errNoEndpoints
+	}
+	if c.Webhook.MaxBodyBytes < 0 {
+		return errors.New("postkeepd: webhook.max_body_bytes must be >= 0")
 	}
 	// Name rules (non-empty, unique, no "/") are enforced by webhook.New.
 	if _, err := webhook.New(c.webhookConfig()); err != nil {

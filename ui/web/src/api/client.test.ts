@@ -2,11 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   APIError,
   APIValidationError,
+  csrfRequestHeader,
+  csrfRequestValue,
   fetchCounts,
   fetchEvents,
+  pauseQueue,
+  resumeQueue,
 } from "./client";
 import { countNewerEvents } from "./query";
-import { eventFixture } from "../test/fixtures";
+import { eventFixture, isoNow } from "../test/fixtures";
 import { jsonResponse } from "../test/render";
 
 afterEach(() => {
@@ -63,6 +67,73 @@ describe("API client", () => {
       vi.fn(() => jsonResponse({ events: "nope" })),
     );
     await expect(fetchEvents()).rejects.toBeInstanceOf(APIValidationError);
+  });
+
+  it("sends X-Postkeep-Request on pause and resume", async () => {
+    const fetchMock = vi.fn(() =>
+      jsonResponse({
+        id: 1,
+        name: "default",
+        paused: true,
+        created_at: isoNow,
+        updated_at: isoNow,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await pauseQueue("default");
+    await resumeQueue("default");
+    const csrfHeaders = {
+      method: "POST",
+      headers: expect.objectContaining({
+        Accept: "application/json",
+        [csrfRequestHeader]: csrfRequestValue,
+      }),
+    };
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/queues/default/pause",
+      expect.objectContaining(csrfHeaders),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/queues/default/resume",
+      expect.objectContaining(csrfHeaders),
+    );
+  });
+
+  it("does not send X-Postkeep-Request on GET requests", async () => {
+    const fetchMock = vi.fn(() =>
+      jsonResponse({
+        events: 0,
+        events_24h: 0,
+        jobs: {
+          scheduled: 0,
+          available: 0,
+          running: 0,
+          retrying: 0,
+          completed: 0,
+          failed: 0,
+          cancelled: 0,
+          total: 0,
+        },
+        queues: 0,
+        queues_paused: 0,
+        webhook_endpoints: 0,
+        routing_rules: 0,
+        http_targets: 0,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchCounts();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/counts",
+      expect.objectContaining({
+        headers: expect.not.objectContaining({
+          [csrfRequestHeader]: expect.anything(),
+        }),
+      }),
+    );
   });
 });
 

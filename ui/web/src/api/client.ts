@@ -13,6 +13,11 @@ import {
   type QueuesList,
 } from "./schemas";
 
+export const csrfRequestHeader = "X-Postkeep-Request";
+export const csrfRequestValue = "1";
+
+const mutatingMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 export class APIError extends Error {
   readonly status: number;
   readonly path: string;
@@ -53,11 +58,21 @@ async function readErrorMessage(response: Response): Promise<string> {
   return response.statusText || `Request failed (${response.status})`;
 }
 
+function isMutatingRequest(init?: RequestInit): boolean {
+  return mutatingMethods.has((init?.method ?? "GET").toUpperCase());
+}
+
 async function request(path: string, init?: RequestInit): Promise<unknown> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (isMutatingRequest(init)) {
+    headers[csrfRequestHeader] = csrfRequestValue;
+  }
   const response = await fetch(path, {
     ...init,
     headers: {
-      Accept: "application/json",
+      ...headers,
       ...init?.headers,
     },
   });

@@ -119,10 +119,11 @@ func (b basicAuth) wrap(next http.Handler) http.Handler {
 	})
 }
 
-// handler is the HTTP surface served by Run: the shared mux, wrapped in Basic
-// auth unless it is explicitly disabled (s.auth == nil).
+// handler is the HTTP surface served by Run: the shared mux, with CSRF
+// checks on state-changing /api routes, wrapped in Basic auth unless it
+// is explicitly disabled (s.auth == nil). Auth runs first, then CSRF.
 func (s *httpSource) handler(in source.Ingester) http.Handler {
-	h := s.mux(in)
+	h := requireAPICSRF(s.mux(in))
 	if s.auth == nil {
 		return h
 	}

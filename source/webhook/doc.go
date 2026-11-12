@@ -1,24 +1,38 @@
 // Package webhook is the HTTP webhook input for Postkeep. It implements
-// [source.Source]: senders POST (or use any method) to /in/{name}, where name
-// is a configured [Endpoint]. Each request is stored as an event as it
-// arrived (method, path, headers, raw body) through [source.Deliver], and the
-// sender gets a 2xx only after the event is committed.
+// [source.Source]: senders POST to /in/{name}, where name is a configured
+// [Endpoint]. Other methods are rejected with 405. Each request is stored as
+// an event as it arrived (method, path, headers, raw body) through
+// [source.Deliver], and the sender gets a 2xx only after the event is
+// committed.
 //
 // # Signatures
 //
 // An Endpoint with a Secret requires a Postkeep-Signature header holding the
 // lowercase hex HMAC-SHA256 of the raw request body, keyed with the secret.
-// A missing or wrong signature is rejected with 401 and nothing is stored.
-// Signatures are compared in constant time. An Endpoint without a Secret is
-// open: anyone who can reach it can store events.
+// A missing or non-hex signature is rejected with 401 before the body is
+// read. A well-formed but wrong signature is rejected with 401 after the
+// body is read, and nothing is stored. Signatures are compared in constant
+// time. An Endpoint without a Secret is open: anyone who can reach it can
+// store events.
+//
+// # Limits
+//
+// The body is wrapped in http.MaxBytesReader before it is read; a body over
+// the limit returns 413. Concurrent /in/ requests are capped by a small
+// semaphore (no per-IP state); extras get 503 with Retry-After. The body
+// read is also bounded by a per-request deadline set with
+// http.ResponseController.SetReadDeadline. [HTTPServer] (and postkeepd's
+// listener) set ReadTimeout, WriteTimeout, IdleTimeout, and MaxHeaderBytes.
 //
 // # Responses
 //
 //	202 Accepted            event committed (body: {"event_id":N})
 //	401 Unauthorized        signature missing or wrong
 //	404 Not Found           unknown endpoint name
+//	405 Method Not Allowed  not POST
 //	413 Content Too Large   body over the read limit or the store's body cap
 //	500 Internal Error      commit failed; the sender should retry
+//	503 Service Unavailable ingest semaphore full (Retry-After)
 //
 // # Stored fields
 //

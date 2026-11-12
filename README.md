@@ -24,7 +24,7 @@ Inputs implement `source.Source` (package [`source`](source)). The rule is ack a
 
 To run an input inside the library, register it before `Start` with `Client.RegisterSource(src)`. `Start` runs each registered Source with the Client as its `source.Ingester`, so every input goes through the same `Ingest` and routing rules; `Stop` cancels and waits for them. A new input needs no core changes, only a `source.Source` implementation.
 
-The built-in HTTP input is [`source/webhook`](source/webhook). Configure named endpoints and senders post to `/in/{name}`; each request is stored as it arrived (method, path, headers, raw body) and answered `202` only after the commit. An endpoint with a `Secret` requires a `Postkeep-Signature` header holding the lowercase hex HMAC-SHA256 of the raw body; without a secret the endpoint is open. `DedupeHeader` names the request header that supplies the event's dedupe key.
+The built-in HTTP input is [`source/webhook`](source/webhook). Configure named endpoints and senders POST to `/in/{name}` (other methods return 405); each request is stored as it arrived (method, path, headers, raw body) and answered `202` only after the commit. An endpoint with a `Secret` requires a `Postkeep-Signature` header holding the lowercase hex HMAC-SHA256 of the raw body; without a secret the endpoint is open. `DedupeHeader` names the request header that supplies the event's dedupe key.
 
 ```go
 src, err := webhook.New(webhook.Config{
@@ -103,6 +103,8 @@ The same `/api` tree (also behind Basic auth) serves list and queue-control endp
 - `GET /api/counts` — totals for the sidebar and Overview: `events`, `events_24h`, `jobs` (by display state, plus `total`), `queues`, `queues_paused`, and the configured `webhook_endpoints`, `routing_rules`, and `http_targets`.
 - `POST /api/queues/{name}/pause` and `POST /api/queues/{name}/resume` — pause stops new claims from that queue; jobs already running finish. An unknown queue returns `404 {"error":"queue not found"}`.
 
+State-changing `/api` requests (POST, PUT, PATCH, DELETE) also require a non-empty `X-Postkeep-Request` header (the UI sends `1`). Browser requests must send `Sec-Fetch-Site: same-origin` or `none`; `cross-site` and `same-site` are rejected with `403 {"error":"forbidden"}`. Non-browser clients such as curl may omit `Sec-Fetch-Site`. GET, HEAD and OPTIONS are unchanged, and `/in/{name}` is not under `/api`.
+
 List results are bounded: `limit` defaults to 50 and is capped at 1000. Events and jobs take a `before` cursor (the `id` of the last item on the previous page). Queues are name-ascending and take `after` (the last name). Invalid `limit` or `before` values return `400`. Server errors are logged with the error, route, and status, never request or response headers or bodies.
 
 `display_state` splits pending jobs with a caller-supplied clock (never the database's own now):
@@ -115,7 +117,7 @@ List results are bounded: `limit` defaults to 50 and is capped at 1000. Events a
 ```sh
 curl -s -u admin:change-me localhost:8080/api/counts
 curl -s -u admin:change-me 'localhost:8080/api/jobs?display_state=available&limit=20'
-curl -s -u admin:change-me -X POST localhost:8080/api/queues/default/pause
+curl -s -u admin:change-me -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/queues/default/pause
 ```
 
 ## Developing

@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -241,3 +243,199 @@ func TestRegisteredSource(t *testing.T) {
 		t.Fatalf("stored %d events", n)
 	}
 }
+
+func TestHTTPServerTimeouts(t *testing.T) {
+	srv := webhook.HTTPServer(http.NotFoundHandler())
+	if srv.ReadHeaderTimeout != webhook.DefaultReadHeaderTimeout ||
+		srv.ReadTimeout != webhook.DefaultReadTimeout ||
+		srv.WriteTimeout != webhook.DefaultWriteTimeout ||
+		srv.IdleTimeout != webhook.DefaultIdleTimeout ||
+		srv.MaxHeaderBytes != webhook.DefaultMaxHeaderBytes {
+		t.Fatalf("timeouts: ReadHeader=%s Read=%s Write=%s Idle=%s MaxHeaderBytes=%d",
+			srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout, srv.IdleTimeout, srv.MaxHeaderBytes)
+	}
+}
+
+func TestGetMethodNotAllowed(t *testing.T) {
+	e := setup(t, 0, cfg)
+	req, err := http.NewRequest(http.MethodGet, e.srv.URL+"/in/open", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
+
+type countReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
+}
+
+type panicIngester struct{}
+
+func (panicIngester) Ingest(context.Context, store.NewEvent) (store.Event, []store.Job, error) {
+	panic("ingest not expected")
+}
+
+func TestBadSignatureDoesNotReadBody(t *testing.T) {
+	src, err := webhook.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := src.Handler(panicIngester{})
+	body := bytes.Repeat([]byte("x"), 32*1024)
+	for _, tt := range []struct{ name, sig string }{
+		{"missing", ""},
+		{"nothex", "zz"},
+		{"odd", "abc"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cr := &countReader{r: bytes.NewReader(body)}
+			req := httptest.NewRequest(http.MethodPost, "/in/signed", cr)
+			if tt.sig != "" {
+				req.Header.Set(webhook.SignatureHeader, tt.sig)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			if cr.n != 0 {
+				t.Fatalf("read %d body bytes", cr.n)
+			}
+		})
+	}
+}
+
+// slowReader dribbles one byte at a time and never reaches EOF, so a
+// server body deadline has to cut the read off.
+type slowReader struct{}
+
+func (slowReader) Read(p []byte) (int, error) {
+	time.Sleep(40 * time.Millisecond)
+	if len(p) == 0 {
+		return 0, nil
+	}
+	p[0] = 'x'
+	return 1, nil
+}
+
+func TestSlowlorisBodyCutoff(t *testing.T) {
+	c := cfg
+	c.BodyTimeout = 150 * time.Millisecond
+	e := setup(t, 0, c)
+	req, err := http.NewRequest(http.MethodPost, e.srv.URL+"/in/open", slowReader{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	start := time.Now()
+	resp, err := client.Do(req)
+	elapsed := time.Since(start)
+	if elapsed > time.Second {
+		t.Fatalf("took %s, body deadline did not fire", elapsed)
+	}
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("took %s, expected the body deadline to elapse", elapsed)
+	}
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400 or a client error", resp.StatusCode)
+		}
+	}
+	if n := countEvents(t, e.db); n != 0 {
+		t.Fatalf("stored %d events", n)
+	}
+}
+
+type holdIngester struct {
+	entered chan struct{}
+	hold    chan struct{}
+}
+
+func (h *holdIngester) Ingest(ctx context.Context, _ store.NewEvent) (store.Event, []store.Job, error) {
+	h.entered <- struct{}{}
+	select {
+	case <-h.hold:
+		return store.Event{ID: 1}, nil, nil
+	case <-ctx.Done():
+		return store.Event{}, nil, ctx.Err()
+	}
+}
+
+func TestIngestSemaphoreSaturates(t *testing.T) {
+	c := cfg
+	c.MaxConcurrent = 2
+	src, err := webhook.New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := &holdIngester{entered: make(chan struct{}, 2), hold: make(chan struct{})}
+	srv := httptest.NewServer(src.Handler(hold))
+	t.Cleanup(srv.Close)
+
+	var wg sync.WaitGroup
+	errc := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := http.Post(srv.URL+"/in/open", "text/plain", strings.NewReader("ok"))
+			if err != nil {
+				errc <- err
+				return
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusAccepted {
+				errc <- errStatus(resp.StatusCode)
+			}
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-hold.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("held requests did not enter ingest")
+		}
+	}
+
+	resp, err := http.Post(srv.URL+"/in/open", "text/plain", strings.NewReader("late"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Retry-After"); got != "5" {
+		t.Fatalf("Retry-After = %q", got)
+	}
+
+	close(hold.hold)
+	wg.Wait()
+	close(errc)
+	for err := range errc {
+		t.Fatal(err)
+	}
+}
+
+func errStatus(code int) error {
+	return statusError{code: code}
+}
+
+type statusError struct{ code int }
+
+func (e statusError) Error() string { return http.StatusText(e.code) }
