@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- POST, PUT, PATCH and DELETE under `/api` now require a non-empty `X-Postkeep-Request` header and, when `Sec-Fetch-Site` is present, a value of `same-origin` or `none`. `cross-site` and `same-site` requests are rejected with `403 {"error":"forbidden"}`. Non-browser clients that omit `Sec-Fetch-Site` are allowed when the custom header is present (PK-76). GET, HEAD and OPTIONS, and webhook ingest at `/in/{name}`, are unchanged.
 - `postkeep.TimelineStore`'s `ListJobsByEvent` and `ListAttempts` now take a `limit` argument (`0` means the default).
 - Timeline list queries are bounded, and postkeepd logs API 500s with the error, route, and status, never request or response headers or bodies.
 
