@@ -110,7 +110,7 @@ func TestServeIndexAndHashedAssets(t *testing.T) {
 
 func TestSPAFallback(t *testing.T) {
 	h := newHandler(testFS())
-	for _, p := range []string{"/settings", "/events", "/jobs/abc"} {
+	for _, p := range []string{"/settings", "/settings/", "/events", "/events/", "/jobs/abc", "/jobs/abc/"} {
 		rr := do(h, http.MethodGet, p, nil)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("%s = %d, want 200", p, rr.Code)
@@ -281,5 +281,107 @@ func TestIsHashedAsset(t *testing.T) {
 		if got := isHashedAsset(tt.name); got != tt.want {
 			t.Errorf("isHashedAsset(%q) = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	h := newHandler(testFS())
+	paths := []string{"/", "/settings", "/settings/", "/assets/app-a1b2c3d4.js", "/assets/missing-zzzzzzzz.js"}
+	for _, p := range paths {
+		rr := do(h, http.MethodGet, p, nil)
+		if got := rr.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s X-Content-Type-Options = %q", p, got)
+		}
+		csp := rr.Header().Get("Content-Security-Policy")
+		if csp != contentSecurityPolicy {
+			t.Errorf("%s CSP = %q", p, csp)
+		}
+		if !strings.Contains(csp, "frame-ancestors 'none'") {
+			t.Errorf("%s CSP missing frame-ancestors 'none': %q", p, csp)
+		}
+		for _, ac := range []string{
+			"Access-Control-Allow-Origin",
+			"Access-Control-Allow-Methods",
+			"Access-Control-Allow-Headers",
+			"Access-Control-Allow-Credentials",
+		} {
+			if v := rr.Header().Get(ac); v != "" {
+				t.Errorf("%s unexpected %s = %q", p, ac, v)
+			}
+		}
+	}
+
+	rr := do(h, http.MethodPost, "/", nil)
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("POST / X-Content-Type-Options = %q", rr.Header().Get("X-Content-Type-Options"))
+	}
+	if !strings.Contains(rr.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Fatalf("POST / CSP = %q", rr.Header().Get("Content-Security-Policy"))
+	}
+}
+
+func TestGzipPrecompressed(t *testing.T) {
+	h, ok := newHandler(testFS()).(handler)
+	if !ok {
+		t.Fatal("newHandler did not return handler")
+	}
+	f, ok := h.files["index.html"]
+	if !ok {
+		t.Fatal("index.html was not cached")
+	}
+	if len(f.gz) == 0 {
+		t.Fatal("index.html was not precompressed")
+	}
+	if len(f.raw) == 0 {
+		t.Fatal("index.html raw body missing")
+	}
+
+	js, ok := h.files["assets/app-a1b2c3d4.js"]
+	if !ok || len(js.gz) == 0 {
+		t.Fatal("hashed js was not precompressed")
+	}
+
+	rr := do(h, http.MethodGet, "/", http.Header{"Accept-Encoding": []string{"gzip"}})
+	if rr.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q", rr.Header().Get("Content-Encoding"))
+	}
+	if got := rr.Body.Bytes(); !bytes.Equal(got, f.gz) {
+		t.Fatalf("gzip body was not the precomputed bytes (len %d vs %d)", len(got), len(f.gz))
+	}
+}
+
+func TestEmbeddedDistSecurityAndTheme(t *testing.T) {
+	h, err := Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := do(h, http.MethodGet, "/", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", rr.Code)
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", rr.Header().Get("X-Content-Type-Options"))
+	}
+	if !strings.Contains(rr.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Fatalf("CSP = %q", rr.Header().Get("Content-Security-Policy"))
+	}
+	got := body(t, rr)
+	if strings.Contains(got, "postkeep-theme") && strings.Contains(got, "<script>") && !strings.Contains(got, `src="/theme.js"`) {
+		t.Fatalf("index still has an inline theme script: %s", got)
+	}
+	if !strings.Contains(got, `src="/theme.js"`) {
+		t.Fatalf("index missing /theme.js: %s", got)
+	}
+
+	rr = do(h, http.MethodGet, "/theme.js", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /theme.js = %d", rr.Code)
+	}
+	if rr.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("theme.js Cache-Control = %q", rr.Header().Get("Cache-Control"))
+	}
+	js := body(t, rr)
+	if !strings.Contains(js, "postkeep-theme") {
+		t.Fatalf("theme.js unexpected: %s", js)
 	}
 }
