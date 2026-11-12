@@ -7,6 +7,7 @@ import {
   fetchCounts,
   fetchEvents,
   pauseQueue,
+  requestHeaders,
   resumeQueue,
 } from "./client";
 import { countNewerEvents } from "./query";
@@ -70,7 +71,7 @@ describe("API client", () => {
   });
 
   it("sends X-Postkeep-Request on pause and resume", async () => {
-    const fetchMock = vi.fn(() =>
+    const fetchMock = vi.fn<typeof fetch>(() =>
       jsonResponse({
         id: 1,
         name: "default",
@@ -82,28 +83,19 @@ describe("API client", () => {
     vi.stubGlobal("fetch", fetchMock);
     await pauseQueue("default");
     await resumeQueue("default");
-    const csrfHeaders = {
-      method: "POST",
-      headers: expect.objectContaining({
-        Accept: "application/json",
-        [csrfRequestHeader]: csrfRequestValue,
-      }),
-    };
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      1,
-      "/api/queues/default/pause",
-      expect.objectContaining(csrfHeaders),
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      "/api/queues/default/resume",
-      expect.objectContaining(csrfHeaders),
-    );
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/queues/default/pause");
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/queues/default/resume");
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init).toMatchObject({ method: "POST" });
+      const headers = new Headers(init?.headers);
+      expect(headers.get("Accept")).toBe("application/json");
+      expect(headers.get(csrfRequestHeader)).toBe(csrfRequestValue);
+    }
   });
 
   it("does not send X-Postkeep-Request on GET requests", async () => {
-    const fetchMock = vi.fn(() =>
+    const fetchMock = vi.fn<typeof fetch>(() =>
       jsonResponse({
         events: 0,
         events_24h: 0,
@@ -126,14 +118,35 @@ describe("API client", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     await fetchCounts();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/counts",
-      expect.objectContaining({
-        headers: expect.not.objectContaining({
-          [csrfRequestHeader]: expect.anything(),
-        }),
-      }),
-    );
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/counts");
+    expect(
+      new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has(csrfRequestHeader),
+    ).toBe(false);
+  });
+
+  it("sets X-Postkeep-Request last so caller headers cannot overwrite it", () => {
+    const cases: RequestInit[] = [
+      { method: "POST", headers: { [csrfRequestHeader]: "nope" } },
+      {
+        method: "POST",
+        headers: new Headers({ [csrfRequestHeader]: "nope" }),
+      },
+      { method: "POST", headers: [[csrfRequestHeader, "nope"]] },
+      {
+        method: "PUT",
+        headers: { [csrfRequestHeader]: "", Accept: "text/plain" },
+      },
+    ];
+    for (const init of cases) {
+      const headers = requestHeaders(init);
+      expect(headers.get(csrfRequestHeader)).toBe(csrfRequestValue);
+    }
+    const overwrittenAccept = requestHeaders({
+      method: "PATCH",
+      headers: { [csrfRequestHeader]: "nope", Accept: "text/plain" },
+    });
+    expect(overwrittenAccept.get(csrfRequestHeader)).toBe(csrfRequestValue);
+    expect(overwrittenAccept.get("Accept")).toBe("text/plain");
   });
 });
 

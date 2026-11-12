@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -144,6 +145,79 @@ func TestAPICSRFAfterBasicAuth(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("creds with header: status = %d, want 200: %s", rec.Code, rec.Body.Bytes())
+	}
+}
+
+// TestAPICSRFPathBypassForms locks in isAPIPath's path.Clean behaviour for
+// the forms that look like they might skip the /api prefix check. CSRF
+// is applied when the URL-decoded, cleaned path is /api or /api/...;
+// a 403 without headers means the check ran. /API/... is not an /api
+// path (Clean is case-sensitive) and ServeMux is also case-sensitive,
+// so that request never reaches an API handler and is not a bypass.
+func TestAPICSRFPathBypassForms(t *testing.T) {
+	h := csrfTestHandler()
+	tests := []struct {
+		name        string
+		requestPath string
+		wantClean   string
+		wantAPI     bool
+		reason      string
+	}{
+		{
+			name:        "double-slash //api/...",
+			requestPath: "//api/ok",
+			wantClean:   "/api/ok",
+			wantAPI:     true,
+			reason:      "path.Clean collapses '//' so '//api/ok' becomes '/api/ok'; CSRF must still apply",
+		},
+		{
+			name:        "dot-dot /foo/../api/...",
+			requestPath: "/foo/../api/ok",
+			wantClean:   "/api/ok",
+			wantAPI:     true,
+			reason:      "path.Clean resolves '..' so '/foo/../api/ok' becomes '/api/ok'; CSRF must still apply",
+		},
+		{
+			name:        "uppercase /API/...",
+			requestPath: "/API/ok",
+			wantClean:   "/API/ok",
+			wantAPI:     false,
+			reason:      "path.Clean is case-sensitive, so '/API/ok' is not an /api path. ServeMux is also case-sensitive, so this does not reach API handlers and is not a bypass",
+		},
+		{
+			name:        "trailing slash",
+			requestPath: "/api/ok/",
+			wantClean:   "/api/ok",
+			wantAPI:     true,
+			reason:      "path.Clean strips the trailing slash so '/api/ok/' becomes '/api/ok'; CSRF must still apply",
+		},
+		{
+			name:        "encoded slash /api%2f...",
+			requestPath: "/api%2fok",
+			wantClean:   "/api/ok",
+			wantAPI:     true,
+			reason:      "net/http decodes %2f in URL.Path before isAPIPath runs, so Path is '/api/ok' and CSRF must still apply",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.requestPath, nil)
+			gotClean := path.Clean(req.URL.Path)
+			if gotClean != tt.wantClean {
+				t.Fatalf("Clean(URL.Path=%q) = %q, want %q; %s", req.URL.Path, gotClean, tt.wantClean, tt.reason)
+			}
+			if got := isAPIPath(req.URL.Path); got != tt.wantAPI {
+				t.Fatalf("isAPIPath(%q) = %v, want %v; %s", req.URL.Path, got, tt.wantAPI, tt.reason)
+			}
+			rr := doCSRF(h, http.MethodPost, tt.requestPath, nil)
+			if tt.wantAPI {
+				assertForbidden(t, rr)
+				return
+			}
+			if rr.Code == http.StatusForbidden {
+				t.Fatalf("got 403, want CSRF skipped; %s", tt.reason)
+			}
+		})
 	}
 }
 

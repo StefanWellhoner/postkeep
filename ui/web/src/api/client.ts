@@ -62,19 +62,23 @@ function isMutatingRequest(init?: RequestInit): boolean {
   return mutatingMethods.has((init?.method ?? "GET").toUpperCase());
 }
 
-async function request(path: string, init?: RequestInit): Promise<unknown> {
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-  };
+export function requestHeaders(init?: RequestInit): Headers {
+  const headers = new Headers();
+  headers.set("Accept", "application/json");
+  new Headers(init?.headers).forEach((value, key) => {
+    headers.set(key, value);
+  });
   if (isMutatingRequest(init)) {
-    headers[csrfRequestHeader] = csrfRequestValue;
+    // Set last so a caller-supplied header cannot drop or overwrite it.
+    headers.set(csrfRequestHeader, csrfRequestValue);
   }
+  return headers;
+}
+
+async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, {
     ...init,
-    headers: {
-      ...headers,
-      ...init?.headers,
-    },
+    headers: requestHeaders(init),
   });
   if (!response.ok) {
     throw new APIError(response.status, await readErrorMessage(response), path);
