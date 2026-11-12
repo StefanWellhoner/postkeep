@@ -2,7 +2,8 @@
 // postkeepd. The React/TypeScript sources live under ui/web; the committed
 // build output is what go:embed loads so go install needs no Node.
 //
-// Handler serves the embedded files with an SPA fallback, gzip when the
-// client accepts it, long-cache immutable headers for hashed Vite assets,
-// and Cache-Control: no-cache for index.html.
+// Handler serves the embedded files with an SPA fallback, precomputed gzip
+// when the client accepts it, private long-cache immutable headers for
+// hashed Vite assets, Cache-Control: no-cache for index.html, and
+// X-Content-Type-Options plus a Content-Security-Policy on every response.
 package ui

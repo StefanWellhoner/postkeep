@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -86,10 +87,19 @@ func (b basicAuth) check(username, password string) bool {
 	return userOK&passOK == 1
 }
 
-// isPublicPath reports whether a request path skips Basic auth. Everything
-// else (including future UI routes) is protected by default.
+// isPublicPath reports whether a request path skips Basic auth. The path
+// is cleaned first so a request like /in/../x is not treated as public.
+// Everything else (including future UI routes) is protected by default.
 func isPublicPath(p string) bool {
+	p = cleanURLPath(p)
 	return p == "/healthz" || p == "/metrics" || p == "/in" || strings.HasPrefix(p, "/in/")
+}
+
+func cleanURLPath(p string) string {
+	if p == "" {
+		p = "/"
+	}
+	return path.Clean(p)
 }
 
 // wrap requires valid Basic credentials for every non-public path.
