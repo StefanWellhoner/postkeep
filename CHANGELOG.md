@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- CSRF path matching is locked in with table tests for `//api/...`, `/foo/../api/...`, `/API/...`, a trailing slash, and `/api%2f...`. The web UI API client sets `X-Postkeep-Request` last on mutating requests so caller headers cannot overwrite it (PK-85).
 - Hashed UI assets are served with `Cache-Control: private, max-age=31536000, immutable` instead of `public`, so a shared cache cannot store Authorization-gated files (PK-83).
 - Gzip for compressible UI files is precomputed when the handler is built, not on every request (PK-83).
 - POST, PUT, PATCH and DELETE under `/api` now require a non-empty `X-Postkeep-Request` header and, when `Sec-Fetch-Site` is present, a value of `same-origin` or `none`. `cross-site` and `same-site` requests are rejected with `403 {"error":"forbidden"}`. Non-browser clients that omit `Sec-Fetch-Site` are allowed when the custom header is present (PK-76). GET, HEAD and OPTIONS, and webhook ingest at `/in/{name}`, are unchanged.
