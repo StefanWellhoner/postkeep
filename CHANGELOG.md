@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- postkeepd and the webhook Source set ReadTimeout, WriteTimeout, IdleTimeout, and MaxHeaderBytes (64 KiB) on their HTTP servers (PK-75). `/in/{name}` is POST-only (405 otherwise), caps concurrent ingest with 503 and Retry-After, applies a per-request body read deadline, wraps the body in MaxBytesReader (413 on overflow), and rejects a missing or non-hex `Postkeep-Signature` before reading the body when a secret is set. `validate()` rejects a negative `webhook.max_body_bytes`.
 - The web UI lists recent events, jobs by display state, and queues, with polling refresh, live sidebar/Overview counts, and queue pause/resume (PK-40). Responses are loaded with TanStack Query and checked with zod. Nine `--color-*` tokens from the PK-40 design pack were added to `ui/web/src/colors.css`.
 - postkeepd serves the built web UI from the binary (`go:embed` of `ui/web/dist`) with an SPA fallback for unknown non-`/api` paths, gzip when the client accepts it, long-cache immutable headers for hashed assets, and `Cache-Control: no-cache` for `index.html` (PK-43). The same Basic auth as `/api` covers the UI; `/in/*`, `/healthz` and `/metrics` stay unauthenticated. CI fails if committed `ui/web/dist` does not match a clean `pnpm install --frozen-lockfile && pnpm run build`.
 - postkeepd JSON APIs under `/api` for listing events, jobs and queues, a counts endpoint for the sidebar and Overview, and queue pause/resume (PK-73).
