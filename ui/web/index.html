@@ -9,22 +9,7 @@
       content="Postkeep web interface for inspecting webhooks, events, queues, jobs, and routing rules."
     />
     <title>Postkeep</title>
-    <script>
-      try {
-        const root = document.documentElement;
-        const theme = localStorage.getItem("postkeep-theme");
-        const systemDark = window.matchMedia(
-          "(prefers-color-scheme: dark)",
-        ).matches;
-        if (theme === "light" || theme === "dark") {
-          root.dataset.theme = theme;
-        } else {
-          root.dataset.theme = systemDark ? "dark" : "light";
-        }
-      } catch {
-        // Storage can be unavailable in private browsing.
-      }
-    </script>
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="root"></div>
