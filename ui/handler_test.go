@@ -62,15 +62,15 @@ func TestServeIndexAndHashedAssets(t *testing.T) {
 	if ct := rr.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
 		t.Fatalf("Content-Type = %q", ct)
 	}
-	if cc := rr.Header().Get("Cache-Control"); cc != "no-cache" {
-		t.Fatalf("Cache-Control = %q, want no-cache", cc)
+	if cc := rr.Header().Get("Cache-Control"); cc != shellCacheControl {
+		t.Fatalf("Cache-Control = %q, want private, no-cache", cc)
 	}
 	if got := body(t, rr); !strings.Contains(got, "Postkeep") {
 		t.Fatalf("body = %q", got)
 	}
 
 	rr = do(h, http.MethodGet, "/index.html", nil)
-	if rr.Code != http.StatusOK || rr.Header().Get("Cache-Control") != "no-cache" {
+	if rr.Code != http.StatusOK || rr.Header().Get("Cache-Control") != shellCacheControl {
 		t.Fatalf("GET /index.html = %d %q", rr.Code, rr.Header().Get("Cache-Control"))
 	}
 
@@ -103,7 +103,7 @@ func TestServeIndexAndHashedAssets(t *testing.T) {
 	if ct := rr.Header().Get("Content-Type"); ct != "image/svg+xml" {
 		t.Fatalf("svg Content-Type = %q", ct)
 	}
-	if cc := rr.Header().Get("Cache-Control"); cc != "no-cache" {
+	if cc := rr.Header().Get("Cache-Control"); cc != shellCacheControl {
 		t.Fatalf("unhashed Cache-Control = %q", cc)
 	}
 }
@@ -118,7 +118,7 @@ func TestSPAFallback(t *testing.T) {
 		if ct := rr.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
 			t.Fatalf("%s Content-Type = %q", p, ct)
 		}
-		if cc := rr.Header().Get("Cache-Control"); cc != "no-cache" {
+		if cc := rr.Header().Get("Cache-Control"); cc != shellCacheControl {
 			t.Fatalf("%s Cache-Control = %q", p, cc)
 		}
 		if got := body(t, rr); !strings.Contains(got, "Postkeep") {
@@ -259,7 +259,7 @@ func TestEmbeddedDistHandler(t *testing.T) {
 	if !strings.Contains(got, "Postkeep") || !strings.Contains(got, `id="root"`) {
 		t.Fatalf("embedded index unexpected: %s", got)
 	}
-	if rr.Header().Get("Cache-Control") != "no-cache" {
+	if rr.Header().Get("Cache-Control") != shellCacheControl {
 		t.Fatalf("Cache-Control = %q", rr.Header().Get("Cache-Control"))
 	}
 }
@@ -377,7 +377,7 @@ func TestEmbeddedDistSecurityAndTheme(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("GET /theme.js = %d", rr.Code)
 	}
-	if rr.Header().Get("Cache-Control") != "no-cache" {
+	if rr.Header().Get("Cache-Control") != shellCacheControl {
 		t.Fatalf("theme.js Cache-Control = %q", rr.Header().Get("Cache-Control"))
 	}
 	js := body(t, rr)

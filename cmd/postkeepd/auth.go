@@ -122,10 +122,12 @@ func (b basicAuth) wrap(next http.Handler) http.Handler {
 // handler is the HTTP surface served by Run: the shared mux, with CSRF
 // checks on state-changing /api routes, wrapped in Basic auth unless it
 // is explicitly disabled (s.auth == nil). Auth runs first, then CSRF.
+// withNoSniff is the outermost wrapper so 401s, /api, ingest and the UI
+// all receive X-Content-Type-Options: nosniff.
 func (s *httpSource) handler(in source.Ingester) http.Handler {
 	h := requireAPICSRF(s.mux(in))
-	if s.auth == nil {
-		return h
+	if s.auth != nil {
+		h = s.auth(h)
 	}
-	return s.auth(h)
+	return withNoSniff(h)
 }

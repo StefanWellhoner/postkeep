@@ -48,6 +48,17 @@ func newHTTPServer(ctx context.Context, h http.Handler) *http.Server {
 	return srv
 }
 
+// withNoSniff is the process-wide wrapper that sets
+// X-Content-Type-Options: nosniff on every response, including /api
+// JSON, webhook ingest, and Basic-auth 401s that fire before the UI
+// handler. It does not add CORS headers.
+func withNoSniff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *httpSource) Run(ctx context.Context, in source.Ingester) error {
 	srv := newHTTPServer(ctx, s.handler(in))
 	done := make(chan error, 1)
