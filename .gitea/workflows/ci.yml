@@ -1,5 +1,9 @@
 # Postkeep CI checks (PK-70). Image build/push stays in PK-46.
 # Runner: single act_runner on Pi 5 (arm64, ubuntu-latest). Keep lean.
+# Module/build cache (setup-go) and golangci-lint cache need the act_runner
+# cache server reachable from job containers. If the runner itself is in
+# Docker, set cache.host/port in the runner config and publish that port;
+# otherwise restore/save will ETIMEDOUT (see run 127).
 name: CI
 
 on:
@@ -28,11 +32,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Hash go.sum
+        id: gosum
+        run: echo "hash=$(sha256sum go.sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: go.sum
+
+      - name: Cache golangci-lint
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ env.GOLANGCI_LINT_VERSION }}-${{ steps.gosum.outputs.hash }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ env.GOLANGCI_LINT_VERSION }}-
 
       - name: gofmt
         run: make fmt-check
