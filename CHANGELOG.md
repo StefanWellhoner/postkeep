@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The event list and timeline APIs redact `X-Hub-Signature` and `X-Hub-Signature-*` header values (case-insensitive), keeping a visible algorithm prefix (`sha256=****`). Existing `[redacted]` markers and stored events are unchanged (PK-88).
 - **Breaking:** `Postkeep-Signature` is now `t=<unix seconds>,v1=<hex>`, where `v1` is the lowercase hex HMAC-SHA256 of `t + "." + raw body`. Requests with `|now - t|` greater than 5 minutes (configurable via `webhook.signature_tolerance`, default 5m) are rejected. Body-only signatures no longer verify. There is no legacy mode (PK-78).
 - postkeepd passes `webhook.max_body_bytes` into `sqlite.OpenDB`, so the store body cap matches the webhook read limit. The store header cap stays on the 64 KiB default; there is no postkeepd config key for it (PK-79).
 - UI shell responses (`index.html`, `/theme.js`, favicons, and the SPA fallback) send `Cache-Control: private, no-cache` instead of bare `no-cache` (PK-86).

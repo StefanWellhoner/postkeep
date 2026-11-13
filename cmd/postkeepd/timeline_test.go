@@ -570,6 +570,8 @@ func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
 		proxyVal  = "Basic pk71-proxy-secret-value"
 		cookieVal = "a=1, b=pk71-cookie-secret-value"
 		sigVal    = "pk71-signature-secret-value"
+		hubVal    = "sha256=pk88-hub-signature-secret"
+		hub256    = "sha256=pk88-hub256-signature-secret"
 		safeVal   = "push"
 	)
 	headers := map[string]string{
@@ -577,6 +579,8 @@ func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
 		"proxy-authorization": proxyVal,
 		"cookie":              cookieVal,
 		"Postkeep-Signature":  sigVal,
+		"X-Hub-Signature":     hubVal,
+		"x-hub-signature-256": hub256,
 		"X-GitHub-Event":      safeVal,
 		":method":             "POST",
 		":path":               "/in/open",
@@ -594,7 +598,7 @@ func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.Headers["AUTHORIZATION"] != authVal || stored.Headers["proxy-authorization"] != proxyVal || stored.Headers["cookie"] != cookieVal || stored.Headers["Postkeep-Signature"] != sigVal {
+	if stored.Headers["AUTHORIZATION"] != authVal || stored.Headers["proxy-authorization"] != proxyVal || stored.Headers["cookie"] != cookieVal || stored.Headers["Postkeep-Signature"] != sigVal || stored.Headers["X-Hub-Signature"] != hubVal || stored.Headers["x-hub-signature-256"] != hub256 {
 		t.Fatalf("store lost original headers: %#v", stored.Headers)
 	}
 
@@ -606,7 +610,7 @@ func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tl.Event.Headers["AUTHORIZATION"] != authVal || tl.Event.Headers["proxy-authorization"] != proxyVal || tl.Event.Headers["cookie"] != cookieVal {
+	if tl.Event.Headers["AUTHORIZATION"] != authVal || tl.Event.Headers["proxy-authorization"] != proxyVal || tl.Event.Headers["cookie"] != cookieVal || tl.Event.Headers["X-Hub-Signature"] != hubVal || tl.Event.Headers["x-hub-signature-256"] != hub256 {
 		t.Fatalf("Client.Timeline redacted stored headers: %#v", tl.Event.Headers)
 	}
 
@@ -616,7 +620,7 @@ func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
 		t.Fatalf("status = %d: %s", rr.Code, rr.Body.Bytes())
 	}
 	raw := rr.Body.String()
-	for _, secret := range []string{authVal, proxyVal, cookieVal, sigVal} {
+	for _, secret := range []string{authVal, proxyVal, cookieVal, sigVal, hubVal, hub256, "pk88-hub-signature-secret", "pk88-hub256-signature-secret"} {
 		if strings.Contains(raw, secret) {
 			t.Fatalf("secret %q leaked in timeline JSON:\n%s", secret, raw)
 		}
@@ -633,6 +637,9 @@ func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
 		if hdrs["AUTHORIZATION"] != redactedHeaderValue || hdrs["proxy-authorization"] != redactedHeaderValue || hdrs["cookie"] != redactedHeaderValue || hdrs["Postkeep-Signature"] != redactedHeaderValue {
 			t.Fatalf("headers %d = %#v, want secret values redacted", i, hdrs)
 		}
+		if hdrs["X-Hub-Signature"] != "sha256=****" || hdrs["x-hub-signature-256"] != "sha256=****" {
+			t.Fatalf("headers %d = %#v, want hub signatures prefix-redacted", i, hdrs)
+		}
 		if _, ok := hdrs["AUTHORIZATION"]; !ok {
 			t.Fatalf("headers %d dropped the Authorization name: %#v", i, hdrs)
 		}
@@ -645,7 +652,7 @@ func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Headers["AUTHORIZATION"] != authVal || after.Headers["proxy-authorization"] != proxyVal || after.Headers["cookie"] != cookieVal || after.Headers["Postkeep-Signature"] != sigVal {
+	if after.Headers["AUTHORIZATION"] != authVal || after.Headers["proxy-authorization"] != proxyVal || after.Headers["cookie"] != cookieVal || after.Headers["Postkeep-Signature"] != sigVal || after.Headers["X-Hub-Signature"] != hubVal || after.Headers["x-hub-signature-256"] != hub256 {
 		t.Fatalf("serving the API mutated stored headers: %#v", after.Headers)
 	}
 }
