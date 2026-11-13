@@ -1,6 +1,6 @@
 # Penpot token map
 
-Maps every Penpot colour token used in the [PK-40 list-screen notes](pk-40/README.md), the [PK-42 event-detail notes](pk-42/README.md) and the [PK-41 retry and cancel notes](pk-41/README.md) onto a `--color-*` variable in [`ui/web/src/colors.css`](../../ui/web/src/colors.css) (PK-68 / PR 22). Use these variables. Never invent hex, and do not add a second `docs/design/tokens.css`.
+Maps every Penpot colour token used in the [PK-40 list-screen notes](pk-40/README.md), the [PK-42 event-detail notes](pk-42/README.md), the [PK-41 retry and cancel notes](pk-41/README.md) and the [PK-44 live-updates notes](pk-44/README.md) onto a `--color-*` variable in [`ui/web/src/colors.css`](../../ui/web/src/colors.css) (PK-68 / PR 22). Use these variables. Never invent hex, and do not add a second `docs/design/tokens.css`.
 
 Light = Rosé Pine Dawn. Dark = Rosé Pine (main). In the README, `status.*.*` means `.fg`, `.bg` and `.border`. `sidebar.text.active` is `sidebar.textActive` in Penpot.
 
