@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -49,10 +50,17 @@ func setup(t *testing.T, storeMax int64, cfg webhook.Config) env {
 	return env{db: db, srv: srv}
 }
 
-func sign(secret string, body []byte) string {
+func signAt(secret string, ts time.Time, body []byte) string {
+	t := strconv.FormatInt(ts.Unix(), 10)
 	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(t))
+	m.Write([]byte("."))
 	m.Write(body)
-	return hex.EncodeToString(m.Sum(nil))
+	return "t=" + t + ",v1=" + hex.EncodeToString(m.Sum(nil))
+}
+
+func sign(secret string, body []byte) string {
+	return signAt(secret, time.Now(), body)
 }
 
 func post(t *testing.T, url string, body []byte, hdr map[string]string) *http.Response {
@@ -136,6 +144,72 @@ func TestBadSignatureRejected(t *testing.T) {
 	if n := countEvents(t, e.db); n != 0 {
 		t.Fatalf("stored %d events", n)
 	}
+}
+
+func TestSignatureReplayWindow(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	body := []byte(`{"order":1}`)
+	cfg := webhook.Config{
+		Endpoints:          []webhook.Endpoint{{Name: "signed", Secret: "s3cret"}},
+		Now:                func() time.Time { return now },
+		SignatureTolerance: 5 * time.Minute,
+	}
+	e := setup(t, 0, cfg)
+	good := headerMAC("s3cret", strconv.FormatInt(now.Unix(), 10), body)
+	wrong := headerMAC("other", strconv.FormatInt(now.Unix(), 10), body)
+	tamperedBody := headerMAC("s3cret", strconv.FormatInt(now.Unix(), 10), []byte(`{"order":2}`))
+	oldT := now.Add(-10 * time.Minute).Unix()
+	futureT := now.Add(10 * time.Minute).Unix()
+	boundPast := now.Add(-5 * time.Minute).Unix()
+	boundFuture := now.Add(5 * time.Minute).Unix()
+	justOverPast := now.Add(-5*time.Minute - time.Second).Unix()
+	justOverFuture := now.Add(5*time.Minute + time.Second).Unix()
+	tests := []struct {
+		name   string
+		header string
+		body   []byte
+		want   int
+	}{
+		{name: "valid", header: signAt("s3cret", now, body), body: body, want: http.StatusAccepted},
+		{name: "wrong secret", header: signAt("other", now, body), body: body, want: http.StatusUnauthorized},
+		{name: "tampered body", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + tamperedBody, body: body, want: http.StatusUnauthorized},
+		{name: "tampered timestamp", header: "t=" + strconv.FormatInt(now.Add(-time.Minute).Unix(), 10) + ",v1=" + good, body: body, want: http.StatusUnauthorized},
+		{name: "missing header", header: "", body: body, want: http.StatusUnauthorized},
+		{name: "malformed", header: "not-a-signature", body: body, want: http.StatusUnauthorized},
+		{name: "legacy body-only", header: good, body: body, want: http.StatusUnauthorized},
+		{name: "missing t", header: "v1=" + good, body: body, want: http.StatusUnauthorized},
+		{name: "missing v1", header: "t=" + strconv.FormatInt(now.Unix(), 10), body: body, want: http.StatusUnauthorized},
+		{name: "too old", header: signAt("s3cret", time.Unix(oldT, 0), body), body: body, want: http.StatusUnauthorized},
+		{name: "too far in future", header: signAt("s3cret", time.Unix(futureT, 0), body), body: body, want: http.StatusUnauthorized},
+		{name: "boundary past", header: signAt("s3cret", time.Unix(boundPast, 0), body), body: body, want: http.StatusAccepted},
+		{name: "boundary future", header: signAt("s3cret", time.Unix(boundFuture, 0), body), body: body, want: http.StatusAccepted},
+		{name: "just over past", header: signAt("s3cret", time.Unix(justOverPast, 0), body), body: body, want: http.StatusUnauthorized},
+		{name: "just over future", header: signAt("s3cret", time.Unix(justOverFuture, 0), body), body: body, want: http.StatusUnauthorized},
+		{name: "multiple v1 one matches", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + wrong + ",v1=" + good, body: body, want: http.StatusAccepted},
+		{name: "multiple v1 none match", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + wrong + ",v1=" + tamperedBody, body: body, want: http.StatusUnauthorized},
+		{name: "unknown key ignored", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + good + ",v0=deadbeef", body: body, want: http.StatusAccepted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := map[string]string{}
+			if tt.header != "" {
+				h[webhook.SignatureHeader] = tt.header
+			}
+			resp := post(t, e.srv.URL+"/in/signed", tt.body, h)
+			if resp.StatusCode != tt.want {
+				b, _ := io.ReadAll(resp.Body)
+				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tt.want, b)
+			}
+		})
+	}
+}
+
+func headerMAC(secret, tRaw string, body []byte) string {
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(tRaw))
+	m.Write([]byte("."))
+	m.Write(body)
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 func TestOpenEndpointNoDedupe(t *testing.T) {
@@ -298,8 +372,12 @@ func TestBadSignatureDoesNotReadBody(t *testing.T) {
 	body := bytes.Repeat([]byte("x"), 32*1024)
 	for _, tt := range []struct{ name, sig string }{
 		{"missing", ""},
+		{"legacy hex", strings.Repeat("ab", 32)},
 		{"nothex", "zz"},
 		{"odd", "abc"},
+		{"missing t", "v1=" + strings.Repeat("ab", 32)},
+		{"expired", signAt("s3cret", time.Now().Add(-10*time.Minute), body)},
+		{"future", signAt("s3cret", time.Now().Add(10*time.Minute), body)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cr := &countReader{r: bytes.NewReader(body)}

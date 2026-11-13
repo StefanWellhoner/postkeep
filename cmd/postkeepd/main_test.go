@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,9 +35,12 @@ func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 func sign(secret string, body []byte) string {
+	t := strconv.FormatInt(time.Now().Unix(), 10)
 	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(t))
+	m.Write([]byte("."))
 	m.Write(body)
-	return hex.EncodeToString(m.Sum(nil))
+	return "t=" + t + ",v1=" + hex.EncodeToString(m.Sum(nil))
 }
 
 // startServer runs postkeepd in-process and returns its base URL, the DB

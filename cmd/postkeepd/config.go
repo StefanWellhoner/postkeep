@@ -90,14 +90,19 @@ func (r RuleConfig) Rule() postkeep.Rule {
 type WebhookConfig struct {
 	// MaxBodyBytes is the request read limit; 0 means the webhook default.
 	// Negative values are rejected by validate.
-	MaxBodyBytes int64            `mapstructure:"max_body_bytes"`
-	Endpoints    []EndpointConfig `mapstructure:"endpoints"`
+	MaxBodyBytes int64 `mapstructure:"max_body_bytes"`
+	// SignatureTolerance is the allowed |now - t| window for
+	// Postkeep-Signature. Zero means the webhook default (5 minutes).
+	// Negative values are rejected by validate.
+	SignatureTolerance time.Duration    `mapstructure:"signature_tolerance"`
+	Endpoints          []EndpointConfig `mapstructure:"endpoints"`
 }
 
 // EndpointConfig is one named webhook endpoint.
 type EndpointConfig struct {
 	Name string `mapstructure:"name"`
-	// Secret enables Postkeep-Signature HMAC checks. Empty = open endpoint:
+	// Secret enables Postkeep-Signature HMAC checks
+	// (t=<unix>,v1=<hex> of t + "." + body). Empty = open endpoint:
 	// anyone who can reach it can store events.
 	Secret       string `mapstructure:"secret"`
 	DedupeHeader string `mapstructure:"dedupe_header"`
@@ -115,6 +120,7 @@ func loadConfig(path string) (Config, error) {
 	v.SetDefault("log_level", "info")
 	v.SetDefault("shutdown_timeout", 10*time.Second)
 	v.SetDefault("webhook.max_body_bytes", 0)
+	v.SetDefault("webhook.signature_tolerance", time.Duration(0))
 	v.SetDefault("auth.disabled", false)
 	v.SetDefault("auth.username", "")
 	v.SetDefault("auth.password", "")
@@ -151,6 +157,9 @@ func (c Config) validate() error {
 	}
 	if c.Webhook.MaxBodyBytes < 0 {
 		return errors.New("postkeepd: webhook.max_body_bytes must be >= 0")
+	}
+	if c.Webhook.SignatureTolerance < 0 {
+		return errors.New("postkeepd: webhook.signature_tolerance must be >= 0")
 	}
 	// Name rules (non-empty, unique, no "/") are enforced by webhook.New.
 	if _, err := webhook.New(c.webhookConfig()); err != nil {
@@ -195,5 +204,9 @@ func (c Config) webhookConfig() webhook.Config {
 	for _, e := range c.Webhook.Endpoints {
 		eps = append(eps, webhook.Endpoint{Name: e.Name, Secret: e.Secret, DedupeHeader: e.DedupeHeader})
 	}
-	return webhook.Config{Endpoints: eps, MaxBodyBytes: c.Webhook.MaxBodyBytes}
+	return webhook.Config{
+		Endpoints:          eps,
+		MaxBodyBytes:       c.Webhook.MaxBodyBytes,
+		SignatureTolerance: c.Webhook.SignatureTolerance,
+	}
 }

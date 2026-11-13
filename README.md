@@ -24,7 +24,7 @@ Inputs implement `source.Source` (package [`source`](source)). The rule is ack a
 
 To run an input inside the library, register it before `Start` with `Client.RegisterSource(src)`. `Start` runs each registered Source with the Client as its `source.Ingester`, so every input goes through the same `Ingest` and routing rules; `Stop` cancels and waits for them. A new input needs no core changes, only a `source.Source` implementation.
 
-The built-in HTTP input is [`source/webhook`](source/webhook). Configure named endpoints and senders POST to `/in/{name}` (other methods return 405); each request is stored as it arrived (method, path, headers, raw body) and answered `202` only after the commit. An endpoint with a `Secret` requires a `Postkeep-Signature` header holding the lowercase hex HMAC-SHA256 of the raw body; without a secret the endpoint is open. `DedupeHeader` names the request header that supplies the event's dedupe key.
+The built-in HTTP input is [`source/webhook`](source/webhook). Configure named endpoints and senders POST to `/in/{name}` (other methods return 405); each request is stored as it arrived (method, path, headers, raw body) and answered `202` only after the commit. An endpoint with a `Secret` requires a `Postkeep-Signature` header of the form `t=<unix seconds>,v1=<hex>`, where `v1` is the lowercase hex HMAC-SHA256 of `t + "." + raw body`, keyed with the secret. Multiple `v1` values are allowed (secret rotation); unknown keys are ignored. The request is rejected if `|now - t|` is greater than 5 minutes (`Config.SignatureTolerance` / `webhook.signature_tolerance`, default 5m). Without a secret the endpoint is open. `DedupeHeader` names the request header that supplies the event's dedupe key.
 
 ```go
 src, err := webhook.New(webhook.Config{
@@ -44,13 +44,16 @@ go build -o bin/postkeepd ./cmd/postkeepd
 ./bin/postkeepd -config postkeepd.yaml   # or POSTKEEP_CONFIG=postkeepd.yaml
 ```
 
-Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`). One HTTP server serves the embedded web UI at `/` (unknown non-`/api` paths fall back to `index.html`), webhooks at `/in/{name}`, `GET /healthz`, `GET /api/events/{id}/timeline`, and the list APIs under `/api`; SIGINT/SIGTERM stops it gracefully. Hashed assets under `/assets/` are served with `Cache-Control: private, max-age=31536000, immutable` and gzip (precomputed) when the client accepts it; `index.html` is `Cache-Control: no-cache`. UI responses include `X-Content-Type-Options: nosniff` and a Content-Security-Policy with `frame-ancestors 'none'`. The UI is behind the same Basic auth as `/api` (see [Authentication](#authentication)). `/in/{name}`, `/healthz` and `/metrics` stay unauthenticated.
+Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_WEBHOOK_SIGNATURE_TOLERANCE`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`). One HTTP server serves the embedded web UI at `/` (unknown non-`/api` paths fall back to `index.html`), webhooks at `/in/{name}`, `GET /healthz`, `GET /api/events/{id}/timeline`, and the list APIs under `/api`; SIGINT/SIGTERM stops it gracefully. Hashed assets under `/assets/` are served with `Cache-Control: private, max-age=31536000, immutable` and gzip (precomputed) when the client accepts it; `index.html` is `Cache-Control: no-cache`. UI responses include `X-Content-Type-Options: nosniff` and a Content-Security-Policy with `frame-ancestors 'none'`. The UI is behind the same Basic auth as `/api` (see [Authentication](#authentication)). `/in/{name}`, `/healthz` and `/metrics` stay unauthenticated.
 
 ```sh
 body='{"hello":"world"}'
-sig=$(printf %s "$body" | openssl dgst -sha256 -hmac change-me -hex | cut -d' ' -f2)
-curl -i -H "Postkeep-Signature: $sig" -d "$body" localhost:8080/in/github   # 202 {"event_id":1}
+t=$(date +%s)
+sig=$(printf '%s.%s' "$t" "$body" | openssl dgst -sha256 -hmac change-me -hex | cut -d' ' -f2)
+curl -i -H "Postkeep-Signature: t=$t,v1=$sig" -d "$body" localhost:8080/in/github   # 202 {"event_id":1}
 ```
+
+To sign a request, take the current unix time in seconds as `t`, compute HMAC-SHA256 over the string `t` + `"."` + the exact raw body bytes, and send the lowercase hex digest as `v1`. A captured request can only be replayed within the skew window; changing `t` without recomputing `v1` fails verification. Body-only signatures (a bare hex digest of the body) are not accepted.
 
 An endpoint without a `secret` is open: anyone who can reach it can store events.
 

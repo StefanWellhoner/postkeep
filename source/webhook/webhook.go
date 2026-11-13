@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,8 +20,18 @@ import (
 )
 
 const (
-	// SignatureHeader carries the lowercase hex HMAC-SHA256 of the raw body.
+	// SignatureHeader is the request header that carries a signed timestamp
+	// and one or more HMAC-SHA256 signatures:
+	//
+	//	Postkeep-Signature: t=<unix seconds>,v1=<hex>
+	//
+	// v1 is the lowercase hex HMAC-SHA256 of t + "." + raw body, keyed
+	// with the endpoint secret. Multiple v1 values are allowed (secret
+	// rotation). Unknown keys are ignored.
 	SignatureHeader = "Postkeep-Signature"
+	// DefaultSignatureTolerance is the allowed |now - t| window used when
+	// Config.SignatureTolerance is zero.
+	DefaultSignatureTolerance = 5 * time.Minute
 	// DefaultName is the Source name used when Config.Name is empty.
 	DefaultName = "webhook"
 	// DefaultMaxBodyBytes is the read limit used when Config.MaxBodyBytes is 0.
@@ -51,7 +60,8 @@ const (
 // Endpoint is one named input, reachable at /in/{Name}.
 type Endpoint struct {
 	Name string
-	// Secret enables HMAC-SHA256 signature checks. Empty means open.
+	// Secret enables HMAC-SHA256 signature checks on Postkeep-Signature.
+	// Empty means open.
 	Secret string
 	// DedupeHeader names the request header whose value becomes
 	// Event.DedupeKey. Empty means no dedupe key.
@@ -77,6 +87,12 @@ type Config struct {
 	// MaxConcurrent caps concurrent /in/ handlers. Zero means
 	// DefaultMaxConcurrent.
 	MaxConcurrent int
+	// SignatureTolerance is the allowed |now - t| window for signed
+	// requests. Zero or negative means DefaultSignatureTolerance.
+	SignatureTolerance time.Duration
+	// Now, if set, is used instead of time.Now when checking the
+	// signature timestamp window. Tests inject a clock here.
+	Now func() time.Time
 }
 
 // Source is the webhook input. It implements source.Source.
@@ -85,6 +101,8 @@ type Source struct {
 	addr        string
 	maxBody     int64
 	bodyTimeout time.Duration
+	tolerance   time.Duration
+	now         func() time.Time
 	retryAfter  string
 	ingestSem   chan struct{}
 	endpoints   map[string]Endpoint
@@ -104,6 +122,14 @@ func New(cfg Config) (*Source, error) {
 	s.bodyTimeout = cfg.BodyTimeout
 	if s.bodyTimeout == 0 {
 		s.bodyTimeout = DefaultBodyTimeout
+	}
+	s.tolerance = cfg.SignatureTolerance
+	if s.tolerance <= 0 {
+		s.tolerance = DefaultSignatureTolerance
+	}
+	s.now = cfg.Now
+	if s.now == nil {
+		s.now = time.Now
 	}
 	n := cfg.MaxConcurrent
 	if n <= 0 {
@@ -185,9 +211,14 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 		http.NotFound(w, r)
 		return
 	}
-	if ep.Secret != "" && !plausibleSignature(r.Header.Get(SignatureHeader)) {
-		http.Error(w, "invalid signature", http.StatusUnauthorized)
-		return
+	var parsed parsedSignature
+	if ep.Secret != "" {
+		p, ok := parseSignature(r.Header.Get(SignatureHeader))
+		if !ok || !withinTolerance(s.now(), p.t, s.tolerance) {
+			http.Error(w, "invalid signature", http.StatusUnauthorized)
+			return
+		}
+		parsed = p
 	}
 	select {
 	case s.ingestSem <- struct{}{}:
@@ -214,7 +245,7 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 		http.Error(w, "read body", http.StatusBadRequest)
 		return
 	}
-	if ep.Secret != "" && !validSignature(ep.Secret, body, r.Header.Get(SignatureHeader)) {
+	if ep.Secret != "" && !validSignature(ep.Secret, body, parsed) {
 		http.Error(w, "invalid signature", http.StatusUnauthorized)
 		return
 	}
@@ -257,20 +288,80 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 	}
 }
 
-func plausibleSignature(got string) bool {
-	if got == "" {
-		return false
-	}
-	_, err := hex.DecodeString(got)
-	return err == nil
+// parsedSignature is a Postkeep-Signature header after a lenient parse.
+// t is the unix-seconds timestamp, tRaw is the exact t value from the
+// header (used as the signed prefix), and v1 holds each successfully
+// decoded v1 signature.
+type parsedSignature struct {
+	t    int64
+	tRaw string
+	v1   [][]byte
 }
 
-func validSignature(secret string, body []byte, got string) bool {
-	sig, err := hex.DecodeString(got)
-	if err != nil || len(sig) == 0 {
-		return false
+// parseSignature reads a Postkeep-Signature header of the form
+// t=<unix>,v1=<hex>[,v1=<hex>][,<unknown>=...]. Unknown keys are ignored
+// so later versions can add fields. Multiple t values, a missing or
+// unparsable t, or no valid v1 make the header invalid. Invalid v1
+// values are skipped.
+func parseSignature(header string) (parsedSignature, bool) {
+	var out parsedSignature
+	var haveT bool
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(part, "=")
+		if !ok {
+			return parsedSignature{}, false
+		}
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		switch key {
+		case "t":
+			if haveT {
+				return parsedSignature{}, false
+			}
+			n, err := strconv.ParseInt(val, 10, 64)
+			if err != nil {
+				return parsedSignature{}, false
+			}
+			haveT = true
+			out.t = n
+			out.tRaw = val
+		case "v1":
+			sig, err := hex.DecodeString(val)
+			if err != nil || len(sig) == 0 {
+				continue
+			}
+			out.v1 = append(out.v1, sig)
+		}
 	}
+	if !haveT || len(out.v1) == 0 {
+		return parsedSignature{}, false
+	}
+	return out, true
+}
+
+func withinTolerance(now time.Time, unix int64, tol time.Duration) bool {
+	d := now.Sub(time.Unix(unix, 0))
+	if d < 0 {
+		d = -d
+	}
+	return d <= tol
+}
+
+func validSignature(secret string, body []byte, p parsedSignature) bool {
 	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(p.tRaw))
+	m.Write([]byte("."))
 	m.Write(body)
-	return subtle.ConstantTimeCompare(m.Sum(nil), sig) == 1
+	sum := m.Sum(nil)
+	ok := false
+	for _, sig := range p.v1 {
+		if hmac.Equal(sum, sig) {
+			ok = true
+		}
+	}
+	return ok
 }
