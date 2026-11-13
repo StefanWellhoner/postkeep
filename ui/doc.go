@@ -4,6 +4,7 @@
 //
 // Handler serves the embedded files with an SPA fallback, precomputed gzip
 // when the client accepts it, private long-cache immutable headers for
-// hashed Vite assets, Cache-Control: no-cache for index.html, and
-// X-Content-Type-Options plus a Content-Security-Policy on every response.
+// hashed Vite assets, Cache-Control: private, no-cache for index.html,
+// /theme.js, favicons and the SPA fallback, and X-Content-Type-Options
+// plus a Content-Security-Policy on every response.
 package ui
