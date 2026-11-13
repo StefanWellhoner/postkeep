@@ -20,9 +20,10 @@ var migrationsFS embed.FS
 
 // Defaults applied by Open when the matching Options field is zero.
 const (
-	DefaultMaxBodyBytes = 1 << 20 // 1 MiB
-	DefaultBusyTimeout  = 5 * time.Second
-	DefaultReadConns    = 4
+	DefaultMaxBodyBytes   = 1 << 20  // 1 MiB
+	DefaultMaxHeaderBytes = 64 << 10 // 64 KiB
+	DefaultBusyTimeout    = 5 * time.Second
+	DefaultReadConns      = 4
 
 	defaultListLimit   = 50
 	maxListLimit       = 1000
@@ -34,6 +35,11 @@ type Options struct {
 	// MaxBodyBytes caps Event.Body; larger inserts fail with store.ErrBodyTooLarge.
 	// Zero means DefaultMaxBodyBytes; negative disables the cap.
 	MaxBodyBytes int64
+	// MaxHeaderBytes caps the encoded JSON length of Event.Headers
+	// (including pseudo-headers such as :method and :path). Larger inserts
+	// fail with store.ErrHeadersTooLarge before any row is written.
+	// Zero means DefaultMaxHeaderBytes (64 KiB); negative disables the cap.
+	MaxHeaderBytes int64
 	// BusyTimeout is how long a connection waits on a locked database before
 	// failing with SQLITE_BUSY. Zero means DefaultBusyTimeout.
 	BusyTimeout time.Duration
@@ -47,6 +53,9 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.MaxBodyBytes == 0 {
 		o.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if o.MaxHeaderBytes == 0 {
+		o.MaxHeaderBytes = DefaultMaxHeaderBytes
 	}
 	if o.BusyTimeout <= 0 {
 		o.BusyTimeout = DefaultBusyTimeout

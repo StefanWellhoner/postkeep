@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -449,5 +450,113 @@ func TestRunMalformedTargetURLRedacted(t *testing.T) {
 				t.Fatalf("%q: secret leaked: %s", raw, s)
 			}
 		}
+	}
+}
+
+func TestStoreOptionsWiresWebhookCaps(t *testing.T) {
+	opts := storeOptions(Config{Webhook: WebhookConfig{MaxBodyBytes: 42}})
+	if opts.MaxBodyBytes != 42 {
+		t.Fatalf("MaxBodyBytes = %d, want 42", opts.MaxBodyBytes)
+	}
+	if opts.MaxHeaderBytes != 0 {
+		t.Fatalf("MaxHeaderBytes = %d, want 0 so OpenDB applies the 64 KiB default", opts.MaxHeaderBytes)
+	}
+
+	db, err := sqlite.OpenDB(context.Background(), filepath.Join(t.TempDir(), "pk.db"), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	ctx := context.Background()
+	if _, err := db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e", Body: make([]byte, 42)}); err != nil {
+		t.Fatalf("body at cap: %v", err)
+	}
+	_, err = db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e", Body: make([]byte, 43)})
+	if !errors.Is(err, store.ErrBodyTooLarge) {
+		t.Fatalf("body cap+1 err = %v", err)
+	}
+
+	zero := storeOptions(Config{})
+	db2, err := sqlite.OpenDB(context.Background(), filepath.Join(t.TempDir(), "pk2.db"), zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db2.Close() })
+	okHeaders := headersOfEncodedSize(t, sqlite.DefaultMaxHeaderBytes)
+	if _, err := db2.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e", Headers: okHeaders}); err != nil {
+		t.Fatalf("default header cap: %v", err)
+	}
+	_, err = db2.InsertEvent(ctx, store.NewEvent{
+		Source: "webhook", Endpoint: "e", Headers: headersOfEncodedSize(t, sqlite.DefaultMaxHeaderBytes+1),
+	})
+	if !errors.Is(err, store.ErrHeadersTooLarge) {
+		t.Fatalf("default header cap+1 err = %v", err)
+	}
+}
+
+func headersOfEncodedSize(t *testing.T, n int) map[string]string {
+	t.Helper()
+	const overhead = 8 // {"H":""}
+	if n < overhead {
+		t.Fatalf("encoded size %d is below the minimum non-empty encoding (%d)", n, overhead)
+	}
+	h := map[string]string{"H": strings.Repeat("a", n-overhead)}
+	b, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) != n {
+		t.Fatalf("encoded len = %d, want %d (%s)", len(b), n, b)
+	}
+	return h
+}
+
+func TestPostkeepdWiresMaxBodyBytes(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "pk.db")
+	cfg := writeConfig(t, "postkeepd.yaml", fmt.Sprintf(
+		"listen: 127.0.0.1:0\ndb: %q\nlog_level: debug\nauth:\n  disabled: true\nwebhook:\n  max_body_bytes: 8\n  endpoints:\n    - name: open\n", dbPath))
+	ctx, cancel := context.WithCancel(context.Background())
+	addrc := make(chan string, 1)
+	errc := make(chan error, 1)
+	logs := &syncBuf{}
+	go func() { errc <- run(ctx, []string{"-config", cfg}, logs, func(a string) { addrc <- a }) }()
+	var addr string
+	select {
+	case addr = <-addrc:
+	case err := <-errc:
+		cancel()
+		t.Fatalf("run: %v\n%s", err, logs)
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatal("server did not start")
+	}
+	t.Cleanup(func() {
+		cancel()
+		if err := <-errc; err != nil {
+			t.Errorf("run: %v", err)
+		}
+	})
+	base := "http://" + addr
+
+	over, err := http.DefaultClient.Post(base+"/in/open", "text/plain", strings.NewReader("123456789"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(over.Body)
+	_ = over.Body.Close()
+	if over.StatusCode != http.StatusRequestEntityTooLarge || string(b) != "body too large\n" {
+		t.Fatalf("oversize: status = %d body = %q", over.StatusCode, b)
+	}
+
+	ok, err := http.DefaultClient.Post(base+"/in/open", "text/plain", strings.NewReader("12345678"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(ok.Body)
+	_ = ok.Body.Close()
+	if ok.StatusCode != http.StatusAccepted {
+		t.Fatalf("at cap: status = %d", ok.StatusCode)
 	}
 }

@@ -8,7 +8,8 @@ import (
 // EventStore persists the retained event log.
 type EventStore interface {
 	// InsertEvent stores a new event and returns the persisted record (with ID and CreatedAt).
-	// Returns ErrBodyTooLarge when Body exceeds the driver body-size cap.
+	// Returns ErrBodyTooLarge when Body exceeds the driver body-size cap,
+	// or ErrHeadersTooLarge when the encoded headers exceed the header cap.
 	InsertEvent(ctx context.Context, e NewEvent) (Event, error)
 
 	// GetEvent returns one event by ID, or ErrNotFound.

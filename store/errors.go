@@ -16,4 +16,8 @@ var (
 
 	// ErrBodyTooLarge means an event body exceeds the configured size cap.
 	ErrBodyTooLarge = errors.New("store: body too large")
+
+	// ErrHeadersTooLarge means an event's encoded headers exceed the
+	// configured size cap.
+	ErrHeadersTooLarge = errors.New("store: headers too large")
 )

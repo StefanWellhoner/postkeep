@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -235,6 +236,109 @@ func TestBodyTooLarge(t *testing.T) {
 			}
 		})
 	}
+}
+
+func headersOfEncodedSize(t *testing.T, n int) map[string]string {
+	t.Helper()
+	if n == 2 {
+		got, err := sqlite.EncodeHeadersForTest(map[string]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("empty headers encoded to %q", got)
+		}
+		return map[string]string{}
+	}
+	const overhead = 8 // {"H":""}
+	if n < overhead {
+		t.Fatalf("encoded size %d is below the minimum non-empty encoding (%d)", n, overhead)
+	}
+	h := map[string]string{"H": strings.Repeat("a", n-overhead)}
+	got, err := sqlite.EncodeHeadersForTest(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != n {
+		t.Fatalf("encoded len = %d, want %d (%s)", len(got), n, got)
+	}
+	return h
+}
+
+func TestHeadersTooLarge(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		max     int64
+		size    int
+		wantErr bool
+	}{
+		{"default cap ok", 0, sqlite.DefaultMaxHeaderBytes, false},
+		{"default cap exceeded", 0, sqlite.DefaultMaxHeaderBytes + 1, true},
+		{"custom cap ok", 32, 32, false},
+		{"custom cap exceeded", 32, 33, true},
+		{"cap disabled", -1, sqlite.DefaultMaxHeaderBytes + 1, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, _ := openTest(t, sqlite.Options{MaxHeaderBytes: tt.max})
+			_, err := db.InsertEvent(ctx, store.NewEvent{
+				Source: "webhook", Endpoint: "e", Headers: headersOfEncodedSize(t, tt.size),
+			})
+			if tt.wantErr != errors.Is(err, store.ErrHeadersTooLarge) {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatal(err)
+			}
+			n, err := db.CountEvents(ctx, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantErr && n != 0 {
+				t.Fatalf("wrote %d events, want 0", n)
+			}
+			if !tt.wantErr && n != 1 {
+				t.Fatalf("wrote %d events, want 1", n)
+			}
+		})
+	}
+
+	t.Run("pseudo-headers count toward the cap", func(t *testing.T) {
+		// {"H":"x",":method":"POST",":path":"/in/e"} is measured as stored.
+		h := map[string]string{":method": "POST", ":path": "/in/e", "H": "x"}
+		enc, err := sqlite.EncodeHeadersForTest(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, _ := openTest(t, sqlite.Options{MaxHeaderBytes: int64(len(enc))})
+		if _, err := db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e", Headers: h}); err != nil {
+			t.Fatalf("exact cap: %v", err)
+		}
+		db2, _ := openTest(t, sqlite.Options{MaxHeaderBytes: int64(len(enc))})
+		h2 := map[string]string{":method": "POST", ":path": "/in/e", "H": "xy"}
+		_, err = db2.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e", Headers: h2})
+		if !errors.Is(err, store.ErrHeadersTooLarge) {
+			t.Fatalf("cap+1 err = %v", err)
+		}
+	})
+
+	t.Run("rejected insert does not roll back earlier rows", func(t *testing.T) {
+		db, _ := openTest(t, sqlite.Options{MaxHeaderBytes: 32})
+		ok := must(db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e", Headers: headersOfEncodedSize(t, 32)})).get(t)
+		_, err := db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e", Headers: headersOfEncodedSize(t, 33)})
+		if !errors.Is(err, store.ErrHeadersTooLarge) {
+			t.Fatalf("err = %v", err)
+		}
+		got := must(db.GetEvent(ctx, ok.ID)).get(t)
+		if got.ID != ok.ID {
+			t.Fatalf("prior event lost: %+v", got)
+		}
+		n := must(db.CountEvents(ctx, time.Time{})).get(t)
+		if n != 1 {
+			t.Fatalf("count = %d, want 1", n)
+		}
+	})
 }
 
 func TestQueuesCRUD(t *testing.T) {
