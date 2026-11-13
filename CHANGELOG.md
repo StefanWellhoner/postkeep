@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- `FinishJob` and `RetryJob` only take effect when `lease_owner` and `attempt` still match the caller, so a worker that finishes after RescueExpired reclaimed the job cannot overwrite the new owner's result. Handlers now run with a context deadline just under the lease duration so finalization can land before the lease expires (PK-77).
 - `isPublicPath` matches the cleaned path, so `/in/../x` is not treated as public (PK-83).
 - SPA routes with a trailing slash (for example `/settings/`) serve the app instead of 404 (PK-83).
 - Queue list `after` is exclusive on name (names are unique), so a small `limit` no longer repeats the cursor row.

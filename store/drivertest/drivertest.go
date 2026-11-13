@@ -169,3 +169,23 @@ func claimNone(t *testing.T, s store.Store, queue string) {
 		t.Fatalf("ClaimJobs(%q) returned jobs %v, want none", queue, jobIDs(js))
 	}
 }
+
+func heldComplete(j store.Job, meta store.AttemptMeta) store.CompleteOpts {
+	return store.CompleteOpts{JobID: j.ID, WorkerID: j.LeaseOwner, Attempt: j.Attempt, AttemptMeta: meta}
+}
+
+func heldFail(j store.Job, errMsg string, meta store.AttemptMeta) store.FailOpts {
+	return store.FailOpts{JobID: j.ID, WorkerID: j.LeaseOwner, Attempt: j.Attempt, Error: errMsg, AttemptMeta: meta}
+}
+
+func failRetry(j store.Job, errMsg string, retryAt time.Time) store.FailOpts {
+	opts := heldFail(j, errMsg, store.AttemptMeta{})
+	opts.RetryAt = &retryAt
+	return opts
+}
+
+func failMax(j store.Job, errMsg string, retryAt time.Time) store.FailOpts {
+	opts := failRetry(j, errMsg, retryAt)
+	opts.MaxAttempt = true
+	return opts
+}

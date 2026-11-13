@@ -361,7 +361,7 @@ func TestTimelineAPI(t *testing.T) {
 				claimed := claimOne(t, s, j.Queue)
 				big := bytesOf(store.MaxAttemptOutputBytes + 8)
 				status := 200
-				if _, err := s.CompleteJob(ctx, store.CompleteOpts{JobID: claimed.ID, AttemptMeta: store.AttemptMeta{
+				if _, err := s.CompleteJob(ctx, store.CompleteOpts{JobID: claimed.ID, WorkerID: claimed.LeaseOwner, Attempt: claimed.Attempt, AttemptMeta: store.AttemptMeta{
 					Output: big, HTTPStatus: &status, OutputTruncated: true,
 				}}); err != nil {
 					t.Fatal(err)
@@ -536,7 +536,8 @@ func seedRetriedHTTPJob(t *testing.T, s store.Store) int64 {
 	due := time.Now().Add(-time.Second)
 	status500 := 500
 	if _, err := s.FailJob(ctx, store.FailOpts{
-		JobID: first.ID, Error: "forward: unexpected status 500", RetryAt: &due,
+		JobID: first.ID, WorkerID: first.LeaseOwner, Attempt: first.Attempt,
+		Error: "forward: unexpected status 500", RetryAt: &due,
 		AttemptMeta: store.AttemptMeta{Output: []byte("down"), HTTPStatus: &status500},
 	}); err != nil {
 		t.Fatal(err)
@@ -544,7 +545,8 @@ func seedRetriedHTTPJob(t *testing.T, s store.Store) int64 {
 	second := claimOne(t, s, j.Queue)
 	status200 := 200
 	if _, err := s.CompleteJob(ctx, store.CompleteOpts{
-		JobID: second.ID, AttemptMeta: store.AttemptMeta{Output: []byte("ok"), HTTPStatus: &status200},
+		JobID: second.ID, WorkerID: second.LeaseOwner, Attempt: second.Attempt,
+		AttemptMeta: store.AttemptMeta{Output: []byte("ok"), HTTPStatus: &status200},
 	}); err != nil {
 		t.Fatal(err)
 	}

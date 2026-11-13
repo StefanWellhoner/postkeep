@@ -169,6 +169,27 @@ func (c *Client) rescueLoop(ctx context.Context) {
 	}
 }
 
+// handlerLeaseMargin is how much sooner the handler context expires than
+// the job lease, leaving time to persist the result before RescueExpired
+// can reclaim the job.
+const handlerLeaseMargin = time.Second
+
+// handlerTimeout returns a deadline just under lease. Short test leases
+// (≤ 2s) use 90% of the lease so the timeout stays positive.
+func handlerTimeout(lease time.Duration) time.Duration {
+	if lease <= 0 {
+		return lease
+	}
+	if lease <= 2*handlerLeaseMargin {
+		d := lease * 9 / 10
+		if d <= 0 {
+			return lease
+		}
+		return d
+	}
+	return lease - handlerLeaseMargin
+}
+
 // runJob executes one claimed job and records the outcome in the store.
 func (c *Client) runJob(ctx context.Context, j store.Job) {
 	log := c.log.With().Int64("job_id", j.ID).Str("kind", j.Kind).Str("queue", j.Queue).
@@ -186,7 +207,7 @@ func (c *Client) runJob(ctx context.Context, j store.Job) {
 	if !ok {
 		err = permanent{fmt.Errorf("no worker registered for kind %q", j.Kind)}
 	} else {
-		hctx, cancel := context.WithTimeout(context.WithValue(ctx, jobKey{}, j), c.opts.Lease)
+		hctx, cancel := context.WithTimeout(context.WithValue(ctx, jobKey{}, j), handlerTimeout(c.opts.Lease))
 		hctx, scratch = withAttemptScratch(hctx)
 		err = call(hctx, w, j.Args)
 		cancel()
@@ -203,7 +224,7 @@ func (c *Client) runJob(ctx context.Context, j store.Job) {
 
 	outcome := "completed"
 	if err == nil {
-		if _, serr := c.store.CompleteJob(sctx, store.CompleteOpts{JobID: j.ID, AttemptMeta: meta}); serr != nil {
+		if _, serr := c.store.CompleteJob(sctx, store.CompleteOpts{JobID: j.ID, WorkerID: c.opts.WorkerID, Attempt: j.Attempt, AttemptMeta: meta}); serr != nil {
 			log.Error().Err(serr).Msg("record job completion failed")
 			return
 		}
@@ -211,7 +232,7 @@ func (c *Client) runJob(ctx context.Context, j store.Job) {
 	} else {
 		var p permanent
 		retry := !errors.As(err, &p) && j.Attempt < j.MaxAttempts
-		opts := store.FailOpts{JobID: j.ID, Error: err.Error(), MaxAttempt: !retry, AttemptMeta: meta}
+		opts := store.FailOpts{JobID: j.ID, WorkerID: c.opts.WorkerID, Attempt: j.Attempt, Error: err.Error(), MaxAttempt: !retry, AttemptMeta: meta}
 		outcome = "failed"
 		if retry {
 			at := c.opts.Now().Add(c.opts.RetryBackoff(j.Attempt))
