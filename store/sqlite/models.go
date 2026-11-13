@@ -20,21 +20,22 @@ type Event struct {
 }
 
 type Job struct {
-	ID             int64
-	Queue          string
-	Kind           string
-	Args           []byte
-	State          string
-	EventID        sql.NullInt64
-	Attempt        int64
-	MaxAttempts    int64
-	ScheduledAt    int64
-	LeaseOwner     string
-	LeaseExpiresAt sql.NullInt64
-	AttemptedAt    sql.NullInt64
-	LastError      string
-	CreatedAt      int64
-	UpdatedAt      int64
+	ID                  int64
+	Queue               string
+	Kind                string
+	Args                []byte
+	State               string
+	EventID             sql.NullInt64
+	Attempt             int64
+	MaxAttempts         int64
+	ScheduledAt         int64
+	LeaseOwner          string
+	LeaseExpiresAt      sql.NullInt64
+	AttemptedAt         sql.NullInt64
+	LastError           string
+	CreatedAt           int64
+	UpdatedAt           int64
+	OriginalMaxAttempts int64
 }
 
 type JobAttempt struct {

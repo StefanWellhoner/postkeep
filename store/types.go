@@ -52,20 +52,21 @@ type ListEventsOpts struct {
 
 // Job is a unit of work on a named queue.
 type Job struct {
-	ID             int64
-	Queue          string
-	Kind           string // worker kind name
-	Args           []byte // opaque JSON/bytes for the worker
-	State          JobState
-	EventID        *int64 // nil when enqueued without an event
-	Attempt        int    // current attempt number (1-based while running/after)
-	MaxAttempts    int
-	ScheduledAt    time.Time // when the job becomes claimable
-	LeaseOwner     string
-	LeaseExpiresAt *time.Time
-	LastError      string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID                  int64
+	Queue               string
+	Kind                string // worker kind name
+	Args                []byte // opaque JSON/bytes for the worker
+	State               JobState
+	EventID             *int64 // nil when enqueued without an event
+	Attempt             int    // current attempt number (1-based while running/after)
+	MaxAttempts         int
+	OriginalMaxAttempts int       // enqueue-time budget; unchanged by manual retry
+	ScheduledAt         time.Time // when the job becomes claimable
+	LeaseOwner          string
+	LeaseExpiresAt      *time.Time
+	LastError           string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // NewJob is the insert payload for JobStore.Enqueue.

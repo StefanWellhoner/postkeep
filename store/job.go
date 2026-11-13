@@ -42,7 +42,17 @@ type JobStore interface {
 	FailJob(ctx context.Context, opts FailOpts) (Job, error)
 
 	// CancelJob moves a pending or running job to JobStateCancelled.
+	// Finished jobs yield ErrConflict; an unknown id yields ErrNotFound.
 	CancelJob(ctx context.Context, id int64) (Job, error)
+
+	// ManualRetryJob re-queues a failed job as JobStatePending, claimable
+	// immediately (ScheduledAt = now). It clears the lease and last error,
+	// keeps existing attempt rows and the attempt counter, and raises
+	// MaxAttempts to Attempt + OriginalMaxAttempts so the job gets a fresh
+	// full attempt budget of the enqueue-time N without repeating attempt
+	// numbers. Jobs that are not failed yield ErrConflict; an unknown id
+	// yields ErrNotFound.
+	ManualRetryJob(ctx context.Context, id int64) (Job, error)
 
 	// GetJob returns one job by ID, or ErrNotFound.
 	GetJob(ctx context.Context, id int64) (Job, error)

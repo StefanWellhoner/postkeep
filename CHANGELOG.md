@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `POST /api/jobs/{id}/retry` and `POST /api/jobs/{id}/cancel` re-queue a failed job or cancel a pending/running one, behind the same auth and `X-Postkeep-Request` CSRF pattern as queue pause/resume. The library adds `Client.Retry` and the store adds `ManualRetryJob` (not the worker's lease-backoff `RetryJob`). An ineligible state returns 409; an unknown id returns 404. Manual retry keeps attempt rows, leaves the attempt counter unchanged, and sets `max_attempts = attempt + original_max_attempts` so each retry grants exactly the enqueue-time budget (PK-89, [ADR 0002](docs/adr/0002-manual-retry-attempt-budget.md)).
 - Event detail page with headers, pretty or raw body, and the event-to-job timeline (PK-42). Replay is visible but disabled until PK-36; retry and cancel slots on a failed job are unwired until PK-41.
 - The SQLite store caps encoded event headers at 64 KiB by default (`sqlite.Options.MaxHeaderBytes`; zero means the default, negative disables). Oversized headers fail with `store.ErrHeadersTooLarge` before any row is written. The webhook Source maps that to the same 413 `body too large` response as the body cap and logs the size at debug (PK-79).
 - postkeepd sets `X-Content-Type-Options: nosniff` on every response via a process-wide wrapper, including `/api` JSON, webhook ingest, and Basic-auth 401s (PK-86).
@@ -24,6 +25,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Schema version 4 adds `jobs.original_max_attempts` (`INTEGER NOT NULL`, set from `max_attempts` at insert). The migration backfills existing rows from `max_attempts` (PK-89).
 - The event list and timeline APIs redact `X-Hub-Signature` and `X-Hub-Signature-*` header values (case-insensitive), keeping a visible algorithm prefix (`sha256=****`). Existing `[redacted]` markers and stored events are unchanged (PK-88).
 - **Breaking:** `Postkeep-Signature` is now `t=<unix seconds>,v1=<hex>`, where `v1` is the lowercase hex HMAC-SHA256 of `t + "." + raw body`. Requests with `|now - t|` greater than 5 minutes (configurable via `webhook.signature_tolerance`, default 5m) are rejected. Body-only signatures no longer verify. There is no legacy mode (PK-78).
 - postkeepd passes `webhook.max_body_bytes` into `sqlite.OpenDB`, so the store body cap matches the webhook read limit. The store header cap stays on the 64 KiB default; there is no postkeepd config key for it (PK-79).

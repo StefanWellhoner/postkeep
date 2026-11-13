@@ -25,6 +25,8 @@ const (
 	countsPattern = "GET /api/counts"
 	pausePattern  = "POST /api/queues/{name}/pause"
 	resumePattern = "POST /api/queues/{name}/resume"
+	retryPattern  = "POST /api/jobs/{id}/retry"
+	cancelPattern = "POST /api/jobs/{id}/cancel"
 )
 
 // apiStore is the narrow store surface the list and pause APIs need.
@@ -40,6 +42,8 @@ type apiStore interface {
 	CountQueues(ctx context.Context) (store.QueueCounts, error)
 	PauseQueue(ctx context.Context, name string) (store.Queue, error)
 	ResumeQueue(ctx context.Context, name string) (store.Queue, error)
+	ManualRetryJob(ctx context.Context, id int64) (store.Job, error)
+	CancelJob(ctx context.Context, id int64) (store.Job, error)
 }
 
 // apiExtras are sidebar counts that come from postkeepd config, not the store.
@@ -82,6 +86,8 @@ func (h apiHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc(countsPattern, h.serveCounts)
 	mux.HandleFunc(pausePattern, h.servePause)
 	mux.HandleFunc(resumePattern, h.serveResume)
+	mux.HandleFunc(retryPattern, h.serveRetryJob)
+	mux.HandleFunc(cancelPattern, h.serveCancelJob)
 }
 
 // logAPIError records a 500 with the error, route and status only — never
@@ -341,6 +347,46 @@ func (h apiHandler) setPaused(w http.ResponseWriter, r *http.Request, paused boo
 	writeJSON(w, http.StatusOK, encodeQueueJSON(q))
 }
 
+func (h apiHandler) serveRetryJob(w http.ResponseWriter, r *http.Request) {
+	h.mutateJob(w, r, "retry job failed", "job cannot be retried", func(ctx context.Context, id int64) (store.Job, error) {
+		return h.store.ManualRetryJob(ctx, id)
+	})
+}
+
+func (h apiHandler) serveCancelJob(w http.ResponseWriter, r *http.Request) {
+	h.mutateJob(w, r, "cancel job failed", "job cannot be cancelled", func(ctx context.Context, id int64) (store.Job, error) {
+		return h.store.CancelJob(ctx, id)
+	})
+}
+
+func (h apiHandler) mutateJob(w http.ResponseWriter, r *http.Request, failOp, conflictMsg string, fn func(context.Context, int64) (store.Job, error)) {
+	if h.store == nil {
+		logAPIError(h.log, r, errAPIStoreNil, failOp)
+		writeJSONError(w, http.StatusInternalServerError, failOp)
+		return
+	}
+	id, err := parseJobID(r.PathValue("id"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid job id")
+		return
+	}
+	j, err := fn(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeJSONError(w, http.StatusNotFound, "job not found")
+			return
+		}
+		if errors.Is(err, store.ErrConflict) {
+			writeJSONError(w, http.StatusConflict, conflictMsg)
+			return
+		}
+		logAPIError(h.log, r, err, failOp)
+		writeJSONError(w, http.StatusInternalServerError, failOp)
+		return
+	}
+	writeJSON(w, http.StatusOK, encodeJobListItem(j, h.clock()))
+}
+
 func parseLimit(raw string) (int, error) {
 	if raw == "" {
 		return defaultAPILimit, nil
@@ -366,6 +412,14 @@ func parseCursorID(raw string) (int64, error) {
 	return id, nil
 }
 
+func parseJobID(raw string) (int64, error) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id < 1 || strconv.FormatInt(id, 10) != raw {
+		return 0, errInvalidJobID
+	}
+	return id, nil
+}
+
 func validStoredJobState(s store.JobState) bool {
 	switch s {
 	case store.JobStatePending, store.JobStateRunning, store.JobStateCompleted,
@@ -378,6 +432,7 @@ func validStoredJobState(s store.JobState) bool {
 var (
 	errInvalidLimit    = errors.New("postkeepd: invalid limit")
 	errInvalidCursorID = errors.New("postkeepd: invalid cursor id")
+	errInvalidJobID    = errors.New("postkeepd: invalid job id")
 	errAPIStoreNil     = errors.New("postkeepd: api store is nil")
 )
 

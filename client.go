@@ -219,6 +219,23 @@ func (c *Client) Enqueue(ctx context.Context, kind string, args any, opts Enqueu
 	return j, nil
 }
 
+// Retry re-queues a failed job for immediate pickup, with a fresh full
+// attempt budget of the enqueue-time N. It keeps existing attempt rows and
+// the attempt counter (numbers never repeat) and raises MaxAttempts to
+// Attempt + OriginalMaxAttempts.
+// Jobs that are not failed return the store's ErrConflict (wrapped); an
+// unknown id returns ErrNotFound (wrapped). Wakes the claim loop so a
+// worker can pick the job up promptly.
+func (c *Client) Retry(ctx context.Context, id int64) (store.Job, error) {
+	j, err := c.store.ManualRetryJob(ctx, id)
+	if err != nil {
+		return store.Job{}, fmt.Errorf("postkeep: retry job %d: %w", id, err)
+	}
+	c.log.Info().Ctx(ctx).Int64("job_id", id).Msg("job retried")
+	c.wake()
+	return j, nil
+}
+
 // Cancel moves a pending or running job to JobStateCancelled. Finished jobs
 // return the store's ErrConflict (wrapped). Wakes the claim loop so a freed
 // worker slot can be reused promptly after a running job is cancelled.

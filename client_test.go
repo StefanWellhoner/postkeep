@@ -720,3 +720,88 @@ func TestCancelUnknownJob(t *testing.T) {
 		t.Fatalf("err = %v, want postkeep: prefix", err)
 	}
 }
+
+func TestRetryFailedJob(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	c := newClient(t, db, postkeep.Options{Workers: 1, DisableRetention: true})
+	var ran atomic.Int32
+	_ = postkeep.Register(c, "work", func(context.Context, args) error {
+		if ran.Add(1) == 1 {
+			return errors.New("boom")
+		}
+		return nil
+	})
+	j, err := c.Enqueue(ctx, "work", args{}, postkeep.EnqueueOpts{MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, c)
+	waitState(t, db, j.ID, store.JobStateFailed)
+
+	got, err := c.Retry(ctx, j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != store.JobStatePending {
+		t.Fatalf("Retry returned state %s, want pending", got.State)
+	}
+	if got.Attempt != 1 || got.MaxAttempts != 2 {
+		t.Fatalf("Retry budget = attempt %d max %d, want 1 and 2", got.Attempt, got.MaxAttempts)
+	}
+	if got.LastError != "" {
+		t.Fatalf("LastError = %q, want empty", got.LastError)
+	}
+	waitState(t, db, j.ID, store.JobStateCompleted)
+	if ran.Load() != 2 {
+		t.Fatalf("ran = %d, want 2", ran.Load())
+	}
+	as, err := db.ListAttempts(ctx, j.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(as) != 2 || as[0].Number != 1 || as[1].Number != 2 {
+		t.Fatalf("attempts = %+v, want numbers 1 and 2", as)
+	}
+}
+
+func TestRetryIneligibleAndUnknown(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	c := newClient(t, db, postkeep.Options{DisableRetention: true})
+
+	t.Run("unknown", func(t *testing.T) {
+		_, err := c.Retry(ctx, 999999)
+		if err == nil || !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+		if !strings.Contains(err.Error(), "postkeep: retry job") {
+			t.Fatalf("err = %v, want postkeep: prefix", err)
+		}
+	})
+
+	t.Run("pending", func(t *testing.T) {
+		j, err := c.Enqueue(ctx, "hold", args{}, postkeep.EnqueueOpts{ScheduledAt: time.Now().Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Retry(ctx, j.ID)
+		if err == nil || !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("err = %v, want ErrConflict", err)
+		}
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		j, err := c.Enqueue(ctx, "hold", args{}, postkeep.EnqueueOpts{ScheduledAt: time.Now().Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Cancel(ctx, j.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Retry(ctx, j.ID)
+		if err == nil || !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("err = %v, want ErrConflict", err)
+		}
+	})
+}

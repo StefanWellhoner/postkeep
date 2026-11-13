@@ -17,7 +17,7 @@ SET state            = 'cancelled',
     lease_expires_at = NULL,
     updated_at       = ?1
 WHERE id = ?2 AND state IN ('pending', 'running')
-RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
+RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts
 `
 
 type CancelJobParams struct {
@@ -44,6 +44,7 @@ func (q *Queries) CancelJob(ctx context.Context, arg CancelJobParams) (Job, erro
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OriginalMaxAttempts,
 	)
 	return i, err
 }
@@ -66,7 +67,7 @@ WHERE id IN (
     ORDER BY j.scheduled_at, j.id
     LIMIT ?5
 )
-RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
+RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts
 `
 
 type ClaimJobsParams struct {
@@ -110,6 +111,7 @@ func (q *Queries) ClaimJobs(ctx context.Context, arg ClaimJobsParams) ([]Job, er
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.OriginalMaxAttempts,
 		); err != nil {
 			return nil, err
 		}
@@ -201,7 +203,7 @@ const extendLease = `-- name: ExtendLease :one
 UPDATE jobs
 SET lease_expires_at = CAST(?1 AS INTEGER), updated_at = ?2
 WHERE id = ?3 AND state = 'running' AND lease_owner = ?4
-RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
+RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts
 `
 
 type ExtendLeaseParams struct {
@@ -235,6 +237,7 @@ func (q *Queries) ExtendLease(ctx context.Context, arg ExtendLeaseParams) (Job, 
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OriginalMaxAttempts,
 	)
 	return i, err
 }
@@ -250,7 +253,7 @@ WHERE id = ?4
   AND state = 'running'
   AND lease_owner = ?5
   AND attempt = ?6
-RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
+RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts
 `
 
 type FinishJobParams struct {
@@ -291,12 +294,13 @@ func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (Job, erro
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OriginalMaxAttempts,
 	)
 	return i, err
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM jobs WHERE id = ?
+SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts FROM jobs WHERE id = ?
 `
 
 func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
@@ -318,6 +322,7 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OriginalMaxAttempts,
 	)
 	return i, err
 }
@@ -371,10 +376,10 @@ func (q *Queries) InsertAttempt(ctx context.Context, arg InsertAttemptParams) (J
 
 const insertJob = `-- name: InsertJob :one
 INSERT INTO jobs (queue, kind, args, state, event_id, attempt, max_attempts,
-                  scheduled_at, created_at, updated_at)
+                  original_max_attempts, scheduled_at, created_at, updated_at)
 VALUES (?1, ?2, ?3, 'pending', ?4, 0,
-        ?5, ?6, ?7, ?7)
-RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
+        ?5, ?5, ?6, ?7, ?7)
+RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts
 `
 
 type InsertJobParams struct {
@@ -414,6 +419,7 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (Job, erro
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OriginalMaxAttempts,
 	)
 	return i, err
 }
@@ -515,7 +521,7 @@ func (q *Queries) ListAttempts(ctx context.Context, arg ListAttemptsParams) ([]J
 }
 
 const listExpiredLeases = `-- name: ListExpiredLeases :many
-SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM jobs
+SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts FROM jobs
 WHERE state = 'running' AND lease_expires_at <= CAST(?1 AS INTEGER)
 ORDER BY lease_expires_at, id
 `
@@ -545,6 +551,7 @@ func (q *Queries) ListExpiredLeases(ctx context.Context, now int64) ([]Job, erro
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.OriginalMaxAttempts,
 		); err != nil {
 			return nil, err
 		}
@@ -560,7 +567,7 @@ func (q *Queries) ListExpiredLeases(ctx context.Context, now int64) ([]Job, erro
 }
 
 const listJobs = `-- name: ListJobs :many
-SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM jobs
+SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts FROM jobs
 WHERE (CAST(?1 AS TEXT) = '' OR queue = ?1)
   AND (CAST(?2 AS TEXT) = '' OR state = ?2)
   AND (CAST(?3 AS TEXT) = '' OR kind = ?3)
@@ -620,6 +627,7 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.OriginalMaxAttempts,
 		); err != nil {
 			return nil, err
 		}
@@ -635,7 +643,7 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 }
 
 const listJobsBefore = `-- name: ListJobsBefore :many
-SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM jobs
+SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts FROM jobs
 WHERE (CAST(?1 AS TEXT) = '' OR queue = ?1)
   AND (CAST(?2 AS TEXT) = '' OR state = ?2)
   AND (CAST(?3 AS TEXT) = '' OR kind = ?3)
@@ -700,6 +708,7 @@ func (q *Queries) ListJobsBefore(ctx context.Context, arg ListJobsBeforeParams) 
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.OriginalMaxAttempts,
 		); err != nil {
 			return nil, err
 		}
@@ -715,7 +724,7 @@ func (q *Queries) ListJobsBefore(ctx context.Context, arg ListJobsBeforeParams) 
 }
 
 const listJobsByEvent = `-- name: ListJobsByEvent :many
-SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM jobs
+SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts FROM jobs
 WHERE event_id = ?1
 ORDER BY created_at, id
 LIMIT ?2
@@ -751,6 +760,7 @@ func (q *Queries) ListJobsByEvent(ctx context.Context, arg ListJobsByEventParams
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.OriginalMaxAttempts,
 		); err != nil {
 			return nil, err
 		}
@@ -765,6 +775,52 @@ func (q *Queries) ListJobsByEvent(ctx context.Context, arg ListJobsByEventParams
 	return items, nil
 }
 
+const manualRetryJob = `-- name: ManualRetryJob :one
+UPDATE jobs
+SET state            = 'pending',
+    scheduled_at     = ?1,
+    last_error       = '',
+    lease_owner      = '',
+    lease_expires_at = NULL,
+    max_attempts     = attempt + original_max_attempts,
+    updated_at       = ?1
+WHERE id = ?2 AND state = 'failed'
+RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts
+`
+
+type ManualRetryJobParams struct {
+	Now int64
+	ID  int64
+}
+
+// Re-queues a failed job for immediate claim with a fresh attempt budget.
+// attempt is left unchanged so job_attempts.number stays unique; the new
+// ceiling is attempt + original_max_attempts (the enqueue-time budget).
+// This is not the worker's RetryJob path.
+func (q *Queries) ManualRetryJob(ctx context.Context, arg ManualRetryJobParams) (Job, error) {
+	row := q.db.QueryRowContext(ctx, manualRetryJob, arg.Now, arg.ID)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.Queue,
+		&i.Kind,
+		&i.Args,
+		&i.State,
+		&i.EventID,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.ScheduledAt,
+		&i.LeaseOwner,
+		&i.LeaseExpiresAt,
+		&i.AttemptedAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OriginalMaxAttempts,
+	)
+	return i, err
+}
+
 const retryJob = `-- name: RetryJob :one
 UPDATE jobs
 SET state            = 'pending',
@@ -777,7 +833,7 @@ WHERE id = ?4
   AND state = 'running'
   AND lease_owner = ?5
   AND attempt = ?6
-RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
+RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at, original_max_attempts
 `
 
 type RetryJobParams struct {
@@ -817,6 +873,7 @@ func (q *Queries) RetryJob(ctx context.Context, arg RetryJobParams) (Job, error)
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OriginalMaxAttempts,
 	)
 	return i, err
 }
