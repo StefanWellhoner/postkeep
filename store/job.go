@@ -30,12 +30,15 @@ type JobStore interface {
 
 	// CompleteJob marks the job completed and appends a successful Attempt
 	// with opts metadata (output is capped at MaxAttemptOutputBytes).
+	// It only succeeds when WorkerID still holds the lease for Attempt;
+	// otherwise it returns ErrConflict (or ErrNotFound if the job is gone).
 	CompleteJob(ctx context.Context, opts CompleteOpts) (Job, error)
 
 	// FailJob records a failed Attempt, including any Output on opts
 	// (capped at MaxAttemptOutputBytes). When RetryAt is set (and MaxAttempt
 	// is false), the job returns to JobStatePending with ScheduledAt =
-	// *RetryAt; otherwise it becomes JobStateFailed.
+	// *RetryAt; otherwise it becomes JobStateFailed. Like CompleteJob, it
+	// only succeeds when WorkerID still holds the lease for Attempt.
 	FailJob(ctx context.Context, opts FailOpts) (Job, error)
 
 	// CancelJob moves a pending or running job to JobStateCancelled.

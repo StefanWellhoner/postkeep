@@ -121,7 +121,7 @@ func testJobClaimUnknownQueue(t *testing.T, s store.Store) {
 func testJobComplete(t *testing.T, s store.Store) {
 	enqueue(t, s, "q")
 	j := claimOne(t, s, "q", "w1", time.Minute)
-	done := must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID, Output: []byte("ok")})).get(t)
+	done := must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{Output: []byte("ok")}))).get(t)
 	wantState(t, done, store.JobStateCompleted)
 	if done.LeaseOwner != "" || done.LeaseExpiresAt != nil {
 		t.Fatalf("completed job still leased: %+v", done)
@@ -143,7 +143,7 @@ func testJobFailRetry(t *testing.T, s store.Store) {
 
 	// Retry in the future: back to pending but not yet claimable.
 	later := time.Now().Add(time.Hour).Truncate(time.Second)
-	r := must(s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, Error: "try later", RetryAt: &later})).get(t)
+	r := must(s.FailJob(ctx(t), failRetry(j, "try later", later))).get(t)
 	wantState(t, r, store.JobStatePending)
 	if !r.ScheduledAt.Equal(later) || r.LastError != "try later" || r.LeaseOwner != "" || r.LeaseExpiresAt != nil {
 		t.Fatalf("retried job = %+v, want ScheduledAt %v, LastError set, no lease", r, later)
@@ -151,16 +151,16 @@ func testJobFailRetry(t *testing.T, s store.Store) {
 	claimNone(t, s, "q")
 
 	// Retry due now: claimable again with the next attempt number.
-	j = enqueue(t, s, "q2")
+	enqueue(t, s, "q2")
 	j = claimOne(t, s, "q2", "w1", time.Minute)
 	due := time.Now().Add(-time.Second)
-	must(s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, Error: "e1", RetryAt: &due})).get(t)
+	must(s.FailJob(ctx(t), failRetry(j, "e1", due))).get(t)
 	j2 := claimOne(t, s, "q2", "w2", time.Minute)
 	if j2.ID != j.ID || j2.Attempt != 2 || j2.LeaseOwner != "w2" {
 		t.Fatalf("reclaimed job = %+v, want job %d attempt 2 owned by w2", j2, j.ID)
 	}
 	// MaxAttempt forces failed even with RetryAt.
-	f := must(s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, Error: "e2", RetryAt: &due, MaxAttempt: true})).get(t)
+	f := must(s.FailJob(ctx(t), failMax(j2, "e2", due))).get(t)
 	wantState(t, f, store.JobStateFailed)
 	if f.LastError != "e2" {
 		t.Fatalf("LastError = %q, want e2", f.LastError)
@@ -175,7 +175,7 @@ func testJobFailRetry(t *testing.T, s store.Store) {
 func testJobFailTerminal(t *testing.T, s store.Store) {
 	enqueue(t, s, "q")
 	j := claimOne(t, s, "q", "w1", time.Minute)
-	f := must(s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, Error: "fatal"})).get(t)
+	f := must(s.FailJob(ctx(t), heldFail(j, "fatal", store.AttemptMeta{}))).get(t)
 	wantState(t, f, store.JobStateFailed)
 	if f.LastError != "fatal" || f.LeaseOwner != "" || f.LeaseExpiresAt != nil {
 		t.Fatalf("failed job = %+v", f)
@@ -202,7 +202,7 @@ func testJobCancel(t *testing.T, s store.Store) {
 			t.Fatalf("cancelled job still leased: %+v", c)
 		}
 		// The worker's late completion is rejected.
-		_, err := s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID})
+		_, err := s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{}))
 		wantErr(t, err, store.ErrConflict)
 	})
 	t.Run("missing", func(t *testing.T) {
@@ -217,7 +217,7 @@ func testJobFinishRequiresRunning(t *testing.T, s store.Store) {
 	pending := enqueue(t, s, "q")
 	enqueue(t, s, "done")
 	completed := claimOne(t, s, "done", "w1", time.Minute)
-	must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: completed.ID})).get(t)
+	must(s.CompleteJob(ctx(t), heldComplete(completed, store.AttemptMeta{}))).get(t)
 
 	tests := []struct {
 		name string
@@ -380,13 +380,13 @@ func testJobListLimits(t *testing.T, s store.Store) {
 		if claimed.ID != j.ID {
 			t.Fatalf("claimed job %d, want %d", claimed.ID, j.ID)
 		}
-		must(s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, Error: "retry", RetryAt: &due})).get(t)
+		must(s.FailJob(ctx(t), failRetry(claimed, "retry", due))).get(t)
 	}
 	claimed := claimOne(t, s, "attempts", "w-limit", time.Minute)
 	if claimed.ID != j.ID {
 		t.Fatalf("claimed job %d, want %d", claimed.ID, j.ID)
 	}
-	must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID, Output: []byte("ok")})).get(t)
+	must(s.CompleteJob(ctx(t), heldComplete(claimed, store.AttemptMeta{Output: []byte("ok")}))).get(t)
 	atts := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
 	if len(atts) != 5 {
 		t.Fatalf("setup attempts = %d, want 5", len(atts))
@@ -447,7 +447,7 @@ func testJobDisplayStateAgreesWithSQL(t *testing.T, s store.Store) {
 		t.Helper()
 		j := enqueueAt(name+" source", "disp-retry", now.Add(-time.Hour))
 		claimed := claimOne(t, s, j.Queue, "w-disp", time.Minute)
-		retried := must(s.FailJob(ctx(t), store.FailOpts{JobID: claimed.ID, Error: "boom", RetryAt: &retryAt})).get(t)
+		retried := must(s.FailJob(ctx(t), failRetry(claimed, "boom", retryAt))).get(t)
 		// Replace the source seed (now running/failed mid-flight) with the retried job.
 		seeds[len(seeds)-1] = seed{name: name, job: retried}
 	}
@@ -459,13 +459,14 @@ func testJobDisplayStateAgreesWithSQL(t *testing.T, s store.Store) {
 	seeds[len(seeds)-1] = seed{name: "running", job: running}
 
 	done := enqueueAt("completed source", "disp-done", now.Add(-time.Hour))
-	completed := must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: claimOne(t, s, done.Queue, "w-done", time.Minute).ID})).get(t)
+	completed := must(s.CompleteJob(ctx(t), heldComplete(claimOne(t, s, done.Queue, "w-done", time.Minute), store.AttemptMeta{}))).get(t)
 	seeds[len(seeds)-1] = seed{name: "completed", job: completed}
 
 	failSrc := enqueueAt("failed source", "disp-fail", now.Add(-time.Hour))
-	failed := must(s.FailJob(ctx(t), store.FailOpts{
-		JobID: claimOne(t, s, failSrc.Queue, "w-fail", time.Minute).ID, Error: "nope", MaxAttempt: true,
-	})).get(t)
+	failedClaim := claimOne(t, s, failSrc.Queue, "w-fail", time.Minute)
+	failedOpts := heldFail(failedClaim, "nope", store.AttemptMeta{})
+	failedOpts.MaxAttempt = true
+	failed := must(s.FailJob(ctx(t), failedOpts)).get(t)
 	seeds[len(seeds)-1] = seed{name: "failed", job: failed}
 
 	cancelled := must(s.CancelJob(ctx(t), enqueueAt("cancelled source", "disp-cancel", now).ID)).get(t)
@@ -538,7 +539,10 @@ func testJobCountsByEvent(t *testing.T, s store.Store) {
 	e3 := must(s.InsertEvent(ctx(t), newEvent("stats-c"))).get(t)
 	must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q", Kind: "k", EventID: &e1.ID, MaxAttempts: 3})).get(t)
 	jFail := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q", Kind: "k", EventID: &e1.ID, MaxAttempts: 1})).get(t)
-	must(s.FailJob(ctx(t), store.FailOpts{JobID: claimOne(t, s, "q", "w", time.Minute).ID, Error: "x", MaxAttempt: true})).get(t)
+	failClaim := claimOne(t, s, "q", "w", time.Minute)
+	failOpts := heldFail(failClaim, "x", store.AttemptMeta{})
+	failOpts.MaxAttempt = true
+	must(s.FailJob(ctx(t), failOpts)).get(t)
 	// e1 now has one pending and one failed (the claimed job was jFail if claim order is FIFO by scheduled_at, id).
 	_ = jFail
 	must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "q2", Kind: "k", EventID: &e2.ID, MaxAttempts: 1})).get(t)

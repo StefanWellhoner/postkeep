@@ -135,9 +135,10 @@ func testQueueStatsAndCounts(t *testing.T, s store.Store) {
 	running := enqueue(t, s, "alpha")
 	claimOne(t, s, "alpha", "w", time.Minute)
 	fail := enqueue(t, s, "alpha")
-	must(s.FailJob(ctx(t), store.FailOpts{
-		JobID: claimOne(t, s, "alpha", "w", time.Minute).ID, Error: "x", MaxAttempt: true,
-	})).get(t)
+	alphaFail := claimOne(t, s, "alpha", "w", time.Minute)
+	alphaOpts := heldFail(alphaFail, "x", store.AttemptMeta{})
+	alphaOpts.MaxAttempt = true
+	must(s.FailJob(ctx(t), alphaOpts)).get(t)
 	_ = running
 	_ = fail
 

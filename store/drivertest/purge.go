@@ -29,11 +29,11 @@ func testPurgeKeepsLiveWork(t *testing.T, s store.Store) {
 	oldCompleted := insert("old-completed", old)
 	withJob(oldCompleted, "q-complete")
 	j := claimOne(t, s, "q-complete", "w1", time.Minute)
-	must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID})).get(t)
+	must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{}))).get(t)
 	oldFailed := insert("old-failed", old)
 	withJob(oldFailed, "q-fail")
 	j = claimOne(t, s, "q-fail", "w1", time.Minute)
-	must(s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, Error: "boom"})).get(t)
+	must(s.FailJob(ctx(t), heldFail(j, "boom", store.AttemptMeta{}))).get(t)
 	oldCancelled := insert("old-cancelled", old)
 	must(s.CancelJob(ctx(t), withJob(oldCancelled, "q-cancel").ID)).get(t)
 
@@ -46,7 +46,7 @@ func testPurgeKeepsLiveWork(t *testing.T, s store.Store) {
 	oldMixed := insert("old-mixed", old) // one finished + one live job
 	withJob(oldMixed, "q-mixed")
 	mj := claimOne(t, s, "q-mixed", "w1", time.Minute)
-	must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: mj.ID})).get(t)
+	must(s.CompleteJob(ctx(t), heldComplete(mj, store.AttemptMeta{}))).get(t)
 	withJob(oldMixed, "q-mixed")
 	recent := insert("recent", base)
 
@@ -73,7 +73,7 @@ func testPurgeKeepsLiveWork(t *testing.T, s store.Store) {
 	}
 
 	// Once the live work finishes, the next purge takes the event.
-	must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: runningJob.ID})).get(t)
+	must(s.CompleteJob(ctx(t), heldComplete(runningJob, store.AttemptMeta{}))).get(t)
 	if n := must(s.PurgeOlderThan(ctx(t), cutoff)).get(t); n != 1 {
 		t.Fatalf("second PurgeOlderThan removed %d events, want 1", n)
 	}

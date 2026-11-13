@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+
+- `CompleteOpts` and `FailOpts` now require `WorkerID` and `Attempt`. A finalize that no longer holds that lease, including a zero-value call that only passes `JobID`, returns `ErrConflict` and writes nothing (PK-77).
+
 ### Added
 
 - postkeepd sets `X-Content-Type-Options: nosniff` on every response via a process-wide wrapper, including `/api` JSON, webhook ingest, and Basic-auth 401s (PK-86).
@@ -28,6 +32,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- `FinishJob` and `RetryJob` only take effect when `lease_owner` and `attempt` still match the caller, so a worker that finishes after RescueExpired reclaimed the job cannot overwrite the new owner's result. Handlers now run with a context deadline just under the lease duration so finalization can land before the lease expires (PK-77).
 - `isPublicPath` matches the cleaned path, so `/in/../x` is not treated as public (PK-83).
 - SPA routes with a trailing slash (for example `/settings/`) serve the app instead of 404 (PK-83).
 - Queue list `after` is exclusive on name (names are unique), so a small `limit` no longer repeats the cursor row.

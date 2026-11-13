@@ -163,14 +163,15 @@ func notHeld(ctx context.Context, q *Queries, op string, id int64) error {
 	return fmt.Errorf("sqlite: %s: job %d is %s (lease owner %q): %w", op, id, j.State, j.LeaseOwner, store.ErrConflict)
 }
 
-// runningJob loads a job that must be running, for Complete/Fail.
-func runningJob(ctx context.Context, q *Queries, op string, id int64) (Job, error) {
+// heldJob loads a job that must be running under workerID at attempt, for
+// Complete/Fail. A missing job is ErrNotFound; any other mismatch is ErrConflict.
+func heldJob(ctx context.Context, q *Queries, op string, id int64, workerID string, attempt int) (Job, error) {
 	j, err := q.GetJob(ctx, id)
 	if err != nil {
 		return Job{}, mapErr(fmt.Sprintf("%s: job %d", op, id), err)
 	}
-	if j.State != string(store.JobStateRunning) {
-		return Job{}, fmt.Errorf("sqlite: %s: job %d is %s, not running: %w", op, id, j.State, store.ErrConflict)
+	if j.State != string(store.JobStateRunning) || j.LeaseOwner != workerID || int(j.Attempt) != attempt {
+		return Job{}, fmt.Errorf("sqlite: %s: job %d is %s (lease owner %q attempt %d): %w", op, id, j.State, j.LeaseOwner, j.Attempt, store.ErrConflict)
 	}
 	return j, nil
 }
@@ -213,14 +214,16 @@ func insertJobAttempt(ctx context.Context, q *Queries, j Job, now time.Time, err
 	return err
 }
 
-// CompleteJob implements store.JobStore. The job must be running (else ErrConflict).
-// Output is capped at store.MaxAttemptOutputBytes (64 KiB).
+// CompleteJob implements store.JobStore. The job must be running under
+// opts.WorkerID at opts.Attempt (else ErrConflict). Output is capped at
+// store.MaxAttemptOutputBytes (64 KiB). The attempt row and state change
+// are written in one transaction; a stale lease matches no row and rolls back.
 func (s *session) CompleteJob(ctx context.Context, opts store.CompleteOpts) (store.Job, error) {
 	now := s.now()
 	var out store.Job
 	err := s.write(ctx, func(q *Queries, _ *bool) error {
 		const op = "complete job"
-		j, err := runningJob(ctx, q, op, opts.JobID)
+		j, err := heldJob(ctx, q, op, opts.JobID, opts.WorkerID, opts.Attempt)
 		if err != nil {
 			return err
 		}
@@ -232,7 +235,12 @@ func (s *session) CompleteJob(ctx context.Context, opts store.CompleteOpts) (sto
 			LastError: j.LastError,
 			Now:       toNanos(now),
 			ID:        j.ID,
+			WorkerID:  opts.WorkerID,
+			Attempt:   int64(opts.Attempt),
 		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return notHeld(ctx, q, op, opts.JobID)
+		}
 		if err != nil {
 			return mapErr(fmt.Sprintf("%s %d", op, j.ID), err)
 		}
@@ -242,16 +250,18 @@ func (s *session) CompleteJob(ctx context.Context, opts store.CompleteOpts) (sto
 	return out, err
 }
 
-// FailJob implements store.JobStore. The job must be running (else ErrConflict).
-// With RetryAt set and MaxAttempt false the job returns to pending at *RetryAt
-// (and claim loops are woken); otherwise it becomes failed. Output is capped
-// at store.MaxAttemptOutputBytes (64 KiB).
+// FailJob implements store.JobStore. The job must be running under
+// opts.WorkerID at opts.Attempt (else ErrConflict). With RetryAt set and
+// MaxAttempt false the job returns to pending at *RetryAt (and claim loops
+// are woken); otherwise it becomes failed. Output is capped at
+// store.MaxAttemptOutputBytes (64 KiB). The attempt row and state change
+// are written in one transaction; a stale lease matches no row and rolls back.
 func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, error) {
 	now := s.now()
 	var out store.Job
 	err := s.write(ctx, func(q *Queries, wake *bool) error {
 		const op = "fail job"
-		j, err := runningJob(ctx, q, op, opts.JobID)
+		j, err := heldJob(ctx, q, op, opts.JobID, opts.WorkerID, opts.Attempt)
 		if err != nil {
 			return err
 		}
@@ -265,6 +275,8 @@ func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, 
 				LastError:   opts.Error,
 				Now:         toNanos(now),
 				ID:          j.ID,
+				WorkerID:    opts.WorkerID,
+				Attempt:     int64(opts.Attempt),
 			})
 			*wake = true
 		} else {
@@ -273,7 +285,12 @@ func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, 
 				LastError: opts.Error,
 				Now:       toNanos(now),
 				ID:        j.ID,
+				WorkerID:  opts.WorkerID,
+				Attempt:   int64(opts.Attempt),
 			})
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return notHeld(ctx, q, op, opts.JobID)
 		}
 		if err != nil {
 			return mapErr(fmt.Sprintf("%s %d", op, j.ID), err)
@@ -483,6 +500,8 @@ func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, erro
 					LastError: leaseExpiredError,
 					Now:       toNanos(s.now()),
 					ID:        j.ID,
+					WorkerID:  j.LeaseOwner,
+					Attempt:   j.Attempt,
 				}); err != nil {
 					return mapErr(fmt.Sprintf("rescue expired: job %d: fail at max attempts", j.ID), err)
 				}
@@ -493,6 +512,8 @@ func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, erro
 				LastError:   leaseExpiredError,
 				Now:         toNanos(s.now()),
 				ID:          j.ID,
+				WorkerID:    j.LeaseOwner,
+				Attempt:     j.Attempt,
 			}); err != nil {
 				return mapErr(fmt.Sprintf("rescue expired: job %d", j.ID), err)
 			}

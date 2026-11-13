@@ -246,7 +246,10 @@ SET state            = ?1,
     lease_owner      = '',
     lease_expires_at = NULL,
     updated_at       = ?3
-WHERE id = ?4 AND state = 'running'
+WHERE id = ?4
+  AND state = 'running'
+  AND lease_owner = ?5
+  AND attempt = ?6
 RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
 `
 
@@ -255,15 +258,21 @@ type FinishJobParams struct {
 	LastError string
 	Now       int64
 	ID        int64
+	WorkerID  string
+	Attempt   int64
 }
 
 // Moves a running job to a terminal state (completed or failed) and drops its lease.
+// Only the current lease holder and attempt can finalize; a stale worker's
+// update matches no row after the lease has been reclaimed.
 func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (Job, error) {
 	row := q.db.QueryRowContext(ctx, finishJob,
 		arg.State,
 		arg.LastError,
 		arg.Now,
 		arg.ID,
+		arg.WorkerID,
+		arg.Attempt,
 	)
 	var i Job
 	err := row.Scan(
@@ -764,7 +773,10 @@ SET state            = 'pending',
     lease_owner      = '',
     lease_expires_at = NULL,
     updated_at       = ?3
-WHERE id = ?4 AND state = 'running'
+WHERE id = ?4
+  AND state = 'running'
+  AND lease_owner = ?5
+  AND attempt = ?6
 RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
 `
 
@@ -773,15 +785,20 @@ type RetryJobParams struct {
 	LastError   string
 	Now         int64
 	ID          int64
+	WorkerID    string
+	Attempt     int64
 }
 
 // Returns a running job to pending, claimable again at scheduled_at.
+// Guarded by lease_owner and attempt, same as FinishJob.
 func (q *Queries) RetryJob(ctx context.Context, arg RetryJobParams) (Job, error) {
 	row := q.db.QueryRowContext(ctx, retryJob,
 		arg.ScheduledAt,
 		arg.LastError,
 		arg.Now,
 		arg.ID,
+		arg.WorkerID,
+		arg.Attempt,
 	)
 	var i Job
 	err := row.Scan(
