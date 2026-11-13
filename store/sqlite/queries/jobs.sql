@@ -38,17 +38,23 @@ RETURNING *;
 
 -- name: FinishJob :one
 -- Moves a running job to a terminal state (completed or failed) and drops its lease.
+-- Only the current lease holder and attempt can finalize; a stale worker's
+-- update matches no row after the lease has been reclaimed.
 UPDATE jobs
 SET state            = sqlc.arg(state),
     last_error       = sqlc.arg(last_error),
     lease_owner      = '',
     lease_expires_at = NULL,
     updated_at       = sqlc.arg(now)
-WHERE id = sqlc.arg(id) AND state = 'running'
+WHERE id = sqlc.arg(id)
+  AND state = 'running'
+  AND lease_owner = sqlc.arg(worker_id)
+  AND attempt = sqlc.arg(attempt)
 RETURNING *;
 
 -- name: RetryJob :one
 -- Returns a running job to pending, claimable again at scheduled_at.
+-- Guarded by lease_owner and attempt, same as FinishJob.
 UPDATE jobs
 SET state            = 'pending',
     scheduled_at     = sqlc.arg(scheduled_at),
@@ -56,7 +62,10 @@ SET state            = 'pending',
     lease_owner      = '',
     lease_expires_at = NULL,
     updated_at       = sqlc.arg(now)
-WHERE id = sqlc.arg(id) AND state = 'running'
+WHERE id = sqlc.arg(id)
+  AND state = 'running'
+  AND lease_owner = sqlc.arg(worker_id)
+  AND attempt = sqlc.arg(attempt)
 RETURNING *;
 
 -- name: CancelJob :one

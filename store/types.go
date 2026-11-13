@@ -102,13 +102,17 @@ type AttemptMeta struct {
 
 // CompleteOpts is the payload for JobStore.Complete.
 type CompleteOpts struct {
-	JobID int64
+	JobID    int64
+	WorkerID string // must still hold the lease
+	Attempt  int    // must still be the claim attempt
 	AttemptMeta
 }
 
 // FailOpts is the payload for JobStore.Fail.
 type FailOpts struct {
 	JobID      int64
+	WorkerID   string // must still hold the lease
+	Attempt    int    // must still be the claim attempt
 	Error      string
 	RetryAt    *time.Time // nil = no more retries (move to failed)
 	MaxAttempt bool       // if true, force JobStateFailed regardless of RetryAt

@@ -317,7 +317,7 @@ func TestJobLifecycle(t *testing.T) {
 	}
 
 	retryAt := c.Now().Add(time.Minute)
-	f := must(db.FailJob(ctx, store.FailOpts{JobID: j.ID, Error: "boom", RetryAt: &retryAt})).get(t)
+	f := must(db.FailJob(ctx, store.FailOpts{JobID: j.ID, WorkerID: "w1", Attempt: 1, Error: "boom", RetryAt: &retryAt})).get(t)
 	if f.State != store.JobStatePending || !f.ScheduledAt.Equal(retryAt) || f.LastError != "boom" || f.LeaseExpiresAt != nil {
 		t.Fatalf("after retryable fail = %+v", f)
 	}
@@ -331,7 +331,7 @@ func TestJobLifecycle(t *testing.T) {
 	if len(claimed) != 1 || claimed[0].Attempt != 2 {
 		t.Fatalf("second claim = %+v", claimed)
 	}
-	done := must(db.CompleteJob(ctx, store.CompleteOpts{JobID: j.ID, Output: []byte("ok")})).get(t)
+	done := must(db.CompleteJob(ctx, store.CompleteOpts{JobID: j.ID, WorkerID: "w2", Attempt: 2, Output: []byte("ok")})).get(t)
 	if done.State != store.JobStateCompleted || done.LeaseOwner != "" {
 		t.Fatalf("completed = %+v", done)
 	}
@@ -376,6 +376,8 @@ func TestFailTerminalAndCancel(t *testing.T) {
 			j := must(db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k"})).get(t)
 			must(db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "w", Lease: time.Minute})).get(t)
 			tt.opts.JobID = j.ID
+			tt.opts.WorkerID = "w"
+			tt.opts.Attempt = 1
 			f := must(db.FailJob(ctx, tt.opts)).get(t)
 			if f.State != store.JobStateFailed || f.LastError != "fatal" {
 				t.Fatalf("failed job = %+v", f)
@@ -575,7 +577,7 @@ func TestPurgeOlderThan(t *testing.T) {
 	oldLive := must(db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e"})).get(t)
 	doneJob := must(db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", EventID: &oldDone.ID})).get(t)
 	must(db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "w", Lease: time.Minute})).get(t)
-	must(db.CompleteJob(ctx, store.CompleteOpts{JobID: doneJob.ID, AttemptMeta: store.AttemptMeta{Output: []byte(`ok`), HTTPStatus: ptr(200)}})).get(t)
+	must(db.CompleteJob(ctx, store.CompleteOpts{JobID: doneJob.ID, WorkerID: "w", Attempt: 1, AttemptMeta: store.AttemptMeta{Output: []byte(`ok`), HTTPStatus: ptr(200)}})).get(t)
 	liveJob := must(db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", EventID: &oldLive.ID})).get(t)
 
 	c.Advance(time.Hour)
@@ -781,3 +783,76 @@ func TestNotifyInRolledBackTxDoesNotWake(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestStaleLeaseFinalizationRace(t *testing.T) {
+	// Reproduces the stale-lease finalization race: after RescueExpired
+	// reclaims a job and another worker claims it, the original holder and
+	// the new owner finalize concurrently. The stale CompleteJob must be a
+	// no-op (ErrConflict) and the new owner's result must stand. Before the
+	// lease_owner+attempt guard, the stale worker often won.
+	ctx := context.Background()
+	db, c := newTestDB(t)
+	const rounds = 64
+	for i := range rounds {
+		j := must(db.EnqueueJob(ctx, store.NewJob{Queue: "race-finalize", Kind: "k", MaxAttempts: 5})).get(t)
+		stale := must(db.ClaimJobs(ctx, store.ClaimOpts{Queue: "race-finalize", WorkerID: "w-stale", Lease: time.Minute, Limit: 1})).get(t)
+		if len(stale) != 1 || stale[0].ID != j.ID {
+			t.Fatalf("round %d: claim stale = %+v", i, stale)
+		}
+		c.Advance(time.Minute + time.Second)
+		if n := must(db.RescueExpired(ctx, c.Now())).get(t); n != 1 {
+			t.Fatalf("round %d: RescueExpired = %d, want 1", i, n)
+		}
+		owner := must(db.ClaimJobs(ctx, store.ClaimOpts{Queue: "race-finalize", WorkerID: "w-owner", Lease: time.Minute, Limit: 1})).get(t)
+		if len(owner) != 1 || owner[0].ID != j.ID || owner[0].LeaseOwner != "w-owner" {
+			t.Fatalf("round %d: claim owner = %+v", i, owner)
+		}
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var staleErr, ownerErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, staleErr = db.CompleteJob(ctx, store.CompleteOpts{
+				JobID: j.ID, WorkerID: stale[0].LeaseOwner, Attempt: stale[0].Attempt,
+				Output: []byte("stale"),
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, ownerErr = db.CompleteJob(ctx, store.CompleteOpts{
+				JobID: j.ID, WorkerID: owner[0].LeaseOwner, Attempt: owner[0].Attempt,
+				Output: []byte("owner"),
+			})
+		}()
+		close(start)
+		wg.Wait()
+
+		if !errors.Is(staleErr, store.ErrConflict) {
+			t.Fatalf("round %d: stale CompleteJob = %v, want ErrConflict", i, staleErr)
+		}
+		if ownerErr != nil {
+			t.Fatalf("round %d: owner CompleteJob = %v, want nil", i, ownerErr)
+		}
+		got := must(db.GetJob(ctx, j.ID)).get(t)
+		if got.State != store.JobStateCompleted {
+			t.Fatalf("round %d: job = %+v, want completed", i, got)
+		}
+		as := must(db.ListAttempts(ctx, j.ID, 0)).get(t)
+		var sawOwner, sawStale bool
+		for _, a := range as {
+			if string(a.Output) == "owner" {
+				sawOwner = true
+			}
+			if string(a.Output) == "stale" {
+				sawStale = true
+			}
+		}
+		if !sawOwner || sawStale {
+			t.Fatalf("round %d: attempts = %+v, want the new owner's result and no stale output", i, as)
+		}
+	}
+}

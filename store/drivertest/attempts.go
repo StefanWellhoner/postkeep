@@ -12,7 +12,7 @@ func testJobAttemptMetadata(t *testing.T, s store.Store) {
 	t.Run("absent HTTP stays nil", func(t *testing.T) {
 		enqueue(t, s, "generic")
 		j := claimOne(t, s, "generic", "w1", time.Minute)
-		must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID})).get(t)
+		must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{}))).get(t)
 		a := onlyAttempt(t, s, j.ID)
 		wantAttemptMeta(t, a, nil, nil, false, nil)
 	})
@@ -20,7 +20,7 @@ func testJobAttemptMetadata(t *testing.T, s store.Store) {
 	t.Run("output without HTTP status", func(t *testing.T) {
 		enqueue(t, s, "out-only")
 		j := claimOne(t, s, "out-only", "w1", time.Minute)
-		must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID, Output: []byte("ok")})).get(t)
+		must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{Output: []byte("ok")}))).get(t)
 		a := onlyAttempt(t, s, j.ID)
 		wantAttemptMeta(t, a, nil, []byte("ok"), false, ptr(int64(2)))
 	})
@@ -28,10 +28,7 @@ func testJobAttemptMetadata(t *testing.T, s store.Store) {
 	t.Run("HTTP 204 empty body", func(t *testing.T) {
 		enqueue(t, s, "empty")
 		j := claimOne(t, s, "empty", "w1", time.Minute)
-		must(s.CompleteJob(ctx(t), store.CompleteOpts{
-			JobID:       j.ID,
-			AttemptMeta: store.AttemptMeta{HTTPStatus: ptr(204), Output: []byte{}},
-		})).get(t)
+		must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{HTTPStatus: ptr(204), Output: []byte{}}))).get(t)
 		a := onlyAttempt(t, s, j.ID)
 		wantAttemptMeta(t, a, ptr(204), nil, false, ptr(int64(0)))
 	})
@@ -39,10 +36,7 @@ func testJobAttemptMetadata(t *testing.T, s store.Store) {
 	t.Run("HTTP status 0 stored as nil", func(t *testing.T) {
 		enqueue(t, s, "zero")
 		j := claimOne(t, s, "zero", "w1", time.Minute)
-		must(s.CompleteJob(ctx(t), store.CompleteOpts{
-			JobID:       j.ID,
-			AttemptMeta: store.AttemptMeta{HTTPStatus: ptr(0), Output: []byte("x")},
-		})).get(t)
+		must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{HTTPStatus: ptr(0), Output: []byte("x")}))).get(t)
 		a := onlyAttempt(t, s, j.ID)
 		wantAttemptMeta(t, a, nil, []byte("x"), false, ptr(int64(1)))
 	})
@@ -50,14 +44,10 @@ func testJobAttemptMetadata(t *testing.T, s store.Store) {
 	t.Run("failed attempt keeps output and status", func(t *testing.T) {
 		enqueue(t, s, "fail-out")
 		j := claimOne(t, s, "fail-out", "w1", time.Minute)
-		must(s.FailJob(ctx(t), store.FailOpts{
-			JobID: j.ID,
-			Error: "forward: unexpected status: status 503",
-			AttemptMeta: store.AttemptMeta{
-				Output:     []byte("unavailable"),
-				HTTPStatus: ptr(503),
-			},
-		})).get(t)
+		must(s.FailJob(ctx(t), heldFail(j, "forward: unexpected status: status 503", store.AttemptMeta{
+			Output:     []byte("unavailable"),
+			HTTPStatus: ptr(503),
+		}))).get(t)
 		a := onlyAttempt(t, s, j.ID)
 		if a.Error != "forward: unexpected status: status 503" {
 			t.Fatalf("error = %q", a.Error)
@@ -90,21 +80,14 @@ func testJobAttemptOutputCap(t *testing.T, s store.Store) {
 		t.Run("complete/"+tt.name, func(t *testing.T) {
 			enqueue(t, s, "cap-ok")
 			j := claimOne(t, s, "cap-ok", "w1", time.Minute)
-			must(s.CompleteJob(ctx(t), store.CompleteOpts{
-				JobID:       j.ID,
-				AttemptMeta: store.AttemptMeta{Output: tt.in, OutputTruncated: tt.already, HTTPStatus: ptr(200)},
-			})).get(t)
+			must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{Output: tt.in, OutputTruncated: tt.already, HTTPStatus: ptr(200)}))).get(t)
 			a := onlyAttempt(t, s, j.ID)
 			wantAttemptMeta(t, a, ptr(200), tt.in[:tt.wantLen], tt.wantTrunc, ptr(tt.wantOrig))
 		})
 		t.Run("fail/"+tt.name, func(t *testing.T) {
 			enqueue(t, s, "cap-fail")
 			j := claimOne(t, s, "cap-fail", "w1", time.Minute)
-			must(s.FailJob(ctx(t), store.FailOpts{
-				JobID:       j.ID,
-				Error:       "boom",
-				AttemptMeta: store.AttemptMeta{Output: tt.in, OutputTruncated: tt.already, HTTPStatus: ptr(500)},
-			})).get(t)
+			must(s.FailJob(ctx(t), heldFail(j, "boom", store.AttemptMeta{Output: tt.in, OutputTruncated: tt.already, HTTPStatus: ptr(500)}))).get(t)
 			a := onlyAttempt(t, s, j.ID)
 			if a.Error != "boom" {
 				t.Fatalf("error = %q", a.Error)
@@ -118,10 +101,7 @@ func testJobAttemptFinalizeRollback(t *testing.T, s store.Store) {
 	enqueue(t, s, "rb")
 	j := claimOne(t, s, "rb", "w1", time.Minute)
 	err := s.WithTx(ctx(t), func(tx store.Store) error {
-		if _, err := tx.CompleteJob(ctx(t), store.CompleteOpts{
-			JobID:       j.ID,
-			AttemptMeta: store.AttemptMeta{Output: []byte("secret"), HTTPStatus: ptr(200)},
-		}); err != nil {
+		if _, err := tx.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{Output: []byte("secret"), HTTPStatus: ptr(200)})); err != nil {
 			return err
 		}
 		return errRollback
@@ -134,14 +114,11 @@ func testJobAttemptFinalizeRollback(t *testing.T, s store.Store) {
 		t.Fatalf("rolled-back attempts = %+v", as)
 	}
 
-	must(s.CompleteJob(ctx(t), store.CompleteOpts{
-		JobID:       j.ID,
-		AttemptMeta: store.AttemptMeta{Output: []byte("ok"), HTTPStatus: ptr(201)},
-	})).get(t)
+	must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{Output: []byte("ok"), HTTPStatus: ptr(201)}))).get(t)
 	a := onlyAttempt(t, s, j.ID)
 	wantAttemptMeta(t, a, ptr(201), []byte("ok"), false, ptr(int64(2)))
 
-	_, err = s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID, Output: []byte("again")})
+	_, err = s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{Output: []byte("again")}))
 	wantErr(t, err, store.ErrConflict)
 	if as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t); len(as) != 1 {
 		t.Fatalf("double complete left %d attempts: %+v", len(as), as)

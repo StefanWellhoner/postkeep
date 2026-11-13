@@ -127,7 +127,7 @@ func TestAPIEventsShapeLimitAndRedaction(t *testing.T) {
 	}
 	// Fail the older job (first enqueued, claimed first) so the event has one failed + one pending.
 	_ = fail
-	if _, err := s.FailJob(ctx, store.FailOpts{JobID: claimed[0].ID, Error: "boom", MaxAttempt: true}); err != nil {
+	if _, err := s.FailJob(ctx, store.FailOpts{JobID: claimed[0].ID, WorkerID: claimed[0].LeaseOwner, Attempt: claimed[0].Attempt, Error: "boom", MaxAttempt: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -201,7 +201,7 @@ func TestAPIJobsDisplayStateAndLimit(t *testing.T) {
 		t.Fatalf("claim: %v %+v", err, claimed)
 	}
 	retryAt := now.Add(time.Minute)
-	retried, err := s.FailJob(ctx, store.FailOpts{JobID: claimed[0].ID, Error: "later", RetryAt: &retryAt})
+	retried, err := s.FailJob(ctx, store.FailOpts{JobID: claimed[0].ID, WorkerID: claimed[0].LeaseOwner, Attempt: claimed[0].Attempt, Error: "later", RetryAt: &retryAt})
 	if err != nil {
 		t.Fatal(err)
 	}

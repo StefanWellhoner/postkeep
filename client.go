@@ -72,7 +72,8 @@ type Options struct {
 	Workers int
 
 	// Lease is how long a claimed job is held before RescueExpired may hand
-	// it to another worker; handlers run with a context deadline of Lease.
+	// it to another worker. Handlers run with a context deadline just under
+	// Lease so finalization can land before the lease expires.
 	// Zero means DefaultLease.
 	Lease time.Duration
 
