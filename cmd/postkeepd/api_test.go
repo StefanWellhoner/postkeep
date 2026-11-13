@@ -72,6 +72,8 @@ func TestAPIRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/counts"},
 		{http.MethodPost, "/api/queues/default/pause"},
 		{http.MethodPost, "/api/queues/default/resume"},
+		{http.MethodPost, "/api/jobs/1/retry"},
+		{http.MethodPost, "/api/jobs/1/cancel"},
 	}
 	for _, p := range paths {
 		t.Run(p.method+" "+p.path+" unauthenticated", func(t *testing.T) {
@@ -483,6 +485,12 @@ func (s stubAPIError) PauseQueue(context.Context, string) (store.Queue, error) {
 func (s stubAPIError) ResumeQueue(context.Context, string) (store.Queue, error) {
 	return store.Queue{}, s.err
 }
+func (s stubAPIError) ManualRetryJob(context.Context, int64) (store.Job, error) {
+	return store.Job{}, s.err
+}
+func (s stubAPIError) CancelJob(context.Context, int64) (store.Job, error) {
+	return store.Job{}, s.err
+}
 
 func jsonRawField(t *testing.T, raw []byte, field string) (json.RawMessage, bool) {
 	t.Helper()
@@ -507,4 +515,180 @@ func jsonRawField(t *testing.T, raw []byte, field string) (json.RawMessage, bool
 
 func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)
+}
+
+func TestAPIJobRetryAndCancel(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	h := apiMux(s, nil, zerolog.Nop(), apiExtras{})
+
+	enqueue := func(queue string, maxAttempts int) store.Job {
+		t.Helper()
+		j, err := s.EnqueueJob(ctx, store.NewJob{Queue: queue, Kind: "send", Args: []byte(`{}`), MaxAttempts: maxAttempts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	fail := func(queue string, maxAttempts int) store.Job {
+		t.Helper()
+		_ = enqueue(queue, maxAttempts)
+		claimed, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: queue, WorkerID: "w", Lease: time.Minute, Limit: 1})
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("claim: %v %+v", err, claimed)
+		}
+		f, err := s.FailJob(ctx, store.FailOpts{
+			JobID: claimed[0].ID, WorkerID: claimed[0].LeaseOwner,
+			Attempt: claimed[0].Attempt, Error: "boom", MaxAttempt: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+
+	t.Run("csrf required", func(t *testing.T) {
+		j := fail("csrf-retry", 1)
+		for _, path := range []string{
+			"/api/jobs/" + itoa(j.ID) + "/retry",
+			"/api/jobs/" + itoa(j.ID) + "/cancel",
+		} {
+			rr := doAPI(h, http.MethodPost, path)
+			if rr.Code != http.StatusForbidden || decodeError(t, rr) != "forbidden" {
+				t.Fatalf("%s without CSRF: %d %s", path, rr.Code, rr.Body.Bytes())
+			}
+		}
+	})
+
+	t.Run("retry failed", func(t *testing.T) {
+		j := fail("retry-ok", 3)
+		rr := doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(j.ID)+"/retry")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("retry: %d %s", rr.Code, rr.Body.Bytes())
+		}
+		var got jobListItemJSON
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != j.ID || got.State != store.JobStatePending || got.DisplayState != store.DisplayStateAvailable {
+			t.Fatalf("retry body = %+v, want pending/available job %d", got, j.ID)
+		}
+		if got.Attempt != 1 || got.MaxAttempts != 4 {
+			t.Fatalf("budget = attempt %d max %d, want 1 and 4", got.Attempt, got.MaxAttempts)
+		}
+		if got.LastError != "" {
+			t.Fatalf("last_error = %q, want empty", got.LastError)
+		}
+	})
+
+	t.Run("retry ineligible and unknown", func(t *testing.T) {
+		pending := enqueue("retry-pending", 1)
+		rr := doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(pending.ID)+"/retry")
+		if rr.Code != http.StatusConflict || decodeError(t, rr) != "job cannot be retried" {
+			t.Fatalf("retry pending: %d %s", rr.Code, rr.Body.Bytes())
+		}
+
+		failed := fail("retry-twice", 1)
+		rr = doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(failed.ID)+"/retry")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("first retry: %d %s", rr.Code, rr.Body.Bytes())
+		}
+		rr = doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(failed.ID)+"/retry")
+		if rr.Code != http.StatusConflict || decodeError(t, rr) != "job cannot be retried" {
+			t.Fatalf("second retry: %d %s", rr.Code, rr.Body.Bytes())
+		}
+
+		rr = doAPICSRF(h, http.MethodPost, "/api/jobs/424242/retry")
+		if rr.Code != http.StatusNotFound || decodeError(t, rr) != "job not found" {
+			t.Fatalf("retry missing: %d %s", rr.Code, rr.Body.Bytes())
+		}
+	})
+
+	t.Run("cancel pending and running", func(t *testing.T) {
+		pending := enqueue("cancel-pending", 1)
+		rr := doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(pending.ID)+"/cancel")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("cancel pending: %d %s", rr.Code, rr.Body.Bytes())
+		}
+		var got jobListItemJSON
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.State != store.JobStateCancelled || got.DisplayState != store.DisplayStateCancelled {
+			t.Fatalf("cancel body = %+v", got)
+		}
+
+		running := enqueue("cancel-running", 1)
+		claimed, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: "cancel-running", WorkerID: "w", Lease: time.Minute, Limit: 1})
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("claim: %v %+v", err, claimed)
+		}
+		rr = doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(running.ID)+"/cancel")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("cancel running: %d %s", rr.Code, rr.Body.Bytes())
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.State != store.JobStateCancelled {
+			t.Fatalf("cancel running body = %+v", got)
+		}
+	})
+
+	t.Run("cancel ineligible and unknown", func(t *testing.T) {
+		failed := fail("cancel-failed", 1)
+		rr := doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(failed.ID)+"/cancel")
+		if rr.Code != http.StatusConflict || decodeError(t, rr) != "job cannot be cancelled" {
+			t.Fatalf("cancel failed: %d %s", rr.Code, rr.Body.Bytes())
+		}
+
+		pending := enqueue("cancel-twice", 1)
+		rr = doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(pending.ID)+"/cancel")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("first cancel: %d %s", rr.Code, rr.Body.Bytes())
+		}
+		rr = doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(pending.ID)+"/cancel")
+		if rr.Code != http.StatusConflict || decodeError(t, rr) != "job cannot be cancelled" {
+			t.Fatalf("second cancel: %d %s", rr.Code, rr.Body.Bytes())
+		}
+
+		rr = doAPICSRF(h, http.MethodPost, "/api/jobs/424242/cancel")
+		if rr.Code != http.StatusNotFound || decodeError(t, rr) != "job not found" {
+			t.Fatalf("cancel missing: %d %s", rr.Code, rr.Body.Bytes())
+		}
+	})
+
+	t.Run("invalid id", func(t *testing.T) {
+		for _, path := range []string{
+			"/api/jobs/0/retry", "/api/jobs/-1/retry", "/api/jobs/abc/retry",
+			"/api/jobs/01/retry", "/api/jobs/+1/retry",
+			"/api/jobs/0/cancel", "/api/jobs/abc/cancel",
+		} {
+			rr := doAPICSRF(h, http.MethodPost, path)
+			if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid job id" {
+				t.Fatalf("%s: %d %s", path, rr.Code, rr.Body.Bytes())
+			}
+		}
+	})
+
+	t.Run("concurrent retries one 409", func(t *testing.T) {
+		j := fail("retry-race", 1)
+		type outcome struct {
+			code int
+			body string
+		}
+		out := make(chan outcome, 2)
+		for range 2 {
+			go func() {
+				rr := doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(j.ID)+"/retry")
+				out <- outcome{code: rr.Code, body: rr.Body.String()}
+			}()
+		}
+		a, b := <-out, <-out
+		codes := []int{a.code, b.code}
+		slices.Sort(codes)
+		if codes[0] != http.StatusOK || codes[1] != http.StatusConflict {
+			t.Fatalf("concurrent retry statuses = %v (%q, %q), want 200 and 409", codes, a.body, b.body)
+		}
+	})
 }

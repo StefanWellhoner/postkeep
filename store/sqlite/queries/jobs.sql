@@ -77,6 +77,22 @@ SET state            = 'cancelled',
 WHERE id = sqlc.arg(id) AND state IN ('pending', 'running')
 RETURNING *;
 
+-- name: ManualRetryJob :one
+-- Re-queues a failed job for immediate claim with a fresh attempt budget.
+-- attempt is left unchanged so job_attempts.number stays unique; the new
+-- ceiling is attempt + max_attempts (SQLite evaluates the right-hand side
+-- from the row's current values). This is not the worker's RetryJob path.
+UPDATE jobs
+SET state            = 'pending',
+    scheduled_at     = sqlc.arg(now),
+    last_error       = '',
+    lease_owner      = '',
+    lease_expires_at = NULL,
+    max_attempts     = attempt + max_attempts,
+    updated_at       = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND state = 'failed'
+RETURNING *;
+
 -- name: ListExpiredLeases :many
 SELECT * FROM jobs
 WHERE state = 'running' AND lease_expires_at <= CAST(sqlc.arg(now) AS INTEGER)

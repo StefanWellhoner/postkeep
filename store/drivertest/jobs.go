@@ -2,6 +2,7 @@ package drivertest
 
 import (
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,8 @@ var jobCases = []testCase{
 	{"FailRetryThenFail", testJobFailRetry},
 	{"FailTerminal", testJobFailTerminal},
 	{"Cancel", testJobCancel},
+	{"ManualRetry", testJobManualRetry},
+	{"ManualRetryAndCancelRace", testJobManualRetryAndCancelRace},
 	{"FinishRequiresRunning", testJobFinishRequiresRunning},
 	{"ListFiltersAndCursor", testJobListCursor},
 	{"ListByEventOldestFirst", testJobListByEvent},
@@ -208,6 +211,213 @@ func testJobCancel(t *testing.T, s store.Store) {
 	t.Run("missing", func(t *testing.T) {
 		_, err := s.CancelJob(ctx(t), 424242)
 		wantErr(t, err, store.ErrNotFound)
+	})
+	t.Run("failed", func(t *testing.T) {
+		enqueue(t, s, "cancel-failed")
+		j := claimOne(t, s, "cancel-failed", "w1", time.Minute)
+		must(s.FailJob(ctx(t), heldFail(j, "fatal", store.AttemptMeta{}))).get(t)
+		_, err := s.CancelJob(ctx(t), j.ID)
+		wantErr(t, err, store.ErrConflict)
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		j := enqueue(t, s, "cancel-again")
+		must(s.CancelJob(ctx(t), j.ID)).get(t)
+		_, err := s.CancelJob(ctx(t), j.ID)
+		wantErr(t, err, store.ErrConflict)
+	})
+}
+
+func testJobManualRetry(t *testing.T, s store.Store) {
+	t.Run("failed early keeps attempts and raises max", func(t *testing.T) {
+		// enqueue uses MaxAttempts 3; a terminal fail on attempt 1 is early.
+		enqueue(t, s, "retry-early")
+		j := claimOne(t, s, "retry-early", "w1", time.Minute)
+		failed := must(s.FailJob(ctx(t), heldFail(j, "fatal", store.AttemptMeta{}))).get(t)
+		wantState(t, failed, store.JobStateFailed)
+		beforeAttempts := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
+		if len(beforeAttempts) != 1 || beforeAttempts[0].Number != 1 {
+			t.Fatalf("attempts before retry = %+v, want one numbered 1", beforeAttempts)
+		}
+
+		got := must(s.ManualRetryJob(ctx(t), j.ID)).get(t)
+		wantState(t, got, store.JobStatePending)
+		if got.Attempt != 1 {
+			t.Fatalf("attempt = %d, want 1 (counter must keep increasing)", got.Attempt)
+		}
+		if got.MaxAttempts != 1+3 {
+			t.Fatalf("max_attempts = %d, want attempt+original max = 4", got.MaxAttempts)
+		}
+		if got.LastError != "" || got.LeaseOwner != "" || got.LeaseExpiresAt != nil {
+			t.Fatalf("retried job still has error or lease: %+v", got)
+		}
+		if got.ScheduledAt.After(time.Now().Add(time.Second)) {
+			t.Fatalf("ScheduledAt = %v, want ~now", got.ScheduledAt)
+		}
+		afterAttempts := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
+		if len(afterAttempts) != 1 || afterAttempts[0].Number != 1 || afterAttempts[0].Error != "fatal" {
+			t.Fatalf("attempts after retry = %+v, want the original row kept", afterAttempts)
+		}
+
+		j2 := claimOne(t, s, "retry-early", "w2", time.Minute)
+		if j2.ID != j.ID || j2.Attempt != 2 {
+			t.Fatalf("reclaimed job = %+v, want id %d attempt 2", j2, j.ID)
+		}
+		must(s.CompleteJob(ctx(t), heldComplete(j2, store.AttemptMeta{}))).get(t)
+		as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
+		if len(as) != 2 || as[0].Number != 1 || as[1].Number != 2 {
+			t.Fatalf("attempts after reclaim = %+v, want numbers 1 then 2", as)
+		}
+	})
+
+	t.Run("exhausted then second retry raises by current max", func(t *testing.T) {
+		j := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "retry-exhaust", Kind: "deliver", Args: []byte(`{}`), MaxAttempts: 2})).get(t)
+		c1 := claimOne(t, s, "retry-exhaust", "w1", time.Minute)
+		due := time.Now().Add(-time.Second)
+		must(s.FailJob(ctx(t), failRetry(c1, "e1", due))).get(t)
+		c2 := claimOne(t, s, "retry-exhaust", "w2", time.Minute)
+		failed := must(s.FailJob(ctx(t), failMax(c2, "e2", due))).get(t)
+		if failed.Attempt != 2 || failed.MaxAttempts != 2 {
+			t.Fatalf("exhausted job = %+v, want attempt 2 max 2", failed)
+		}
+
+		got := must(s.ManualRetryJob(ctx(t), j.ID)).get(t)
+		if got.Attempt != 2 || got.MaxAttempts != 4 {
+			t.Fatalf("first manual retry = %+v, want attempt 2 max 4", got)
+		}
+
+		// Burn the new budget so a second manual retry sees attempt == max.
+		for wantAttempt := 3; wantAttempt <= 4; wantAttempt++ {
+			c := claimOne(t, s, "retry-exhaust", "w-ex", time.Minute)
+			if c.Attempt != wantAttempt {
+				t.Fatalf("claim attempt = %d, want %d", c.Attempt, wantAttempt)
+			}
+			if wantAttempt < 4 {
+				must(s.FailJob(ctx(t), failRetry(c, "again", due))).get(t)
+			} else {
+				must(s.FailJob(ctx(t), failMax(c, "again", due))).get(t)
+			}
+		}
+		again := must(s.ManualRetryJob(ctx(t), j.ID)).get(t)
+		if again.Attempt != 4 || again.MaxAttempts != 8 {
+			t.Fatalf("second manual retry = %+v, want attempt 4 max 8 (current max added again)", again)
+		}
+		as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
+		if len(as) != 4 || as[0].Number != 1 || as[3].Number != 4 {
+			t.Fatalf("attempts = %+v, want four rows numbered 1..4", as)
+		}
+	})
+
+	t.Run("missing", func(t *testing.T) {
+		_, err := s.ManualRetryJob(ctx(t), 424242)
+		wantErr(t, err, store.ErrNotFound)
+	})
+
+	states := []struct {
+		name  string
+		setup func() int64
+	}{
+		{"pending", func() int64 { return enqueue(t, s, "retry-pending").ID }},
+		{"running", func() int64 {
+			enqueue(t, s, "retry-running")
+			return claimOne(t, s, "retry-running", "w1", time.Minute).ID
+		}},
+		{"completed", func() int64 {
+			enqueue(t, s, "retry-completed")
+			j := claimOne(t, s, "retry-completed", "w1", time.Minute)
+			return must(s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{}))).get(t).ID
+		}},
+		{"cancelled", func() int64 {
+			j := enqueue(t, s, "retry-cancelled")
+			return must(s.CancelJob(ctx(t), j.ID)).get(t).ID
+		}},
+	}
+	for _, tt := range states {
+		t.Run(tt.name, func(t *testing.T) {
+			id := tt.setup()
+			_, err := s.ManualRetryJob(ctx(t), id)
+			wantErr(t, err, store.ErrConflict)
+		})
+	}
+}
+
+// testJobManualRetryAndCancelRace covers a concurrent state change so the
+// conditional UPDATE matches no row and returns ErrConflict (the 409 path).
+func testJobManualRetryAndCancelRace(t *testing.T, s store.Store) {
+	t.Run("two manual retries", func(t *testing.T) {
+		enqueue(t, s, "retry-race")
+		j := claimOne(t, s, "retry-race", "w1", time.Minute)
+		must(s.FailJob(ctx(t), heldFail(j, "fatal", store.AttemptMeta{}))).get(t)
+
+		errc := make(chan error, 2)
+		var ok []store.Job
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		wg.Add(2)
+		for range 2 {
+			go func() {
+				defer wg.Done()
+				got, err := s.ManualRetryJob(ctx(t), j.ID)
+				if err != nil {
+					errc <- err
+					return
+				}
+				mu.Lock()
+				ok = append(ok, got)
+				mu.Unlock()
+			}()
+		}
+		wg.Wait()
+		close(errc)
+		if len(ok) != 1 {
+			t.Fatalf("successes = %d, want 1 (jobs=%+v)", len(ok), ok)
+		}
+		var conflicts int
+		for err := range errc {
+			wantErr(t, err, store.ErrConflict)
+			conflicts++
+		}
+		if conflicts != 1 {
+			t.Fatalf("conflicts = %d, want 1", conflicts)
+		}
+		wantState(t, must(s.GetJob(ctx(t), j.ID)).get(t), store.JobStatePending)
+	})
+
+	t.Run("cancel versus complete", func(t *testing.T) {
+		enqueue(t, s, "cancel-race")
+		j := claimOne(t, s, "cancel-race", "w1", time.Minute)
+
+		type result struct {
+			name string
+			job  store.Job
+			err  error
+		}
+		out := make(chan result, 2)
+		go func() {
+			got, err := s.CancelJob(ctx(t), j.ID)
+			out <- result{name: "cancel", job: got, err: err}
+		}()
+		go func() {
+			got, err := s.CompleteJob(ctx(t), heldComplete(j, store.AttemptMeta{}))
+			out <- result{name: "complete", job: got, err: err}
+		}()
+		a, b := <-out, <-out
+		wins, loses := a, b
+		if a.err != nil {
+			wins, loses = b, a
+		}
+		if wins.err != nil || loses.err == nil {
+			t.Fatalf("want exactly one winner, got %+v and %+v", a, b)
+		}
+		wantErr(t, loses.err, store.ErrConflict)
+		got := must(s.GetJob(ctx(t), j.ID)).get(t)
+		switch wins.name {
+		case "cancel":
+			wantState(t, got, store.JobStateCancelled)
+		case "complete":
+			wantState(t, got, store.JobStateCompleted)
+		default:
+			t.Fatalf("unexpected winner %q", wins.name)
+		}
 	})
 }
 

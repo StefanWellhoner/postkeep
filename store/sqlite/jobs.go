@@ -302,7 +302,10 @@ func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, 
 }
 
 // CancelJob implements store.JobStore. Only pending or running jobs can be
-// cancelled; finished jobs yield ErrConflict.
+// cancelled; finished jobs yield ErrConflict. The state change is a single
+// conditional UPDATE ... WHERE state IN ('pending', 'running'); a concurrent
+// transition that leaves the job ineligible matches no row and becomes
+// ErrConflict (or ErrNotFound if the job is gone).
 func (s *session) CancelJob(ctx context.Context, id int64) (store.Job, error) {
 	now := s.now()
 	var out store.Job
@@ -315,6 +318,28 @@ func (s *session) CancelJob(ctx context.Context, id int64) (store.Job, error) {
 			return mapErr(fmt.Sprintf("cancel job %d", id), err)
 		}
 		out = toJob(r)
+		return nil
+	})
+	return out, err
+}
+
+// ManualRetryJob implements store.JobStore. Only failed jobs can be retried;
+// any other state yields ErrConflict. The state change is a single
+// conditional UPDATE ... WHERE state = 'failed'. Claim loops are woken so
+// the job can be picked up immediately.
+func (s *session) ManualRetryJob(ctx context.Context, id int64) (store.Job, error) {
+	now := s.now()
+	var out store.Job
+	err := s.write(ctx, func(q *Queries, wake *bool) error {
+		r, err := q.ManualRetryJob(ctx, ManualRetryJobParams{Now: toNanos(now), ID: id})
+		if errors.Is(err, sql.ErrNoRows) {
+			return notHeld(ctx, q, "manual retry job", id)
+		}
+		if err != nil {
+			return mapErr(fmt.Sprintf("manual retry job %d", id), err)
+		}
+		out = toJob(r)
+		*wake = true
 		return nil
 	})
 	return out, err

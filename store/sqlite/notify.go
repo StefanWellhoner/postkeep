@@ -47,8 +47,8 @@ func (n *notifier) wait(ctx context.Context) error {
 
 // Notify wakes every goroutine blocked in Wait on this DB. Inside WithTx the
 // wake is deferred until the transaction commits (and dropped on rollback).
-// EnqueueJob, ResumeQueue, RescueExpired, and FailJob-with-retry notify
-// automatically. Wake-ups are in-process only.
+// EnqueueJob, ResumeQueue, RescueExpired, FailJob-with-retry, and
+// ManualRetryJob notify automatically. Wake-ups are in-process only.
 func (s *session) Notify(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err

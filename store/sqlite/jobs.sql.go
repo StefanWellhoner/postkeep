@@ -765,6 +765,51 @@ func (q *Queries) ListJobsByEvent(ctx context.Context, arg ListJobsByEventParams
 	return items, nil
 }
 
+const manualRetryJob = `-- name: ManualRetryJob :one
+UPDATE jobs
+SET state            = 'pending',
+    scheduled_at     = ?1,
+    last_error       = '',
+    lease_owner      = '',
+    lease_expires_at = NULL,
+    max_attempts     = attempt + max_attempts,
+    updated_at       = ?1
+WHERE id = ?2 AND state = 'failed'
+RETURNING id, queue, kind, args, state, event_id, attempt, max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at
+`
+
+type ManualRetryJobParams struct {
+	Now int64
+	ID  int64
+}
+
+// Re-queues a failed job for immediate claim with a fresh attempt budget.
+// attempt is left unchanged so job_attempts.number stays unique; the new
+// ceiling is attempt + max_attempts (SQLite evaluates the right-hand side
+// from the row's current values). This is not the worker's RetryJob path.
+func (q *Queries) ManualRetryJob(ctx context.Context, arg ManualRetryJobParams) (Job, error) {
+	row := q.db.QueryRowContext(ctx, manualRetryJob, arg.Now, arg.ID)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.Queue,
+		&i.Kind,
+		&i.Args,
+		&i.State,
+		&i.EventID,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.ScheduledAt,
+		&i.LeaseOwner,
+		&i.LeaseExpiresAt,
+		&i.AttemptedAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const retryJob = `-- name: RetryJob :one
 UPDATE jobs
 SET state            = 'pending',

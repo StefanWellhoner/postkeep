@@ -859,6 +859,29 @@ func TestNotifyWait(t *testing.T) {
 		_, err := db.ResumeQueue(ctx, "n")
 		return err
 	})
+	var retryWakeN atomic.Int64
+	wakeOn("ManualRetryJob", func() error {
+		q := fmt.Sprintf("n-retry-%d", retryWakeN.Add(1))
+		j, err := db.EnqueueJob(ctx, store.NewJob{Queue: q, Kind: "k"})
+		if err != nil {
+			return err
+		}
+		claimed, err := db.ClaimJobs(ctx, store.ClaimOpts{Queue: q, WorkerID: "n-retry", Lease: time.Minute, Limit: 1})
+		if err != nil {
+			return err
+		}
+		if len(claimed) != 1 || claimed[0].ID != j.ID {
+			return fmt.Errorf("claim for ManualRetryJob wake: got %+v, want job %d", claimed, j.ID)
+		}
+		if _, err := db.FailJob(ctx, store.FailOpts{
+			JobID: claimed[0].ID, WorkerID: claimed[0].LeaseOwner,
+			Attempt: claimed[0].Attempt, Error: "boom", MaxAttempt: true,
+		}); err != nil {
+			return err
+		}
+		_, err = db.ManualRetryJob(ctx, j.ID)
+		return err
+	})
 	wakeOn("WithTx Notify after commit", func() error {
 		return db.WithTx(ctx, func(tx store.Store) error { return tx.Notify(ctx) })
 	})
