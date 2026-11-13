@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
@@ -210,6 +212,66 @@ func headerMAC(secret, tRaw string, body []byte) string {
 	m.Write([]byte("."))
 	m.Write(body)
 	return hex.EncodeToString(m.Sum(nil))
+}
+
+func TestSignatureRejectionLogged(t *testing.T) {
+	var buf bytes.Buffer
+	now := time.Unix(1_700_000_000, 0)
+	body := []byte(`{"order":1}`)
+	secret := "s3cret"
+	cfg := webhook.Config{
+		Endpoints:          []webhook.Endpoint{{Name: "signed", Secret: secret}},
+		Now:                func() time.Time { return now },
+		SignatureTolerance: 5 * time.Minute,
+		Logger:             zerolog.New(&buf).Level(zerolog.DebugLevel),
+	}
+	e := setup(t, 0, cfg)
+	good := headerMAC(secret, strconv.FormatInt(now.Unix(), 10), body)
+	tests := []struct {
+		name   string
+		header string
+		reason string
+	}{
+		{name: "malformed", header: "not-a-signature", reason: "malformed"},
+		{name: "out of window", header: signAt(secret, now.Add(-10*time.Minute), body), reason: "out of window"},
+		{name: "MAC mismatch", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + good, reason: "MAC mismatch"},
+	}
+	// The MAC-mismatch case signs the same t against a different body
+	// so the header is well-formed and in-window, but the MAC is wrong.
+	tests[2].header = "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + headerMAC(secret, strconv.FormatInt(now.Unix(), 10), []byte(`{"order":2}`))
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf.Reset()
+			h := map[string]string{}
+			if tt.header != "" {
+				h[webhook.SignatureHeader] = tt.header
+			}
+			resp := post(t, e.srv.URL+"/in/signed", body, h)
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("status = %d", resp.StatusCode)
+			}
+			gotBody, _ := io.ReadAll(resp.Body)
+			if string(gotBody) != "invalid signature\n" {
+				t.Fatalf("body = %q, want uniform 401", gotBody)
+			}
+			logs := buf.String()
+			if !strings.Contains(logs, `"reason":"`+tt.reason+`"`) {
+				t.Fatalf("log %q missing reason %q", logs, tt.reason)
+			}
+			if !strings.Contains(logs, `"endpoint":"signed"`) {
+				t.Fatalf("log %q missing endpoint", logs)
+			}
+			if !strings.Contains(logs, "webhook signature rejected") {
+				t.Fatalf("log %q missing message", logs)
+			}
+			for _, leak := range []string{secret, good, string(body), `{"order":2}`} {
+				if leak != "" && strings.Contains(logs, leak) {
+					t.Fatalf("log %q leaked %q", logs, leak)
+				}
+			}
+		})
+	}
 }
 
 func TestOpenEndpointNoDedupe(t *testing.T) {

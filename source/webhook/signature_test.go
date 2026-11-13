@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,6 +21,10 @@ func headerMAC(secret, tRaw string, body []byte) string {
 func TestParseSignature(t *testing.T) {
 	mac := headerMAC("s", "1700000000", []byte("body"))
 	mac2 := headerMAC("other", "1700000000", []byte("body"))
+	eightV1 := "t=1700000000" + strings.Repeat(",v1=aa", 8)
+	nineV1 := "t=1700000000" + strings.Repeat(",v1=aa", 9)
+	// 8 valid v1 values plus one invalid still trips the cap.
+	eightValidOneBad := "t=1700000000" + strings.Repeat(",v1=aa", 8) + ",v1=zz"
 	tests := []struct {
 		name    string
 		header  string
@@ -47,6 +52,14 @@ func TestParseSignature(t *testing.T) {
 		{name: "empty v1 only", header: "t=1700000000,v1=", wantOK: false},
 		{name: "bare token", header: "t=1700000000,v1=" + mac + ",nope", wantOK: false},
 		{name: "only unknown keys", header: "v0=ab", wantOK: false},
+		{name: "leading plus t", header: "t=+1700000000,v1=" + mac, wantOK: false},
+		{name: "leading minus t", header: "t=-1,v1=" + mac, wantOK: false},
+		{name: "int64 overflow t", header: "t=9223372036854775808,v1=" + mac, wantOK: false},
+		{name: "int64 underflow t", header: "t=-9223372036854775809,v1=" + mac, wantOK: false},
+		{name: "max int64 t", header: "t=9223372036854775807,v1=aa", wantOK: true, wantT: 9223372036854775807, wantRaw: "9223372036854775807", wantN: 1},
+		{name: "eight v1", header: eightV1, wantOK: true, wantT: 1700000000, wantRaw: "1700000000", wantN: 8},
+		{name: "nine v1", header: nineV1, wantOK: false},
+		{name: "eight valid v1 plus one invalid", header: eightValidOneBad, wantOK: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,6 +95,50 @@ func TestWithinTolerance(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := withinTolerance(now, tt.t, tol); got != tt.want {
 				t.Fatalf("withinTolerance(%d) = %v, want %v", tt.t, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWithinToleranceFractionalNow(t *testing.T) {
+	// A fractional now must not shrink the inclusive 5-minute edge.
+	now := time.Unix(1_700_000_000, 250_000_000)
+	tol := 5 * time.Minute
+	tests := []struct {
+		name string
+		t    int64
+		want bool
+	}{
+		{name: "now second", t: now.Unix(), want: true},
+		{name: "boundary past", t: now.Unix() - 300, want: true},
+		{name: "boundary future", t: now.Unix() + 300, want: true},
+		{name: "just over past", t: now.Unix() - 301, want: false},
+		{name: "just over future", t: now.Unix() + 301, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := withinTolerance(now, tt.t, tol); got != tt.want {
+				t.Fatalf("withinTolerance(now=%s, t=%d) = %v, want %v", now, tt.t, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewDefaultSignatureTolerance(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		tol  time.Duration
+	}{
+		{name: "zero", tol: 0},
+		{name: "negative", tol: -time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := New(Config{SignatureTolerance: tt.tol})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.tolerance != DefaultSignatureTolerance {
+				t.Fatalf("tolerance = %s, want %s", s.tolerance, DefaultSignatureTolerance)
 			}
 		})
 	}
@@ -141,6 +198,10 @@ func FuzzParseSignature(f *testing.F) {
 		"t = 1 , v1 = aa",
 		"nope",
 		"t=1,v1=abc",
+		"t=+1700000000,v1=aa",
+		"t=-1,v1=aa",
+		"t=9223372036854775808,v1=aa",
+		"t=1700000000" + strings.Repeat(",v1=aa", 9),
 	} {
 		f.Add(seed)
 	}
@@ -151,6 +212,14 @@ func FuzzParseSignature(f *testing.F) {
 		}
 		if p.tRaw == "" || len(p.v1) == 0 {
 			t.Fatalf("ok but missing fields: %+v", p)
+		}
+		if len(p.v1) > maxSignatureV1 {
+			t.Fatalf("accepted %d v1 values, cap is %d", len(p.v1), maxSignatureV1)
+		}
+		for _, c := range p.tRaw {
+			if c < '0' || c > '9' {
+				t.Fatalf("tRaw %q is not digits only", p.tRaw)
+			}
 		}
 		n, err := strconv.ParseInt(p.tRaw, 10, 64)
 		if err != nil || n != p.t {

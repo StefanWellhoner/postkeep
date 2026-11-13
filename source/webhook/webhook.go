@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
@@ -44,6 +46,9 @@ const (
 	DefaultBodyTimeout = 10 * time.Second
 	// DefaultRetryAfter is sent with 503 when the ingest semaphore is full.
 	DefaultRetryAfter = 5 * time.Second
+	// maxSignatureV1 caps how many v1 values parseSignature will accept.
+	// More than this makes the header malformed.
+	maxSignatureV1 = 8
 	// MethodKey and PathKey are the reserved header keys for the request
 	// method and path in the stored event.
 	MethodKey = ":method"
@@ -93,6 +98,11 @@ type Config struct {
 	// Now, if set, is used instead of time.Now when checking the
 	// signature timestamp window. Tests inject a clock here.
 	Now func() time.Time
+	// Logger receives debug logs for signature rejections. The zero
+	// value logs nothing. Rejection reasons are "malformed",
+	// "out of window", or "MAC mismatch". The secret, MAC and body
+	// are never logged.
+	Logger zerolog.Logger
 }
 
 // Source is the webhook input. It implements source.Source.
@@ -103,6 +113,7 @@ type Source struct {
 	bodyTimeout time.Duration
 	tolerance   time.Duration
 	now         func() time.Time
+	log         zerolog.Logger
 	retryAfter  string
 	ingestSem   chan struct{}
 	endpoints   map[string]Endpoint
@@ -131,6 +142,7 @@ func New(cfg Config) (*Source, error) {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.log = cfg.Logger
 	n := cfg.MaxConcurrent
 	if n <= 0 {
 		n = DefaultMaxConcurrent
@@ -214,8 +226,12 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 	var parsed parsedSignature
 	if ep.Secret != "" {
 		p, ok := parseSignature(r.Header.Get(SignatureHeader))
-		if !ok || !withinTolerance(s.now(), p.t, s.tolerance) {
-			http.Error(w, "invalid signature", http.StatusUnauthorized)
+		if !ok {
+			s.rejectSignature(w, ep.Name, rejectReasonMalformed)
+			return
+		}
+		if !withinTolerance(s.now(), p.t, s.tolerance) {
+			s.rejectSignature(w, ep.Name, rejectReasonOutOfWindow)
 			return
 		}
 		parsed = p
@@ -246,7 +262,7 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 		return
 	}
 	if ep.Secret != "" && !validSignature(ep.Secret, body, parsed) {
-		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		s.rejectSignature(w, ep.Name, rejectReasonMACMismatch)
 		return
 	}
 
@@ -301,11 +317,13 @@ type parsedSignature struct {
 // parseSignature reads a Postkeep-Signature header of the form
 // t=<unix>,v1=<hex>[,v1=<hex>][,<unknown>=...]. Unknown keys are ignored
 // so later versions can add fields. Multiple t values, a missing or
-// unparsable t, or no valid v1 make the header invalid. Invalid v1
-// values are skipped.
+// unparsable t (t must be digits only: no leading '+' or '-'), more
+// than maxSignatureV1 v1 values, or no valid v1 make the header
+// invalid. Invalid v1 values are skipped but still count toward the cap.
 func parseSignature(header string) (parsedSignature, bool) {
 	var out parsedSignature
 	var haveT bool
+	var v1Count int
 	for _, part := range strings.Split(header, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -322,14 +340,18 @@ func parseSignature(header string) (parsedSignature, bool) {
 			if haveT {
 				return parsedSignature{}, false
 			}
-			n, err := strconv.ParseInt(val, 10, 64)
-			if err != nil {
+			n, ok := parseUnixSeconds(val)
+			if !ok {
 				return parsedSignature{}, false
 			}
 			haveT = true
 			out.t = n
 			out.tRaw = val
 		case "v1":
+			v1Count++
+			if v1Count > maxSignatureV1 {
+				return parsedSignature{}, false
+			}
 			sig, err := hex.DecodeString(val)
 			if err != nil || len(sig) == 0 {
 				continue
@@ -343,12 +365,41 @@ func parseSignature(header string) (parsedSignature, bool) {
 	return out, true
 }
 
+// parseUnixSeconds parses t as a base-10 int64 of digits only.
+// A leading '+', a leading '-', a float, or an overflow is rejected.
+func parseUnixSeconds(val string) (int64, bool) {
+	if val == "" {
+		return 0, false
+	}
+	for i := 0; i < len(val); i++ {
+		if val[i] < '0' || val[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(val, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
 func withinTolerance(now time.Time, unix int64, tol time.Duration) bool {
-	d := now.Sub(time.Unix(unix, 0))
+	d := now.Unix() - unix
 	if d < 0 {
 		d = -d
 	}
-	return d <= tol
+	return d <= int64(tol/time.Second)
+}
+
+const (
+	rejectReasonMalformed   = "malformed"
+	rejectReasonOutOfWindow = "out of window"
+	rejectReasonMACMismatch = "MAC mismatch"
+)
+
+func (s *Source) rejectSignature(w http.ResponseWriter, endpoint, reason string) {
+	s.log.Debug().Str("endpoint", endpoint).Str("reason", reason).Msg("webhook signature rejected")
+	http.Error(w, "invalid signature", http.StatusUnauthorized)
 }
 
 func validSignature(secret string, body []byte, p parsedSignature) bool {
