@@ -99,9 +99,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	if len(cfg.Routing.Rules) == 0 {
 		log.Info().Msg("no routing rules configured; events are stored, no jobs enqueued")
 	}
-	wc := cfg.webhookConfig()
-	wc.Logger = log
-	wh, err := webhook.New(wc)
+	wcfg := cfg.webhookConfig()
+	wcfg.Logger = log
+	wh, err := webhook.New(wcfg)
 	if err != nil {
 		return err
 	}
