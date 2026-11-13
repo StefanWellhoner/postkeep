@@ -215,3 +215,24 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.list-page__id-link {
+  color: var(--color-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.list-page__id-link:hover {
+  text-decoration: underline;
+}
+
+.list-page__id-link:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.list-page__id-link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}

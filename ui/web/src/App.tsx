@@ -10,6 +10,7 @@ const OverviewPage = lazy(() => import("./pages/OverviewPage"));
 const EventsPage = lazy(() => import("./pages/EventsPage"));
 const JobsPage = lazy(() => import("./pages/JobsPage"));
 const QueuesPage = lazy(() => import("./pages/QueuesPage"));
+const EventDetailPage = lazy(() => import("./pages/EventDetailPage"));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
 function App() {
@@ -36,6 +37,7 @@ function App() {
           <Suspense fallback={null}>
             <Routes>
               <Route path="/" element={<OverviewPage />} />
+              <Route path="/events/:eventId" element={<EventDetailPage />} />
               <Route path="/events" element={<EventsPage />} />
               <Route path="/jobs" element={<JobsPage />} />
               <Route path="/queues" element={<QueuesPage />} />

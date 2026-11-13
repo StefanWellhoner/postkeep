@@ -15,6 +15,9 @@ describe("EventsPage", () => {
     expect(screen.getByText("/in/github")).toBeTruthy();
     expect(screen.getAllByText("POST").length).toBeGreaterThan(0);
     expect(screen.getByText("21")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "21" }).getAttribute("href")).toBe(
+      "/events/21",
+    );
     expect(screen.queryByText("evt_21")).toBeNull();
     expect(
       screen.getByText("8,912 events retained · kept 7 days"),

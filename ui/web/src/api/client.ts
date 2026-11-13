@@ -1,12 +1,14 @@
 import type { z } from "zod";
 import {
   countsSchema,
+  eventTimelineSchema,
   eventsListSchema,
   jobsListSchema,
   queueSchema,
   queuesListSchema,
   type Counts,
   type DisplayState,
+  type EventTimeline,
   type EventsList,
   type JobsList,
   type Queue,
@@ -175,4 +177,9 @@ export async function pauseQueue(name: string): Promise<Queue> {
 export async function resumeQueue(name: string): Promise<Queue> {
   const path = `/api/queues/${encodeURIComponent(name)}/resume`;
   return parse(queueSchema, await request(path, { method: "POST" }), path);
+}
+
+export async function fetchEventTimeline(id: number): Promise<EventTimeline> {
+  const path = `/api/events/${id}/timeline`;
+  return parse(eventTimelineSchema, await request(path), path);
 }
