@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The event list and timeline APIs redact `X-Hub-Signature` and `X-Hub-Signature-*` header values (case-insensitive), keeping a visible algorithm prefix (`sha256=****`). Existing `[redacted]` markers and stored events are unchanged (PK-88).
 - postkeepd passes `webhook.max_body_bytes` into `sqlite.OpenDB`, so the store body cap matches the webhook read limit. The store header cap stays on the 64 KiB default; there is no postkeepd config key for it (PK-79).
 - UI shell responses (`index.html`, `/theme.js`, favicons, and the SPA fallback) send `Cache-Control: private, no-cache` instead of bare `no-cache` (PK-86).
 - CSRF path matching is locked in with table tests for `//api/...`, `/foo/../api/...`, `/API/...`, a trailing slash, and `/api%2f...`. The web UI API client sets `X-Postkeep-Request` last on mutating requests so caller headers cannot overwrite it (PK-85).
