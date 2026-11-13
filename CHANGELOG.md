@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+
+- `CompleteOpts` and `FailOpts` now require `WorkerID` and `Attempt`. A finalize that no longer holds that lease, including a zero-value call that only passes `JobID`, returns `ErrConflict` and writes nothing (PK-77).
+
 ### Added
 
 - UI responses send `X-Content-Type-Options: nosniff` and a Content-Security-Policy that includes `frame-ancestors 'none'`. The theme boot script moved from an inline tag in `index.html` to `/theme.js` so the CSP can use `script-src 'self'` (PK-83).

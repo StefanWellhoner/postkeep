@@ -180,6 +180,14 @@ func testJobFinalizeRequiresLease(t *testing.T, s store.Store) {
 			_, err := s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, WorkerID: "w1", Attempt: j.Attempt + 1, Error: "stale-retry", RetryAt: &due})
 			return err
 		}},
+		{"complete zero opts", func() error {
+			_, err := s.CompleteJob(ctx(t), store.CompleteOpts{JobID: j.ID})
+			return err
+		}},
+		{"fail zero opts", func() error {
+			_, err := s.FailJob(ctx(t), store.FailOpts{JobID: j.ID, Error: "zero"})
+			return err
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

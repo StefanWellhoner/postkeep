@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
@@ -190,6 +191,21 @@ func handlerTimeout(lease time.Duration) time.Duration {
 	return lease - handlerLeaseMargin
 }
 
+// logFinalizeError logs a store error from CompleteJob or FailJob.
+// A stale finalize (ErrConflict) is expected after a reclaim and is
+// logged at warn; any other store error is logged at error.
+func logFinalizeError(log zerolog.Logger, serr, jobErr error, msg string) {
+	ev := log.Error()
+	if errors.Is(serr, store.ErrConflict) {
+		ev = log.Warn()
+		msg = "stale job finalization ignored"
+	}
+	if jobErr != nil {
+		ev = ev.AnErr("job_err", jobErr)
+	}
+	ev.Err(serr).Msg(msg)
+}
+
 // runJob executes one claimed job and records the outcome in the store.
 func (c *Client) runJob(ctx context.Context, j store.Job) {
 	log := c.log.With().Int64("job_id", j.ID).Str("kind", j.Kind).Str("queue", j.Queue).
@@ -225,7 +241,7 @@ func (c *Client) runJob(ctx context.Context, j store.Job) {
 	outcome := "completed"
 	if err == nil {
 		if _, serr := c.store.CompleteJob(sctx, store.CompleteOpts{JobID: j.ID, WorkerID: c.opts.WorkerID, Attempt: j.Attempt, AttemptMeta: meta}); serr != nil {
-			log.Error().Err(serr).Msg("record job completion failed")
+			logFinalizeError(log, serr, nil, "record job completion failed")
 			return
 		}
 		log.Debug().Dur("took", took).Msg("job completed")
@@ -240,7 +256,7 @@ func (c *Client) runJob(ctx context.Context, j store.Job) {
 			outcome = "retry"
 		}
 		if _, serr := c.store.FailJob(sctx, opts); serr != nil {
-			log.Error().Err(serr).AnErr("job_err", err).Msg("record job failure failed")
+			logFinalizeError(log, serr, err, "record job failure failed")
 			return
 		}
 		ev := log.Warn()
