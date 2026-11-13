@@ -12,10 +12,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
@@ -24,14 +27,20 @@ import (
 )
 
 type env struct {
-	db  *sqlite.DB
-	srv *httptest.Server
+	db      *sqlite.DB
+	srv     *httptest.Server
+	handler http.Handler
 }
 
 func setup(t *testing.T, storeMax int64, cfg webhook.Config) env {
 	t.Helper()
+	return setupStore(t, sqlite.Options{MaxBodyBytes: storeMax}, cfg)
+}
+
+func setupStore(t *testing.T, opts sqlite.Options, cfg webhook.Config) env {
+	t.Helper()
 	ctx := context.Background()
-	db, err := sqlite.OpenDB(ctx, filepath.Join(t.TempDir(), "pk.db"), sqlite.Options{MaxBodyBytes: storeMax})
+	db, err := sqlite.OpenDB(ctx, filepath.Join(t.TempDir(), "pk.db"), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,13 +55,20 @@ func setup(t *testing.T, storeMax int64, cfg webhook.Config) env {
 	}
 	srv := httptest.NewServer(src.Handler(c))
 	t.Cleanup(srv.Close)
-	return env{db: db, srv: srv}
+	return env{db: db, srv: srv, handler: src.Handler(c)}
+}
+
+func signAt(secret string, ts time.Time, body []byte) string {
+	t := strconv.FormatInt(ts.Unix(), 10)
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(t))
+	m.Write([]byte("."))
+	m.Write(body)
+	return "t=" + t + ",v1=" + hex.EncodeToString(m.Sum(nil))
 }
 
 func sign(secret string, body []byte) string {
-	m := hmac.New(sha256.New, []byte(secret))
-	m.Write(body)
-	return hex.EncodeToString(m.Sum(nil))
+	return signAt(secret, time.Now(), body)
 }
 
 func post(t *testing.T, url string, body []byte, hdr map[string]string) *http.Response {
@@ -138,6 +154,132 @@ func TestBadSignatureRejected(t *testing.T) {
 	}
 }
 
+func TestSignatureReplayWindow(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	body := []byte(`{"order":1}`)
+	cfg := webhook.Config{
+		Endpoints:          []webhook.Endpoint{{Name: "signed", Secret: "s3cret"}},
+		Now:                func() time.Time { return now },
+		SignatureTolerance: 5 * time.Minute,
+	}
+	e := setup(t, 0, cfg)
+	good := headerMAC("s3cret", strconv.FormatInt(now.Unix(), 10), body)
+	wrong := headerMAC("other", strconv.FormatInt(now.Unix(), 10), body)
+	tamperedBody := headerMAC("s3cret", strconv.FormatInt(now.Unix(), 10), []byte(`{"order":2}`))
+	oldT := now.Add(-10 * time.Minute).Unix()
+	futureT := now.Add(10 * time.Minute).Unix()
+	boundPast := now.Add(-5 * time.Minute).Unix()
+	boundFuture := now.Add(5 * time.Minute).Unix()
+	justOverPast := now.Add(-5*time.Minute - time.Second).Unix()
+	justOverFuture := now.Add(5*time.Minute + time.Second).Unix()
+	tests := []struct {
+		name   string
+		header string
+		body   []byte
+		want   int
+	}{
+		{name: "valid", header: signAt("s3cret", now, body), body: body, want: http.StatusAccepted},
+		{name: "wrong secret", header: signAt("other", now, body), body: body, want: http.StatusUnauthorized},
+		{name: "tampered body", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + tamperedBody, body: body, want: http.StatusUnauthorized},
+		{name: "tampered timestamp", header: "t=" + strconv.FormatInt(now.Add(-time.Minute).Unix(), 10) + ",v1=" + good, body: body, want: http.StatusUnauthorized},
+		{name: "missing header", header: "", body: body, want: http.StatusUnauthorized},
+		{name: "malformed", header: "not-a-signature", body: body, want: http.StatusUnauthorized},
+		{name: "legacy body-only", header: good, body: body, want: http.StatusUnauthorized},
+		{name: "missing t", header: "v1=" + good, body: body, want: http.StatusUnauthorized},
+		{name: "missing v1", header: "t=" + strconv.FormatInt(now.Unix(), 10), body: body, want: http.StatusUnauthorized},
+		{name: "too old", header: signAt("s3cret", time.Unix(oldT, 0), body), body: body, want: http.StatusUnauthorized},
+		{name: "too far in future", header: signAt("s3cret", time.Unix(futureT, 0), body), body: body, want: http.StatusUnauthorized},
+		{name: "boundary past", header: signAt("s3cret", time.Unix(boundPast, 0), body), body: body, want: http.StatusAccepted},
+		{name: "boundary future", header: signAt("s3cret", time.Unix(boundFuture, 0), body), body: body, want: http.StatusAccepted},
+		{name: "just over past", header: signAt("s3cret", time.Unix(justOverPast, 0), body), body: body, want: http.StatusUnauthorized},
+		{name: "just over future", header: signAt("s3cret", time.Unix(justOverFuture, 0), body), body: body, want: http.StatusUnauthorized},
+		{name: "multiple v1 one matches", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + wrong + ",v1=" + good, body: body, want: http.StatusAccepted},
+		{name: "multiple v1 none match", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + wrong + ",v1=" + tamperedBody, body: body, want: http.StatusUnauthorized},
+		{name: "unknown key ignored", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + good + ",v0=deadbeef", body: body, want: http.StatusAccepted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := map[string]string{}
+			if tt.header != "" {
+				h[webhook.SignatureHeader] = tt.header
+			}
+			resp := post(t, e.srv.URL+"/in/signed", tt.body, h)
+			if resp.StatusCode != tt.want {
+				b, _ := io.ReadAll(resp.Body)
+				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tt.want, b)
+			}
+		})
+	}
+}
+
+func headerMAC(secret, tRaw string, body []byte) string {
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(tRaw))
+	m.Write([]byte("."))
+	m.Write(body)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func TestSignatureRejectionLogged(t *testing.T) {
+	var buf bytes.Buffer
+	now := time.Unix(1_700_000_000, 0)
+	body := []byte(`{"order":1}`)
+	secret := "s3cret"
+	cfg := webhook.Config{
+		Endpoints:          []webhook.Endpoint{{Name: "signed", Secret: secret}},
+		Now:                func() time.Time { return now },
+		SignatureTolerance: 5 * time.Minute,
+		Logger:             zerolog.New(&buf).Level(zerolog.DebugLevel),
+	}
+	e := setup(t, 0, cfg)
+	good := headerMAC(secret, strconv.FormatInt(now.Unix(), 10), body)
+	tests := []struct {
+		name   string
+		header string
+		reason string
+	}{
+		{name: "malformed", header: "not-a-signature", reason: "malformed"},
+		{name: "out of window", header: signAt(secret, now.Add(-10*time.Minute), body), reason: "out of window"},
+		{name: "MAC mismatch", header: "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + good, reason: "MAC mismatch"},
+	}
+	// The MAC-mismatch case signs the same t against a different body
+	// so the header is well-formed and in-window, but the MAC is wrong.
+	tests[2].header = "t=" + strconv.FormatInt(now.Unix(), 10) + ",v1=" + headerMAC(secret, strconv.FormatInt(now.Unix(), 10), []byte(`{"order":2}`))
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf.Reset()
+			h := map[string]string{}
+			if tt.header != "" {
+				h[webhook.SignatureHeader] = tt.header
+			}
+			resp := post(t, e.srv.URL+"/in/signed", body, h)
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("status = %d", resp.StatusCode)
+			}
+			gotBody, _ := io.ReadAll(resp.Body)
+			if string(gotBody) != "invalid signature\n" {
+				t.Fatalf("body = %q, want uniform 401", gotBody)
+			}
+			logs := buf.String()
+			if !strings.Contains(logs, `"reason":"`+tt.reason+`"`) {
+				t.Fatalf("log %q missing reason %q", logs, tt.reason)
+			}
+			if !strings.Contains(logs, `"endpoint":"signed"`) {
+				t.Fatalf("log %q missing endpoint", logs)
+			}
+			if !strings.Contains(logs, "webhook signature rejected") {
+				t.Fatalf("log %q missing message", logs)
+			}
+			for _, leak := range []string{secret, good, string(body), `{"order":2}`} {
+				if leak != "" && strings.Contains(logs, leak) {
+					t.Fatalf("log %q leaked %q", logs, leak)
+				}
+			}
+		})
+	}
+}
+
 func TestOpenEndpointNoDedupe(t *testing.T) {
 	e := setup(t, 0, cfg)
 	resp := post(t, e.srv.URL+"/in/open", []byte("hi"), map[string]string{"Delivery-Id": "ignored"})
@@ -176,13 +318,106 @@ func TestOversizeRefused(t *testing.T) {
 		c := cfg
 		c.MaxBodyBytes = 4
 		e := setup(t, 0, c)
-		if resp := post(t, e.srv.URL+"/in/open", []byte("12345"), nil); resp.StatusCode != http.StatusRequestEntityTooLarge {
+		resp := post(t, e.srv.URL+"/in/open", []byte("12345"), nil)
+		if resp.StatusCode != http.StatusRequestEntityTooLarge {
 			t.Fatalf("status = %d", resp.StatusCode)
+		}
+		if b, _ := io.ReadAll(resp.Body); string(b) != "body too large\n" {
+			t.Fatalf("body = %q", b)
 		}
 		if n := countEvents(t, e.db); n != 0 {
 			t.Fatalf("stored %d events", n)
 		}
 	})
+}
+
+func encodeWebhookHeaders(method, path string, hdr http.Header) (string, error) {
+	h := make(map[string]string, len(hdr)+2)
+	for k, v := range hdr {
+		h[k] = strings.Join(v, ", ")
+	}
+	h[webhook.MethodKey] = method
+	h[webhook.PathKey] = path
+	if len(h) == 0 {
+		return "{}", nil
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func headerForEncodedSize(t *testing.T, method, path, key string, want int) http.Header {
+	t.Helper()
+	hdr := http.Header{}
+	hdr.Set(key, "")
+	base, err := encodeWebhookHeaders(method, path, hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(base) > want {
+		t.Fatalf("base encoded size %d > want %d (%s)", len(base), want, base)
+	}
+	hdr.Set(key, strings.Repeat("a", want-len(base)))
+	got, err := encodeWebhookHeaders(method, path, hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != want {
+		t.Fatalf("encoded len = %d, want %d (%s)", len(got), want, got)
+	}
+	return hdr
+}
+
+func TestOversizeHeadersRefused(t *testing.T) {
+	const headerCap = 200
+	const path = "/in/open"
+	tests := []struct {
+		name    string
+		size    int
+		want413 bool
+	}{
+		{"exact cap", headerCap, false},
+		{"cap plus one", headerCap + 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			c := cfg
+			c.Logger = zerolog.New(&logs).Level(zerolog.DebugLevel)
+			e := setupStore(t, sqlite.Options{MaxHeaderBytes: headerCap, MaxBodyBytes: -1}, c)
+			hdr := headerForEncodedSize(t, http.MethodPost, path, "X-Pad", tt.size)
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("ok"))
+			req.Header = hdr.Clone()
+			rec := httptest.NewRecorder()
+			e.handler.ServeHTTP(rec, req)
+			resp := rec.Result()
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if tt.want413 {
+				if resp.StatusCode != http.StatusRequestEntityTooLarge {
+					t.Fatalf("status = %d, body = %q", resp.StatusCode, body)
+				}
+				if string(body) != "body too large\n" {
+					t.Fatalf("body = %q, want %q", body, "body too large\n")
+				}
+				if n := countEvents(t, e.db); n != 0 {
+					t.Fatalf("stored %d events", n)
+				}
+				if !strings.Contains(logs.String(), "too large") || !strings.Contains(logs.String(), strconv.Itoa(tt.size)) {
+					t.Fatalf("debug log missing size: %s", logs.String())
+				}
+			} else {
+				if resp.StatusCode != http.StatusAccepted {
+					t.Fatalf("status = %d, body = %q", resp.StatusCode, body)
+				}
+				if n := countEvents(t, e.db); n != 1 {
+					t.Fatalf("stored %d events, want 1", n)
+				}
+			}
+		})
+	}
 }
 
 func TestNewValidates(t *testing.T) {
@@ -298,8 +533,12 @@ func TestBadSignatureDoesNotReadBody(t *testing.T) {
 	body := bytes.Repeat([]byte("x"), 32*1024)
 	for _, tt := range []struct{ name, sig string }{
 		{"missing", ""},
+		{"legacy hex", strings.Repeat("ab", 32)},
 		{"nothex", "zz"},
 		{"odd", "abc"},
+		{"missing t", "v1=" + strings.Repeat("ab", 32)},
+		{"expired", signAt("s3cret", time.Now().Add(-10*time.Minute), body)},
+		{"future", signAt("s3cret", time.Now().Add(10*time.Minute), body)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cr := &countReader{r: bytes.NewReader(body)}

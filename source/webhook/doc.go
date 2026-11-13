@@ -7,13 +7,20 @@
 //
 // # Signatures
 //
-// An Endpoint with a Secret requires a Postkeep-Signature header holding the
-// lowercase hex HMAC-SHA256 of the raw request body, keyed with the secret.
-// A missing or non-hex signature is rejected with 401 before the body is
-// read. A well-formed but wrong signature is rejected with 401 after the
-// body is read, and nothing is stored. Signatures are compared in constant
-// time. An Endpoint without a Secret is open: anyone who can reach it can
-// store events.
+// An Endpoint with a Secret requires a Postkeep-Signature header of the
+// form t=<unix seconds>,v1=<hex>. t is digits only (no leading '+' or
+// '-'). v1 is the lowercase hex HMAC-SHA256 of t + "." + the raw
+// request body, keyed with the secret. Multiple v1 values are allowed
+// (secret rotation, capped at 8); unknown keys are ignored. A missing
+// or malformed header, or a timestamp outside Config.SignatureTolerance
+// of now (default 5 minutes, compared in whole seconds), is rejected
+// with 401 before the body is read. A well-formed but wrong signature
+// is rejected with 401 after the body is read, and nothing is stored.
+// The 401 body is always "invalid signature"; the reason (malformed,
+// out of window, or MAC mismatch) is logged at debug on Config.Logger
+// and never includes the secret, the MAC or the body. Signatures are
+// compared in constant time with hmac.Equal. An Endpoint without a
+// Secret is open: anyone who can reach it can store events.
 //
 // # Limits
 //
@@ -30,7 +37,7 @@
 //	401 Unauthorized        signature missing or wrong
 //	404 Not Found           unknown endpoint name
 //	405 Method Not Allowed  not POST
-//	413 Content Too Large   body over the read limit or the store's body cap
+//	413 Content Too Large   body over the read limit, or the store's body or header cap
 //	500 Internal Error      commit failed; the sender should retry
 //	503 Service Unavailable ingest semaphore full (Retry-After)
 //

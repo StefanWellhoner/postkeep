@@ -18,6 +18,10 @@ func (s *session) InsertEvent(ctx context.Context, e store.NewEvent) (store.Even
 	if err != nil {
 		return store.Event{}, fmt.Errorf("sqlite: insert event: encode headers: %w", err)
 	}
+	if limit := s.c.opts.MaxHeaderBytes; limit > 0 && int64(len(headers)) > limit {
+		return store.Event{}, fmt.Errorf("sqlite: insert event: headers are %d bytes, cap is %d: %w",
+			len(headers), limit, store.ErrHeadersTooLarge)
+	}
 	createdAt := e.CreatedAt
 	if createdAt.IsZero() {
 		createdAt = s.now()
