@@ -112,19 +112,44 @@
   grid-template-columns: 1.25rem minmax(0, 1fr) auto;
   gap: 4px 12px;
   padding: 10px 0;
-  border-top: 1px solid var(--color-border);
+  position: relative;
 }
 
-.event-detail__item:first-child {
-  border-top: 0;
+/* Continuous spine in border.default, from the first dot centre to the last. */
+.event-detail__item::before {
+  content: "";
+  position: absolute;
+  left: calc(1.25rem / 2);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border);
+  transform: translateX(-50%);
+}
+
+.event-detail__item:first-child::before {
+  top: 20px;
+}
+
+.event-detail__item:last-child::before {
+  bottom: auto;
+  height: 20px;
+}
+
+.event-detail__item:only-child::before {
+  content: none;
 }
 
 .event-detail__dot {
   width: 8px;
   height: 8px;
   margin-top: 6px;
+  justify-self: center;
   border-radius: 50%;
   background: var(--color-text-muted);
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 3px var(--color-surface);
 }
 
 .event-detail__dot--success {
