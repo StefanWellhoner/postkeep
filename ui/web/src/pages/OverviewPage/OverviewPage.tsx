@@ -151,7 +151,13 @@ function OverviewPage() {
                         {event.endpoint || "—"}
                       </TableCell>
                       <TableCell className="list-page__path">
-                        {eventPath(event)}
+                        <Link
+                          className="list-page__id-link"
+                          to={`/events/${event.id}`}
+                          aria-label={`Event ${event.id}, ${eventPath(event)}`}
+                        >
+                          {eventPath(event)}
+                        </Link>
                       </TableCell>
                       <TableCell align="end">
                         {formatCount(event.job_count)}

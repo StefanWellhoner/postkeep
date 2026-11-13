@@ -5,13 +5,14 @@ import {
   csrfRequestHeader,
   csrfRequestValue,
   fetchCounts,
+  fetchEventTimeline,
   fetchEvents,
   pauseQueue,
   requestHeaders,
   resumeQueue,
 } from "./client";
 import { countNewerEvents } from "./query";
-import { eventFixture, isoNow } from "../test/fixtures";
+import { eventFixture, isoNow, timelineFixture } from "../test/fixtures";
 import { jsonResponse } from "../test/render";
 
 afterEach(() => {
@@ -162,5 +163,28 @@ describe("countNewerEvents", () => {
     expect(countNewerEvents(10, [eventFixture(13), eventFixture(12)])).toBe(2);
     expect(countNewerEvents(undefined, [eventFixture(1)])).toBe(0);
     expect(countNewerEvents(10, [])).toBe(0);
+  });
+});
+
+describe("fetchEventTimeline", () => {
+  it("parses a valid timeline payload", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse(timelineFixture(7))),
+    );
+    const timeline = await fetchEventTimeline(7);
+    expect(timeline.event.id).toBe(7);
+    expect(timeline.jobs).toHaveLength(1);
+    expect(timeline.entries[0]?.kind).toBe("arrival");
+  });
+
+  it("rejects an invalid timeline payload", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ event: { id: "nope" } })),
+    );
+    await expect(fetchEventTimeline(1)).rejects.toBeInstanceOf(
+      APIValidationError,
+    );
   });
 });

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import {
   Banner,
   Button,
@@ -211,7 +212,14 @@ function EventsPage() {
                         {eventOutcomeLabels[event.outcome]}
                       </StatusBadge>
                     </TableCell>
-                    <TableCell className="list-page__id">{event.id}</TableCell>
+                    <TableCell className="list-page__id">
+                      <Link
+                        className="list-page__id-link"
+                        to={`/events/${event.id}`}
+                      >
+                        {event.id}
+                      </Link>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

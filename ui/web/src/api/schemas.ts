@@ -112,6 +112,99 @@ export const countsSchema = z.object({
   http_targets: z.number().int().nonnegative(),
 });
 
+const base64Schema = z.string().refine(
+  (value) => {
+    if (value === "") {
+      return true;
+    }
+    try {
+      atob(value);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  { message: "expected standard base64" },
+);
+
+export const timelineKinds = ["arrival", "match", "job", "attempt"] as const;
+export const timelineKindSchema = z.enum(timelineKinds);
+
+export const timelineEventSchema = z.object({
+  id: z.number().int().positive(),
+  created_at: timestamp,
+  source: z.string(),
+  endpoint: z.string(),
+  content_type: z.string().optional(),
+  headers: z.record(z.string(), z.string()),
+  body: base64Schema,
+  dedupe_key: z.string().optional(),
+});
+
+export const timelineRuleSchema = z.object({
+  name: z.string().optional(),
+  source: z.string(),
+  endpoint: z.string().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  kind: z.string(),
+  queue: z.string(),
+  max_attempts: z.number().int().nonnegative().optional(),
+});
+
+export const timelineJobInfoSchema = z.object({
+  id: z.number().int().positive(),
+  queue: z.string(),
+  kind: z.string(),
+  state: jobStateSchema,
+  event_id: z.number().int().positive().optional(),
+  attempt: z.number().int().nonnegative(),
+  max_attempts: z.number().int().nonnegative(),
+  scheduled_at: timestamp,
+  last_error: z.string().optional(),
+  created_at: timestamp,
+  updated_at: timestamp,
+});
+
+export const timelineAttemptSchema = z.object({
+  id: z.number().int().positive(),
+  job_id: z.number().int().positive(),
+  number: z.number().int().positive(),
+  started_at: timestamp,
+  finished_at: timestamp,
+  error: z.string().optional(),
+  output: base64Schema,
+  http_status: z.number().int().positive().optional(),
+  output_truncated: z.boolean(),
+  output_original_size: z.number().int().nonnegative().optional(),
+  output_omitted: z.boolean(),
+});
+
+export const timelineJobSchema = timelineJobInfoSchema.extend({
+  attempts: z.array(timelineAttemptSchema),
+});
+
+export const timelineMatchSchema = z.object({
+  rule: timelineRuleSchema,
+  job_id: z.number().int().nonnegative(),
+});
+
+export const timelineEntrySchema = z.object({
+  kind: timelineKindSchema,
+  at: timestamp,
+  event: timelineEventSchema.optional(),
+  match: timelineMatchSchema.optional(),
+  job: timelineJobInfoSchema.optional(),
+  attempt: timelineAttemptSchema.optional(),
+});
+
+export const eventTimelineSchema = z.object({
+  event: timelineEventSchema,
+  matches: z.array(timelineRuleSchema),
+  jobs: z.array(timelineJobSchema),
+  entries: z.array(timelineEntrySchema),
+  truncated: z.boolean(),
+});
+
 export type EventOutcome = z.infer<typeof eventOutcomeSchema>;
 export type JobState = z.infer<typeof jobStateSchema>;
 export type DisplayState = z.infer<typeof displayStateSchema>;
@@ -124,3 +217,13 @@ export type QueuesList = z.infer<typeof queuesListSchema>;
 export type Queue = z.infer<typeof queueSchema>;
 export type JobCounts = z.infer<typeof jobCountsSchema>;
 export type Counts = z.infer<typeof countsSchema>;
+
+export type TimelineKind = z.infer<typeof timelineKindSchema>;
+export type TimelineEvent = z.infer<typeof timelineEventSchema>;
+export type TimelineRule = z.infer<typeof timelineRuleSchema>;
+export type TimelineJobInfo = z.infer<typeof timelineJobInfoSchema>;
+export type TimelineAttempt = z.infer<typeof timelineAttemptSchema>;
+export type TimelineJob = z.infer<typeof timelineJobSchema>;
+export type TimelineMatch = z.infer<typeof timelineMatchSchema>;
+export type TimelineEntry = z.infer<typeof timelineEntrySchema>;
+export type EventTimeline = z.infer<typeof eventTimelineSchema>;

@@ -105,6 +105,7 @@ func TestAPIEventsShapeLimitAndRedaction(t *testing.T) {
 			Headers: map[string]string{
 				":method": "POST", ":path": "/in/github",
 				"Authorization": "Bearer secret-token", "X-Request-Id": "r1",
+				"X-Hub-Signature-256": "sha256=list-hub-secret",
 			},
 			Body:      []byte(`{"n":1}`),
 			CreatedAt: now.Add(time.Duration(i) * time.Second),
@@ -149,8 +150,11 @@ func TestAPIEventsShapeLimitAndRedaction(t *testing.T) {
 	if first.ID != ids[4] || first.Endpoint != "github" || first.JobCount != 2 || first.Outcome != store.EventOutcomeSomeFailed {
 		t.Fatalf("first = %+v", first)
 	}
-	if first.Headers["Authorization"] != redactedHeaderValue || first.Headers["X-Request-Id"] != "r1" {
+	if first.Headers["Authorization"] != redactedHeaderValue || first.Headers["X-Request-Id"] != "r1" || first.Headers["X-Hub-Signature-256"] != "sha256=****" {
 		t.Fatalf("headers = %+v", first.Headers)
+	}
+	if strings.Contains(rr.Body.String(), "list-hub-secret") {
+		t.Fatalf("hub signature leaked in list JSON: %s", rr.Body.String())
 	}
 	if _, hasBody := jsonRawField(t, rr.Body.Bytes(), "body"); hasBody {
 		t.Fatal("list payload included a body field")

@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatAbsoluteTimestamp,
+  formatBytes,
   formatClock,
   formatCompactCount,
   formatCount,
+  formatDuration,
   formatRange,
   formatTimestamp,
+  isZeroTime,
+  replayableUntil,
 } from "./format";
 
 describe("format helpers", () => {
@@ -34,5 +39,39 @@ describe("format helpers", () => {
 
   it("formats a clock time for scheduled jobs", () => {
     expect(formatClock("2026-11-11T13:00:00Z")).toMatch(/\d{2}:\d{2}/);
+  });
+
+  it("formats byte sizes in kibibytes", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(3482)).toBe("3.4 KB");
+    expect(formatBytes(1024)).toBe("1 KB");
+  });
+
+  it("formats an attempt duration", () => {
+    expect(
+      formatDuration("2026-11-11T12:00:00.000Z", "2026-11-11T12:00:00.312Z"),
+    ).toBe("312ms");
+    expect(
+      formatDuration("2026-11-11T12:00:00.000Z", "2026-11-11T12:00:01.200Z"),
+    ).toBe("1.2s");
+    expect(
+      formatDuration("2026-11-11T12:00:00.000Z", "2026-11-11T12:00:10.000Z"),
+    ).toBe("10s");
+    expect(formatDuration("0001-01-01T00:00:00Z", "2026-11-11T12:00:00Z")).toBe(
+      undefined,
+    );
+  });
+
+  it("treats year-1 timestamps as empty", () => {
+    expect(isZeroTime("0001-01-01T00:00:00Z")).toBe(true);
+    expect(isZeroTime("2026-11-11T12:00:00Z")).toBe(false);
+  });
+
+  it("adds seven days for the replayable-until instant", () => {
+    expect(replayableUntil("2026-11-11T12:02:11.204Z")).toBe(
+      "2026-11-18T12:02:11.204Z",
+    );
+    expect(formatAbsoluteTimestamp("2026-11-18T12:02:11.204Z")).toMatch(/18/);
   });
 });

@@ -1,3 +1,4 @@
+export { default as EventDetailPage } from "./EventDetailPage";
 export { default as EventsPage } from "./EventsPage";
 export { default as JobsPage } from "./JobsPage";
 export { default as NotFoundPage } from "./NotFoundPage";
