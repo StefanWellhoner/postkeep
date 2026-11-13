@@ -117,7 +117,7 @@ func TestUIFallbackAndAPINotSwallowed(t *testing.T) {
 	if rr.Code != http.StatusOK || !strings.Contains(decodeMaybeGzip(t, rr), `id="root"`) {
 		t.Fatalf("GET / = %d %s", rr.Code, rr.Body.Bytes())
 	}
-	if rr.Header().Get("Cache-Control") != "no-cache" {
+	if rr.Header().Get("Cache-Control") != "private, no-cache" {
 		t.Fatalf("index Cache-Control = %q", rr.Header().Get("Cache-Control"))
 	}
 
@@ -245,5 +245,55 @@ func TestUITrailingSlashAndSecurityHeaders(t *testing.T) {
 	}
 	if v := rr.Header().Get("Access-Control-Allow-Origin"); v != "" {
 		t.Fatalf("unexpected CORS header: %q", v)
+	}
+}
+
+func TestProcessWideSecurityHeaders(t *testing.T) {
+	auth := &AuthConfig{Username: "admin", Password: "s3cret"}
+	h := uiTestHandler(t, auth)
+
+	const shellCache = "private, no-cache"
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		user, pass string
+		wantStatus int
+		wantCache  string
+	}{
+		{name: "api JSON", method: http.MethodGet, path: "/api/counts", user: "admin", pass: "s3cret", wantStatus: http.StatusOK},
+		{name: "unauthenticated 401", method: http.MethodGet, path: "/", wantStatus: http.StatusUnauthorized},
+		{name: "api 401", method: http.MethodGet, path: "/api/counts", wantStatus: http.StatusUnauthorized},
+		{name: "ingest", method: http.MethodPost, path: "/in/open", wantStatus: http.StatusAccepted},
+		{name: "healthz", method: http.MethodGet, path: "/healthz", wantStatus: http.StatusOK},
+		{name: "index", method: http.MethodGet, path: "/", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
+		{name: "index.html", method: http.MethodGet, path: "/index.html", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
+		{name: "theme.js", method: http.MethodGet, path: "/theme.js", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
+		{name: "favicon.svg", method: http.MethodGet, path: "/favicon.svg", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
+		{name: "favicon.ico", method: http.MethodGet, path: "/favicon.ico", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
+		{name: "apple-touch-icon", method: http.MethodGet, path: "/apple-touch-icon.svg", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
+		{name: "SPA fallback", method: http.MethodGet, path: "/settings", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rr := doUI(h, tt.method, tt.path, nil, tt.user, tt.pass)
+			if rr.Code != tt.wantStatus {
+				t.Fatalf("%s %s = %d, want %d", tt.method, tt.path, rr.Code, tt.wantStatus)
+			}
+			if got := rr.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
+			}
+			if tt.wantCache != "" {
+				if got := rr.Header().Get("Cache-Control"); got != tt.wantCache {
+					t.Fatalf("Cache-Control = %q, want %q", got, tt.wantCache)
+				}
+			}
+			for k := range rr.Header() {
+				if strings.HasPrefix(strings.ToLower(k), "access-control-allow-") {
+					t.Errorf("unexpected CORS header %s: %q", k, rr.Header().Get(k))
+				}
+			}
+		})
 	}
 }
