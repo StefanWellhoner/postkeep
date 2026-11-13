@@ -43,11 +43,11 @@ func TestLoadConfig(t *testing.T) {
 		{
 			name: "full yaml",
 			file: "c.yaml",
-			body: "listen: 127.0.0.1:9000\ndb: /tmp/x.db\nshutdown_timeout: 3s\nwebhook:\n  max_body_bytes: 42\n  endpoints:\n    - name: gh\n      secret: s\n      dedupe_header: X-GitHub-Delivery\n",
+			body: "listen: 127.0.0.1:9000\ndb: /tmp/x.db\nshutdown_timeout: 3s\nwebhook:\n  max_body_bytes: 42\n  signature_tolerance: 2m\n  endpoints:\n    - name: gh\n      secret: s\n      dedupe_header: X-GitHub-Delivery\n",
 			check: func(t *testing.T, c Config) {
 				want := EndpointConfig{Name: "gh", Secret: "s", DedupeHeader: "X-GitHub-Delivery"}
 				if c.Listen != "127.0.0.1:9000" || c.DB != "/tmp/x.db" || c.ShutdownTimeout != 3*time.Second ||
-					c.Webhook.MaxBodyBytes != 42 || c.Webhook.Endpoints[0] != want {
+					c.Webhook.MaxBodyBytes != 42 || c.Webhook.SignatureTolerance != 2*time.Minute || c.Webhook.Endpoints[0] != want {
 					t.Fatalf("got %+v", c)
 				}
 			},
@@ -66,9 +66,9 @@ func TestLoadConfig(t *testing.T) {
 			name: "env overrides",
 			file: "c.yaml",
 			body: "listen: :1\nwebhook:\n  endpoints:\n    - name: a\n",
-			env:  map[string]string{"POSTKEEP_LISTEN": ":2", "POSTKEEP_DB": "env.db", "POSTKEEP_WEBHOOK_MAX_BODY_BYTES": "7"},
+			env:  map[string]string{"POSTKEEP_LISTEN": ":2", "POSTKEEP_DB": "env.db", "POSTKEEP_WEBHOOK_MAX_BODY_BYTES": "7", "POSTKEEP_WEBHOOK_SIGNATURE_TOLERANCE": "1m"},
 			check: func(t *testing.T, c Config) {
-				if c.Listen != ":2" || c.DB != "env.db" || c.Webhook.MaxBodyBytes != 7 {
+				if c.Listen != ":2" || c.DB != "env.db" || c.Webhook.MaxBodyBytes != 7 || c.Webhook.SignatureTolerance != time.Minute {
 					t.Fatalf("got %+v", c)
 				}
 			},
@@ -159,6 +159,7 @@ func TestLoadConfig(t *testing.T) {
 		{name: "target timeout above lease", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: https://h.example/x\n    timeout: 10m\n", wantErr: "below the job lease"},
 		{name: "rule forwards to unknown target", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - source: webhook\n      kind: forward.nope\n", wantErr: "no configured target"},
 		{name: "negative max_body_bytes", file: "c.yaml", body: "webhook:\n  max_body_bytes: -1\n  endpoints:\n    - name: a\n", wantErr: "max_body_bytes"},
+		{name: "negative signature_tolerance", file: "c.yaml", body: "webhook:\n  signature_tolerance: -1s\n  endpoints:\n    - name: a\n", wantErr: "signature_tolerance"},
 		{name: "zero endpoints refused", file: "c.yaml", body: "listen: :1\n", wantErr: "no webhook endpoints"},
 		{name: "empty endpoint list refused", file: "c.yaml", body: "webhook:\n  endpoints: []\n", wantErr: "no webhook endpoints"},
 		{name: "duplicate names", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\n    - name: a\n", wantErr: "duplicate endpoint"},
