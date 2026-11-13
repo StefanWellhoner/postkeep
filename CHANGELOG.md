@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- postkeepd sets `X-Content-Type-Options: nosniff` on every response via a process-wide wrapper, including `/api` JSON, webhook ingest, and Basic-auth 401s (PK-86).
 - UI responses send `X-Content-Type-Options: nosniff` and a Content-Security-Policy that includes `frame-ancestors 'none'`. The theme boot script moved from an inline tag in `index.html` to `/theme.js` so the CSP can use `script-src 'self'` (PK-83).
 - postkeepd and the webhook Source set ReadTimeout, WriteTimeout, IdleTimeout, and MaxHeaderBytes (64 KiB) on their HTTP servers (PK-75). `/in/{name}` is POST-only (405 otherwise), caps concurrent ingest with 503 and Retry-After, applies a per-request body read deadline, wraps the body in MaxBytesReader (413 on overflow), and rejects a missing or non-hex `Postkeep-Signature` before reading the body when a secret is set. `validate()` rejects a negative `webhook.max_body_bytes`.
 - The web UI lists recent events, jobs by display state, and queues, with polling refresh, live sidebar/Overview counts, and queue pause/resume (PK-40). Responses are loaded with TanStack Query and checked with zod. Nine `--color-*` tokens from the PK-40 design pack were added to `ui/web/src/colors.css`.
@@ -21,6 +22,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- UI shell responses (`index.html`, `/theme.js`, favicons, and the SPA fallback) send `Cache-Control: private, no-cache` instead of bare `no-cache` (PK-86).
 - CSRF path matching is locked in with table tests for `//api/...`, `/foo/../api/...`, `/API/...`, a trailing slash, and `/api%2f...`. The web UI API client sets `X-Postkeep-Request` last on mutating requests so caller headers cannot overwrite it (PK-85).
 - Hashed UI assets are served with `Cache-Control: private, max-age=31536000, immutable` instead of `public`, so a shared cache cannot store Authorization-gated files (PK-83).
 - Gzip for compressible UI files is precomputed when the handler is built, not on every request (PK-83).

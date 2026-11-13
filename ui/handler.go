@@ -10,7 +10,10 @@ import (
 	"strings"
 )
 
-const hashedCacheControl = "private, max-age=31536000, immutable"
+const (
+	hashedCacheControl = "private, max-age=31536000, immutable"
+	shellCacheControl  = "private, no-cache"
+)
 
 // contentSecurityPolicy is sent on every UI response. The theme boot
 // script lives in /theme.js so script-src can stay at 'self' with no
@@ -20,10 +23,11 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 
 
 // Handler returns an HTTP handler that serves the embedded web UI.
 // Hashed Vite assets are cached privately and immutably, and gzipped
-// when the client accepts it (gzip is precomputed at init). index.html
-// and unknown non-API routes (the SPA fallback) are served with
-// Cache-Control: no-cache. Paths under /api, /in, /healthz and /metrics
-// are not served by this handler so the daemon mux can keep those routes.
+// when the client accepts it (gzip is precomputed at init). index.html,
+// /theme.js, favicons, and unknown non-API routes (the SPA fallback)
+// are served with Cache-Control: private, no-cache. Paths under /api,
+// /in, /healthz and /metrics are not served by this handler so the
+// daemon mux can keep those routes.
 func Handler() (http.Handler, error) {
 	fsys, err := FS()
 	if err != nil {
@@ -140,7 +144,7 @@ func (h handler) serveFile(w http.ResponseWriter, r *http.Request, name string) 
 
 	w.Header().Set("Content-Type", f.typ)
 	if name == "index.html" || !isHashedAsset(name) {
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", shellCacheControl)
 	} else {
 		w.Header().Set("Cache-Control", hashedCacheControl)
 	}
