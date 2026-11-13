@@ -27,14 +27,20 @@ import (
 )
 
 type env struct {
-	db  *sqlite.DB
-	srv *httptest.Server
+	db      *sqlite.DB
+	srv     *httptest.Server
+	handler http.Handler
 }
 
 func setup(t *testing.T, storeMax int64, cfg webhook.Config) env {
 	t.Helper()
+	return setupStore(t, sqlite.Options{MaxBodyBytes: storeMax}, cfg)
+}
+
+func setupStore(t *testing.T, opts sqlite.Options, cfg webhook.Config) env {
+	t.Helper()
 	ctx := context.Background()
-	db, err := sqlite.OpenDB(ctx, filepath.Join(t.TempDir(), "pk.db"), sqlite.Options{MaxBodyBytes: storeMax})
+	db, err := sqlite.OpenDB(ctx, filepath.Join(t.TempDir(), "pk.db"), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +55,7 @@ func setup(t *testing.T, storeMax int64, cfg webhook.Config) env {
 	}
 	srv := httptest.NewServer(src.Handler(c))
 	t.Cleanup(srv.Close)
-	return env{db: db, srv: srv}
+	return env{db: db, srv: srv, handler: src.Handler(c)}
 }
 
 func signAt(secret string, ts time.Time, body []byte) string {
@@ -312,13 +318,106 @@ func TestOversizeRefused(t *testing.T) {
 		c := cfg
 		c.MaxBodyBytes = 4
 		e := setup(t, 0, c)
-		if resp := post(t, e.srv.URL+"/in/open", []byte("12345"), nil); resp.StatusCode != http.StatusRequestEntityTooLarge {
+		resp := post(t, e.srv.URL+"/in/open", []byte("12345"), nil)
+		if resp.StatusCode != http.StatusRequestEntityTooLarge {
 			t.Fatalf("status = %d", resp.StatusCode)
+		}
+		if b, _ := io.ReadAll(resp.Body); string(b) != "body too large\n" {
+			t.Fatalf("body = %q", b)
 		}
 		if n := countEvents(t, e.db); n != 0 {
 			t.Fatalf("stored %d events", n)
 		}
 	})
+}
+
+func encodeWebhookHeaders(method, path string, hdr http.Header) (string, error) {
+	h := make(map[string]string, len(hdr)+2)
+	for k, v := range hdr {
+		h[k] = strings.Join(v, ", ")
+	}
+	h[webhook.MethodKey] = method
+	h[webhook.PathKey] = path
+	if len(h) == 0 {
+		return "{}", nil
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func headerForEncodedSize(t *testing.T, method, path, key string, want int) http.Header {
+	t.Helper()
+	hdr := http.Header{}
+	hdr.Set(key, "")
+	base, err := encodeWebhookHeaders(method, path, hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(base) > want {
+		t.Fatalf("base encoded size %d > want %d (%s)", len(base), want, base)
+	}
+	hdr.Set(key, strings.Repeat("a", want-len(base)))
+	got, err := encodeWebhookHeaders(method, path, hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != want {
+		t.Fatalf("encoded len = %d, want %d (%s)", len(got), want, got)
+	}
+	return hdr
+}
+
+func TestOversizeHeadersRefused(t *testing.T) {
+	const headerCap = 200
+	const path = "/in/open"
+	tests := []struct {
+		name    string
+		size    int
+		want413 bool
+	}{
+		{"exact cap", headerCap, false},
+		{"cap plus one", headerCap + 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			c := cfg
+			c.Logger = zerolog.New(&logs).Level(zerolog.DebugLevel)
+			e := setupStore(t, sqlite.Options{MaxHeaderBytes: headerCap, MaxBodyBytes: -1}, c)
+			hdr := headerForEncodedSize(t, http.MethodPost, path, "X-Pad", tt.size)
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("ok"))
+			req.Header = hdr.Clone()
+			rec := httptest.NewRecorder()
+			e.handler.ServeHTTP(rec, req)
+			resp := rec.Result()
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if tt.want413 {
+				if resp.StatusCode != http.StatusRequestEntityTooLarge {
+					t.Fatalf("status = %d, body = %q", resp.StatusCode, body)
+				}
+				if string(body) != "body too large\n" {
+					t.Fatalf("body = %q, want %q", body, "body too large\n")
+				}
+				if n := countEvents(t, e.db); n != 0 {
+					t.Fatalf("stored %d events", n)
+				}
+				if !strings.Contains(logs.String(), "too large") || !strings.Contains(logs.String(), strconv.Itoa(tt.size)) {
+					t.Fatalf("debug log missing size: %s", logs.String())
+				}
+			} else {
+				if resp.StatusCode != http.StatusAccepted {
+					t.Fatalf("status = %d, body = %q", resp.StatusCode, body)
+				}
+				if n := countEvents(t, e.db); n != 1 {
+					t.Fatalf("stored %d events, want 1", n)
+				}
+			}
+		})
+	}
 }
 
 func TestNewValidates(t *testing.T) {

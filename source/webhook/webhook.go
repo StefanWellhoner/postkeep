@@ -98,10 +98,10 @@ type Config struct {
 	// Now, if set, is used instead of time.Now when checking the
 	// signature timestamp window. Tests inject a clock here.
 	Now func() time.Time
-	// Logger receives debug logs for signature rejections. The zero
-	// value logs nothing. Rejection reasons are "malformed",
-	// "out of window", or "MAC mismatch". The secret, MAC and body
-	// are never logged.
+	// Logger receives debug logs for signature rejections and for
+	// rejected oversized requests. The zero value logs nothing.
+	// Signature rejection reasons are "malformed", "out of window",
+	// or "MAC mismatch". The secret, MAC and body are never logged.
 	Logger zerolog.Logger
 }
 
@@ -123,7 +123,7 @@ var _ source.Source = (*Source)(nil)
 
 // New validates cfg and returns a Source.
 func New(cfg Config) (*Source, error) {
-	s := &Source{name: cfg.Name, addr: cfg.Addr, maxBody: cfg.MaxBodyBytes, endpoints: map[string]Endpoint{}}
+	s := &Source{name: cfg.Name, addr: cfg.Addr, maxBody: cfg.MaxBodyBytes, endpoints: map[string]Endpoint{}, log: cfg.Logger}
 	if s.name == "" {
 		s.name = DefaultName
 	}
@@ -296,7 +296,8 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 		return
 	}
 	switch {
-	case errors.Is(err, store.ErrBodyTooLarge):
+	case errors.Is(err, store.ErrBodyTooLarge), errors.Is(err, store.ErrHeadersTooLarge):
+		s.log.Debug().Err(err).Msg("webhook ingest rejected: too large")
 		http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
 	default:
 		// Commit failed: no ack, the sender retries.

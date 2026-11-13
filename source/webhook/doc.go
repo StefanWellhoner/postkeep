@@ -37,7 +37,7 @@
 //	401 Unauthorized        signature missing or wrong
 //	404 Not Found           unknown endpoint name
 //	405 Method Not Allowed  not POST
-//	413 Content Too Large   body over the read limit or the store's body cap
+//	413 Content Too Large   body over the read limit, or the store's body or header cap
 //	500 Internal Error      commit failed; the sender should retry
 //	503 Service Unavailable ingest semaphore full (Retry-After)
 //
