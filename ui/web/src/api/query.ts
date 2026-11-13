@@ -7,6 +7,7 @@ import {
 import {
   defaultListLimit,
   fetchCounts,
+  fetchEventTimeline,
   fetchEvents,
   fetchJobs,
   fetchQueues,
@@ -41,6 +42,7 @@ export const queryKeys = {
   events: (query: EventsQuery) => ["events", query] as const,
   jobs: (query: JobsQuery) => ["jobs", query] as const,
   queues: (query: QueuesQuery) => ["queues", query] as const,
+  eventTimeline: (id: number) => ["event-timeline", id] as const,
 };
 
 const listQueryOptions = {
@@ -60,6 +62,20 @@ export function useEventsQuery(query: EventsQuery = {}) {
   return useQuery({
     queryKey: queryKeys.events(request),
     queryFn: () => fetchEvents(request),
+    ...listQueryOptions,
+  });
+}
+
+export function useEventTimelineQuery(id: number | undefined) {
+  return useQuery({
+    queryKey: queryKeys.eventTimeline(id ?? 0),
+    queryFn: () => {
+      if (id === undefined) {
+        throw new Error("event id is required");
+      }
+      return fetchEventTimeline(id);
+    },
+    enabled: id !== undefined,
     ...listQueryOptions,
   });
 }

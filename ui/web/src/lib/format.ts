@@ -85,3 +85,75 @@ export function formatRange(
   }
   return `Showing ${span} of ${formatCount(total)}`;
 }
+
+const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function isZeroTime(value: string): boolean {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1;
+}
+
+export function formatAbsoluteTimestamp(
+  value: string,
+  options: { milliseconds?: boolean } = {},
+): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  const format: Intl.DateTimeFormatOptions = {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  };
+  if (options.milliseconds) {
+    format.fractionalSecondDigits = 3;
+  }
+  return new Intl.DateTimeFormat(undefined, format).format(date);
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  const kib = bytes / 1024;
+  if (kib < 1024) {
+    const text =
+      kib < 10 || !Number.isInteger(kib) ? kib.toFixed(1) : String(kib);
+    return `${text.replace(/\.0$/, "")} KB`;
+  }
+  const mib = kib / 1024;
+  const text =
+    mib < 10 || !Number.isInteger(mib) ? mib.toFixed(1) : String(mib);
+  return `${text.replace(/\.0$/, "")} MB`;
+}
+
+export function formatDuration(start: string, end: string): string | undefined {
+  if (isZeroTime(start) || isZeroTime(end)) {
+    return undefined;
+  }
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) {
+    return undefined;
+  }
+  if (ms < 1000) {
+    return `${Math.round(ms)}ms`;
+  }
+  const seconds = ms / 1000;
+  if (Number.isInteger(seconds)) {
+    return `${seconds}s`;
+  }
+  return `${seconds.toFixed(1)}s`;
+}
+
+export function replayableUntil(createdAt: string): string | undefined {
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) {
+    return undefined;
+  }
+  return new Date(date.getTime() + RETENTION_MS).toISOString();
+}

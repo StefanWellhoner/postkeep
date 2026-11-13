@@ -9,6 +9,7 @@ import {
   eventFixture,
   jobFixture,
   queueFixture,
+  timelineFixture,
 } from "./fixtures";
 
 export function createTestQueryClient(): QueryClient {
@@ -37,6 +38,8 @@ export type ApiStub = {
   queues?: unknown;
   pause?: unknown;
   resume?: unknown;
+  timeline?: unknown;
+  timelineStatus?: number;
 };
 
 export function defaultApiData() {
@@ -85,6 +88,12 @@ export function stubApi(data: ApiStub = {}): ReturnType<typeof vi.fn> {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     if (url.startsWith("/api/counts")) return jsonResponse(resolved.counts);
+    if (url.includes("/timeline")) {
+      if (data.timeline !== undefined) {
+        return jsonResponse(data.timeline, data.timelineStatus ?? 200);
+      }
+      return jsonResponse(timelineFixture(), 200);
+    }
     if (url.startsWith("/api/events")) return jsonResponse(resolved.events);
     if (url.startsWith("/api/jobs")) return jsonResponse(resolved.jobs);
     if (method === "POST" && url.includes("/pause")) {

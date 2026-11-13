@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Event detail page with headers, pretty or raw body, and the event-to-job timeline (PK-42). Replay is visible but disabled until PK-36; retry and cancel slots on a failed job are unwired until PK-41.
 - The SQLite store caps encoded event headers at 64 KiB by default (`sqlite.Options.MaxHeaderBytes`; zero means the default, negative disables). Oversized headers fail with `store.ErrHeadersTooLarge` before any row is written. The webhook Source maps that to the same 413 `body too large` response as the body cap and logs the size at debug (PK-79).
 - postkeepd sets `X-Content-Type-Options: nosniff` on every response via a process-wide wrapper, including `/api` JSON, webhook ingest, and Basic-auth 401s (PK-86).
 - UI responses send `X-Content-Type-Options: nosniff` and a Content-Security-Policy that includes `frame-ancestors 'none'`. The theme boot script moved from an inline tag in `index.html` to `/theme.js` so the CSP can use `script-src 'self'` (PK-83).
