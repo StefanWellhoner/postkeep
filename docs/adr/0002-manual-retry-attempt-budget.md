@@ -34,7 +34,7 @@ Parker's first architecture decision is on PK-41 (Jira comment 10233). He chose 
 
 Chosen option: "Add an `original_max_attempts` column and always set `max_attempts = attempt + original_max_attempts`", because attempt rows are uniquely keyed by number and every manual retry must grant exactly the enqueue-time N attempts. Adding the current `max_attempts` would double the budget on a later retry (4 then 8), which goes against the PK-41 decision.
 
-`original_max_attempts` is `INTEGER NOT NULL`, set at insert from `max_attempts`. Migration 4 adds the column (with a temporary `DEFAULT 0` so existing rows can be rewritten) and backfills it from `max_attempts`. Existing jobs have never been manually retried, so that backfill is the original budget.
+`original_max_attempts` is `INTEGER NOT NULL`, set at insert from `max_attempts`. Migration 4 adds the column with `DEFAULT 0`, which SQLite requires when adding a NOT NULL column, and backfills existing rows from `max_attempts`. SQLite cannot drop a column default, so `DEFAULT 0` remains on the schema; new rows still set the column explicitly at insert. Existing jobs have never been manually retried, so that backfill is the original budget.
 
 On a failed job the store runs a single conditional `UPDATE ... WHERE id = ? AND state = 'failed'`. It moves the job to `pending` with `scheduled_at = now`, clears the lease and `last_error`, leaves `attempt` and `original_max_attempts` unchanged, and sets `max_attempts = attempt + original_max_attempts`. An unknown id is `ErrNotFound`; any other state, including a concurrent transition that matches no row, is `ErrConflict`.
 
