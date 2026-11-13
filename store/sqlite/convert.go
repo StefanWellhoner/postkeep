@@ -78,19 +78,20 @@ func toListedEvent(id, createdAt int64, source, endpoint, contentType, headers, 
 
 func toJob(r Job) store.Job {
 	j := store.Job{
-		ID:             r.ID,
-		Queue:          r.Queue,
-		Kind:           r.Kind,
-		Args:           nilIfEmpty(r.Args),
-		State:          store.JobState(r.State),
-		Attempt:        int(r.Attempt),
-		MaxAttempts:    int(r.MaxAttempts),
-		ScheduledAt:    fromNanos(r.ScheduledAt),
-		LeaseOwner:     r.LeaseOwner,
-		LeaseExpiresAt: nullNanos(r.LeaseExpiresAt),
-		LastError:      r.LastError,
-		CreatedAt:      fromNanos(r.CreatedAt),
-		UpdatedAt:      fromNanos(r.UpdatedAt),
+		ID:                  r.ID,
+		Queue:               r.Queue,
+		Kind:                r.Kind,
+		Args:                nilIfEmpty(r.Args),
+		State:               store.JobState(r.State),
+		Attempt:             int(r.Attempt),
+		MaxAttempts:         int(r.MaxAttempts),
+		OriginalMaxAttempts: int(r.OriginalMaxAttempts),
+		ScheduledAt:         fromNanos(r.ScheduledAt),
+		LeaseOwner:          r.LeaseOwner,
+		LeaseExpiresAt:      nullNanos(r.LeaseExpiresAt),
+		LastError:           r.LastError,
+		CreatedAt:           fromNanos(r.CreatedAt),
+		UpdatedAt:           fromNanos(r.UpdatedAt),
 	}
 	if r.EventID.Valid {
 		id := r.EventID.Int64

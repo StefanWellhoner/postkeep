@@ -71,8 +71,13 @@ func TestMigrateAttemptMetadataFromV1(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3}) {
-		t.Fatalf("schema versions = %v, want [1 2 3]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3, 4}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4]", versions)
+	}
+
+	job := must(db.GetJob(ctx, 1)).get(t)
+	if job.MaxAttempts != 1 || job.OriginalMaxAttempts != 1 {
+		t.Fatalf("migrated job budget = max %d original %d, want 1 and 1", job.MaxAttempts, job.OriginalMaxAttempts)
 	}
 
 	atts := must(db.ListAttempts(ctx, 1, 0)).get(t)
@@ -128,5 +133,71 @@ func TestMigrateDisplayStateIndexFromV2(t *testing.T) {
 	}
 	if name != "jobs_state_scheduled_at_idx" {
 		t.Fatalf("index name = %q", name)
+	}
+}
+
+// A database at v3 must pick up original_max_attempts on Open, backfilled
+// from max_attempts (PK-89).
+func TestMigrateOriginalMaxAttemptsFromV3(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v3.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migs, err := sqlite.LoadMigrationsForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uptoV3 []migrate.Migration
+	for _, m := range migs {
+		if m.Version <= 3 {
+			uptoV3 = append(uptoV3, m)
+		}
+	}
+	if len(uptoV3) != 3 {
+		t.Fatalf("v1..v3 migrations = %d", len(uptoV3))
+	}
+	if err := migrate.Apply(ctx, raw, uptoV3); err != nil {
+		t.Fatal(err)
+	}
+	now := int64(1)
+	if _, err := raw.ExecContext(ctx, `INSERT INTO queues (name, paused, created_at, updated_at) VALUES ('q', 0, ?, ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO jobs (queue, kind, args, state, attempt, max_attempts, scheduled_at, created_at, updated_at)
+		VALUES ('q', 'k', x'', 'failed', 2, 2, ?, ?, ?)`, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sqlite.OpenDB(ctx, path, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	var versions []int64
+	rows, err := db.RawForTest().QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		versions = append(versions, v)
+	}
+	rows.Close()
+	if !slices.Equal(versions, []int64{1, 2, 3, 4}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4]", versions)
+	}
+
+	job := must(db.GetJob(ctx, 1)).get(t)
+	if job.Attempt != 2 || job.MaxAttempts != 2 || job.OriginalMaxAttempts != 2 {
+		t.Fatalf("backfilled job = %+v, want attempt 2 max 2 original 2", job)
 	}
 }

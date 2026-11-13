@@ -325,8 +325,9 @@ func (s *session) CancelJob(ctx context.Context, id int64) (store.Job, error) {
 
 // ManualRetryJob implements store.JobStore. Only failed jobs can be retried;
 // any other state yields ErrConflict. The state change is a single
-// conditional UPDATE ... WHERE state = 'failed'. Claim loops are woken so
-// the job can be picked up immediately.
+// conditional UPDATE ... WHERE state = 'failed' that sets max_attempts to
+// attempt + original_max_attempts. Claim loops are woken so the job can be
+// picked up immediately.
 func (s *session) ManualRetryJob(ctx context.Context, id int64) (store.Job, error) {
 	now := s.now()
 	var out store.Job

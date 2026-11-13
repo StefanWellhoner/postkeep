@@ -48,9 +48,10 @@ type JobStore interface {
 	// ManualRetryJob re-queues a failed job as JobStatePending, claimable
 	// immediately (ScheduledAt = now). It clears the lease and last error,
 	// keeps existing attempt rows and the attempt counter, and raises
-	// MaxAttempts to Attempt + MaxAttempts so the job gets a fresh full
-	// attempt budget without repeating attempt numbers. Jobs that are not
-	// failed yield ErrConflict; an unknown id yields ErrNotFound.
+	// MaxAttempts to Attempt + OriginalMaxAttempts so the job gets a fresh
+	// full attempt budget of the enqueue-time N without repeating attempt
+	// numbers. Jobs that are not failed yield ErrConflict; an unknown id
+	// yields ErrNotFound.
 	ManualRetryJob(ctx context.Context, id int64) (Job, error)
 
 	// GetJob returns one job by ID, or ErrNotFound.

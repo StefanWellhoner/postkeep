@@ -220,8 +220,9 @@ func (c *Client) Enqueue(ctx context.Context, kind string, args any, opts Enqueu
 }
 
 // Retry re-queues a failed job for immediate pickup, with a fresh full
-// attempt budget. It keeps existing attempt rows and the attempt counter
-// (numbers never repeat) and raises MaxAttempts to Attempt + MaxAttempts.
+// attempt budget of the enqueue-time N. It keeps existing attempt rows and
+// the attempt counter (numbers never repeat) and raises MaxAttempts to
+// Attempt + OriginalMaxAttempts.
 // Jobs that are not failed return the store's ErrConflict (wrapped); an
 // unknown id returns ErrNotFound (wrapped). Wakes the claim loop so a
 // worker can pick the job up promptly.

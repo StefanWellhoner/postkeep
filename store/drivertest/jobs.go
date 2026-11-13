@@ -48,7 +48,7 @@ func testJobEnqueue(t *testing.T, s store.Store) {
 			before := time.Now().Add(-time.Minute)
 			j := must(s.EnqueueJob(ctx(t), tt.in)).get(t)
 			for _, got := range []store.Job{j, must(s.GetJob(ctx(t), j.ID)).get(t)} {
-				if got.ID == 0 || got.Queue != tt.in.Queue || got.Kind != tt.in.Kind || got.MaxAttempts != tt.in.MaxAttempts {
+				if got.ID == 0 || got.Queue != tt.in.Queue || got.Kind != tt.in.Kind || got.MaxAttempts != tt.in.MaxAttempts || got.OriginalMaxAttempts != tt.in.MaxAttempts {
 					t.Fatalf("job = %+v, want fields of %+v", got, tt.in)
 				}
 				wantState(t, got, store.JobStatePending)
@@ -269,20 +269,24 @@ func testJobManualRetry(t *testing.T, s store.Store) {
 		}
 	})
 
-	t.Run("exhausted then second retry raises by current max", func(t *testing.T) {
+	t.Run("two retries each grant the original N", func(t *testing.T) {
+		// N=2: max goes 2, then 4, then 6. original_max_attempts stays 2.
 		j := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: "retry-exhaust", Kind: "deliver", Args: []byte(`{}`), MaxAttempts: 2})).get(t)
+		if j.OriginalMaxAttempts != 2 {
+			t.Fatalf("enqueued OriginalMaxAttempts = %d, want 2", j.OriginalMaxAttempts)
+		}
 		c1 := claimOne(t, s, "retry-exhaust", "w1", time.Minute)
 		due := time.Now().Add(-time.Second)
 		must(s.FailJob(ctx(t), failRetry(c1, "e1", due))).get(t)
 		c2 := claimOne(t, s, "retry-exhaust", "w2", time.Minute)
 		failed := must(s.FailJob(ctx(t), failMax(c2, "e2", due))).get(t)
-		if failed.Attempt != 2 || failed.MaxAttempts != 2 {
-			t.Fatalf("exhausted job = %+v, want attempt 2 max 2", failed)
+		if failed.Attempt != 2 || failed.MaxAttempts != 2 || failed.OriginalMaxAttempts != 2 {
+			t.Fatalf("exhausted job = %+v, want attempt 2 max 2 original 2", failed)
 		}
 
 		got := must(s.ManualRetryJob(ctx(t), j.ID)).get(t)
-		if got.Attempt != 2 || got.MaxAttempts != 4 {
-			t.Fatalf("first manual retry = %+v, want attempt 2 max 4", got)
+		if got.Attempt != 2 || got.MaxAttempts != 4 || got.OriginalMaxAttempts != 2 {
+			t.Fatalf("first manual retry = %+v, want attempt 2 max 4 original 2", got)
 		}
 
 		// Burn the new budget so a second manual retry sees attempt == max.
@@ -298,8 +302,8 @@ func testJobManualRetry(t *testing.T, s store.Store) {
 			}
 		}
 		again := must(s.ManualRetryJob(ctx(t), j.ID)).get(t)
-		if again.Attempt != 4 || again.MaxAttempts != 8 {
-			t.Fatalf("second manual retry = %+v, want attempt 4 max 8 (current max added again)", again)
+		if again.Attempt != 4 || again.MaxAttempts != 6 || again.OriginalMaxAttempts != 2 {
+			t.Fatalf("second manual retry = %+v, want attempt 4 max 6 original 2", again)
 		}
 		as := must(s.ListAttempts(ctx(t), j.ID, 0)).get(t)
 		if len(as) != 4 || as[0].Number != 1 || as[3].Number != 4 {
