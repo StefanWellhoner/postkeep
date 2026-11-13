@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- The SQLite store caps encoded event headers at 64 KiB by default (`sqlite.Options.MaxHeaderBytes`; zero means the default, negative disables). Oversized headers fail with `store.ErrHeadersTooLarge` before any row is written. The webhook Source maps that to the same 413 `body too large` response as the body cap and logs the size at debug (PK-79).
 - postkeepd sets `X-Content-Type-Options: nosniff` on every response via a process-wide wrapper, including `/api` JSON, webhook ingest, and Basic-auth 401s (PK-86).
 - UI responses send `X-Content-Type-Options: nosniff` and a Content-Security-Policy that includes `frame-ancestors 'none'`. The theme boot script moved from an inline tag in `index.html` to `/theme.js` so the CSP can use `script-src 'self'` (PK-83).
 - postkeepd and the webhook Source set ReadTimeout, WriteTimeout, IdleTimeout, and MaxHeaderBytes (64 KiB) on their HTTP servers (PK-75). `/in/{name}` is POST-only (405 otherwise), caps concurrent ingest with 503 and Retry-After, applies a per-request body read deadline, wraps the body in MaxBytesReader (413 on overflow), and rejects a missing or non-hex `Postkeep-Signature` before reading the body when a secret is set. `validate()` rejects a negative `webhook.max_body_bytes`.
@@ -22,6 +23,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- postkeepd passes `webhook.max_body_bytes` into `sqlite.OpenDB`, so the store body cap matches the webhook read limit. The store header cap stays on the 64 KiB default; there is no postkeepd config key for it (PK-79).
 - UI shell responses (`index.html`, `/theme.js`, favicons, and the SPA fallback) send `Cache-Control: private, no-cache` instead of bare `no-cache` (PK-86).
 - CSRF path matching is locked in with table tests for `//api/...`, `/foo/../api/...`, `/API/...`, a trailing slash, and `/api%2f...`. The web UI API client sets `X-Postkeep-Request` last on mutating requests so caller headers cannot overwrite it (PK-85).
 - Hashed UI assets are served with `Cache-Control: private, max-age=31536000, immutable` instead of `public`, so a shared cache cannot store Authorization-gated files (PK-83).

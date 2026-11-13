@@ -60,7 +60,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	}
 	log := zerolog.New(stderr).Level(level).With().Timestamp().Str("service", "postkeepd").Logger()
 
-	db, err := sqlite.OpenDB(ctx, cfg.DB, sqlite.Options{})
+	db, err := sqlite.OpenDB(ctx, cfg.DB, storeOptions(cfg))
 	if err != nil {
 		return fmt.Errorf("postkeepd: open store: %w", err)
 	}
@@ -99,7 +99,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	if len(cfg.Routing.Rules) == 0 {
 		log.Info().Msg("no routing rules configured; events are stored, no jobs enqueued")
 	}
-	wh, err := webhook.New(cfg.webhookConfig())
+	wc := cfg.webhookConfig()
+	wc.Logger = log
+	wh, err := webhook.New(wc)
 	if err != nil {
 		return err
 	}
@@ -155,4 +157,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	defer cancel()
 	stopErr := client.Stop(sctx)
 	return errors.Join(serveErr, stopErr)
+}
+
+// storeOptions maps process config onto sqlite.Options. MaxHeaderBytes is
+// left at zero so OpenDB applies the 64 KiB default; there is no postkeepd
+// config key for it (PK-79).
+func storeOptions(cfg Config) sqlite.Options {
+	return sqlite.Options{MaxBodyBytes: cfg.Webhook.MaxBodyBytes}
 }

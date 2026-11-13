@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
@@ -77,6 +79,9 @@ type Config struct {
 	// MaxConcurrent caps concurrent /in/ handlers. Zero means
 	// DefaultMaxConcurrent.
 	MaxConcurrent int
+	// Logger receives debug logs for rejected oversized requests.
+	// The zero value logs nothing.
+	Logger zerolog.Logger
 }
 
 // Source is the webhook input. It implements source.Source.
@@ -88,13 +93,14 @@ type Source struct {
 	retryAfter  string
 	ingestSem   chan struct{}
 	endpoints   map[string]Endpoint
+	log         zerolog.Logger
 }
 
 var _ source.Source = (*Source)(nil)
 
 // New validates cfg and returns a Source.
 func New(cfg Config) (*Source, error) {
-	s := &Source{name: cfg.Name, addr: cfg.Addr, maxBody: cfg.MaxBodyBytes, endpoints: map[string]Endpoint{}}
+	s := &Source{name: cfg.Name, addr: cfg.Addr, maxBody: cfg.MaxBodyBytes, endpoints: map[string]Endpoint{}, log: cfg.Logger}
 	if s.name == "" {
 		s.name = DefaultName
 	}
@@ -249,7 +255,8 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 		return
 	}
 	switch {
-	case errors.Is(err, store.ErrBodyTooLarge):
+	case errors.Is(err, store.ErrBodyTooLarge), errors.Is(err, store.ErrHeadersTooLarge):
+		s.log.Debug().Err(err).Msg("webhook ingest rejected: too large")
 		http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
 	default:
 		// Commit failed: no ack, the sender retries.
