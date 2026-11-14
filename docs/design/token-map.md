@@ -1,6 +1,6 @@
 # Penpot token map
 
-Maps every Penpot colour token used in the [PK-40 list-screen notes](pk-40/README.md), the [PK-42 event-detail notes](pk-42/README.md), the [PK-41 retry and cancel notes](pk-41/README.md) and the [PK-44 live-updates notes](pk-44/README.md) onto a `--color-*` variable in [`ui/web/src/colors.css`](../../ui/web/src/colors.css) (PK-68 / PR 22). Use these variables. Never invent hex, and do not add a second `docs/design/tokens.css`.
+Maps every Penpot colour token used in the [PK-40 list-screen notes](pk-40/README.md), the [PK-42 event-detail notes](pk-42/README.md), the [PK-41 retry notes](pk-41/README.md) and the [PK-44 live-updates notes](pk-44/README.md) onto a `--color-*` variable in [`ui/web/src/colors.css`](../../ui/web/src/colors.css) (PK-68 / PR 22). Use these variables. Never invent hex, and do not add a second `docs/design/tokens.css`.
 
 Light = Rosé Pine Dawn. Dark = Rosé Pine (main). In the README, `status.*.*` means `.fg`, `.bg` and `.border`. `sidebar.text.active` is `sidebar.textActive` in Penpot.
 
@@ -52,9 +52,9 @@ The nine variables below were added to `colors.css` in PK-40. StatusBadge uses `
 | `status.warn.border` | `--color-warning-border` | StatusBadge `warning` uses this. |
 | `status.paused.bg` | `--color-surface` | Same as StatusBadge `outline` background. Foreground and border have no existing variable; see below. |
 
-## Button danger (PK-41)
+## Button danger
 
-The solid Cancel control on job detail is the existing `Button` danger variant in `ui/web`. These are not new Penpot tokens and need no new CSS variables.
+The existing `Button` danger variant in `ui/web` maps as below. These are not new Penpot tokens and need no new CSS variables. Cancel is out of scope for PK-41 (a later follow-up); do not use this variant on the PK-41 Retry control.
 
 | Use | CSS variable | Notes |
 |---|---|---|
@@ -63,7 +63,7 @@ The solid Cancel control on job detail is the existing `Button` danger variant i
 | Solid Cancel hover | `--color-danger-hover` | Already in `colors.css`. |
 | Solid Cancel active | `--color-danger-active` | Already in `colors.css`. |
 
-The timeline `Cancel job` text button is not this solid fill; see the [PK-41 notes](pk-41/README.md).
+If a later Cancel UI uses a solid danger button, use this mapping. PK-41 Retry uses `Button` secondary, primary (confirm), and ghost only; see the [PK-41 notes](pk-41/README.md).
 
 ## New variables needed
 

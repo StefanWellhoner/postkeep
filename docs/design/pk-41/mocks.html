@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PK-41 Retry states</title>
+  <style>
+    /* Product typeface. PNGs were captured with the Inter variable font. */
+    @font-face {
+      font-family: "Inter";
+      src: local("Inter"), local("Inter Variable");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: block;
+    }
+
+    /* Snapshot of ui/web/src/colors.css so this file renders standalone.
+       Not a second token source — product code must keep importing colors.css.
+       Specs in README.md use token names only, never raw hex. */
+    :root,
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+      --color-brand-amber: #ea9d34;
+      --color-sidebar: #f2e9e1;
+      --color-warning-text: #464261;
+      --color-warning-bg: rgb(234 157 52 / 0.14);
+      --color-warning-border: rgb(234 157 52 / 0.45);
+      --color-scrim: rgb(70 66 97 / 0.4);
+      --color-text: #575279;
+      --color-text-muted: #797593;
+      --color-canvas: #faf4ed;
+      --color-surface: #fffaf3;
+      --color-surface-muted: #f2e9e1;
+      --color-surface-hover: #f4ede8;
+      --color-surface-active: #dfdad9;
+      --color-border: #dfdad9;
+      --color-border-accent: #907aa9;
+      --color-border-accent-hover: #286983;
+      --color-primary: #286983;
+      --color-primary-hover: #1f556b;
+      --color-primary-active: #164255;
+      --color-on-primary: #faf4ed;
+      --color-secondary: #286983;
+      --color-secondary-border: #907aa9;
+      --color-danger: #b4637a;
+      --color-danger-hover: #7f3d52;
+      --color-danger-active: #663244;
+      --color-on-danger: #faf4ed;
+      --color-warning: #ea9d34;
+      --color-warning-hover: #912018;
+      --color-warning-active: #7a271a;
+      --color-on-warning: #faf4ed;
+      --color-info: #907aa9;
+      --color-info-hover: #1e40af;
+      --color-info-active: #1e3a8a;
+      --color-on-info: #faf4ed;
+      --color-success: #286983;
+      --color-success-hover: #115e59;
+      --color-success-active: #042f2e;
+      --color-on-success: #faf4ed;
+      --color-shimmer: rgb(255 250 243 / 0.72);
+      --color-shadow: rgba(0, 0, 0, 0.05);
+      --color-inverse: #464261;
+      --color-on-inverse: #fffaf3;
+      --color-on-inverse-muted: #908caa;
+      --color-border-strong: #cecacd;
+      --color-accent-subtle: rgb(40 105 131 / 0.1);
+      --color-accent-border: rgb(40 105 131 / 0.35);
+      --color-sidebar-border: #dfdad9;
+      --color-replay: #286983;
+      --color-replay-bg: rgb(40 105 131 / 0.1);
+      --color-replay-border: rgb(40 105 131 / 0.35);
+      --color-paused: #797593;
+      --color-paused-border: #d7827e;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --color-brand-amber: #f6c177;
+      --color-sidebar: #1f1d2e;
+      --color-warning-text: #f6c177;
+      --color-warning-bg: rgb(246 193 119 / 0.14);
+      --color-warning-border: rgb(246 193 119 / 0.45);
+      --color-scrim: rgb(25 23 36 / 0.65);
+      --color-text: #e0def4;
+      --color-text-muted: #908caa;
+      --color-canvas: #191724;
+      --color-surface: #1f1d2e;
+      --color-surface-muted: #26233a;
+      --color-surface-hover: #21202e;
+      --color-surface-active: #26233a;
+      --color-border: #403d52;
+      --color-border-accent: rgb(156 207 216 / 0.35);
+      --color-border-accent-hover: #9ccfd8;
+      --color-primary: #9ccfd8;
+      --color-primary-hover: #b9dfe5;
+      --color-primary-active: #7ebbc6;
+      --color-on-primary: #191724;
+      --color-secondary: #9ccfd8;
+      --color-secondary-border: #31748f;
+      --color-danger: #eb6f92;
+      --color-danger-hover: #f3a8bf;
+      --color-danger-active: #e45880;
+      --color-on-danger: #191724;
+      --color-warning: #f6c177;
+      --color-warning-hover: #f9d39c;
+      --color-warning-active: #f2af52;
+      --color-on-warning: #191724;
+      --color-info: #c4a7e7;
+      --color-info-hover: #bfdbfe;
+      --color-info-active: #60a5fa;
+      --color-on-info: #191724;
+      --color-success: #9ccfd8;
+      --color-success-hover: #99f6e4;
+      --color-success-active: #2dd4bf;
+      --color-on-success: #191724;
+      --color-shimmer: rgb(224 222 244 / 0.35);
+      --color-shadow: rgba(0, 0, 0, 0.05);
+      --color-inverse: #e0def4;
+      --color-on-inverse: #191724;
+      --color-on-inverse-muted: #908caa;
+      --color-border-strong: #524f67;
+      --color-accent-subtle: rgb(156 207 216 / 0.12);
+      --color-accent-border: rgb(156 207 216 / 0.35);
+      --color-sidebar-border: #21202e;
+      --color-replay: #9ccfd8;
+      --color-replay-bg: rgb(156 207 216 / 0.12);
+      --color-replay-border: rgb(156 207 216 / 0.35);
+      --color-paused: #ebbcba;
+      --color-paused-border: rgb(235 188 186 / 0.7);
+    }
+
+    /* ===== Button.css (ui/web/src/components/Button/Button.css) ===== */
+    .button {
+      --button-background: transparent;
+      --button-color: inherit;
+      --button-border-color: var(--button-background);
+      --button-background-hover: var(--button-background);
+      --button-background-active: var(--button-background-hover);
+      --button-border-color-hover: var(--button-background-hover);
+      --button-border-color-active: var(--button-background-active);
+      --button-focus-color: currentcolor;
+      box-sizing: border-box;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--button-border-color);
+      border-radius: 5px;
+      background-color: var(--button-background);
+      color: var(--button-color);
+      font: inherit;
+      font-weight: 600;
+      line-height: 1.25;
+      min-width: 24px;
+      min-height: 24px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .button:hover:not(:disabled) {
+      border-color: var(--button-border-color-hover);
+      background-color: var(--button-background-hover);
+    }
+    .button:active:not(:disabled) {
+      border-color: var(--button-border-color-active);
+      background-color: var(--button-background-active);
+    }
+    .button:focus:not(:focus-visible) { outline: none; }
+    .button:focus-visible,
+    .button.is-focus-visible {
+      outline: 2px solid var(--button-focus-color);
+      outline-offset: 2px;
+    }
+    .button:disabled { cursor: not-allowed; opacity: 0.5; }
+    .button--size-small { padding: 5px 10px; font-size: 14px; }
+    .button--size-medium { padding: 8px 14px; font-size: 16px; }
+    .button--variant-primary {
+      --button-background: var(--color-primary);
+      --button-background-hover: var(--color-primary-hover);
+      --button-background-active: var(--color-primary-active);
+      --button-color: var(--color-on-primary);
+      --button-focus-color: var(--color-primary);
+    }
+    .button--variant-secondary {
+      --button-background: var(--color-surface);
+      --button-color: var(--color-secondary);
+      --button-border-color: var(--color-secondary-border);
+      --button-background-hover: var(--color-surface-hover);
+      --button-background-active: var(--color-surface-active);
+      --button-border-color-hover: var(--color-secondary-border);
+      --button-border-color-active: var(--color-secondary-border);
+      --button-focus-color: var(--color-secondary-border);
+    }
+    .button--variant-ghost {
+      --button-background: transparent;
+      --button-color: var(--color-primary);
+      --button-border-color: transparent;
+      --button-background-hover: var(--color-surface-hover);
+      --button-background-active: var(--color-surface-active);
+      --button-border-color-hover: transparent;
+      --button-border-color-active: transparent;
+      --button-focus-color: var(--color-primary);
+    }
+    .button--variant-danger {
+      --button-background: var(--color-danger);
+      --button-background-hover: var(--color-danger-hover);
+      --button-background-active: var(--color-danger-active);
+      --button-color: var(--color-on-danger);
+      --button-focus-color: var(--color-danger);
+    }
+
+    /* ===== Event detail timeline (EventDetailPage.css) ===== */
+    .event-detail__panel {
+      min-width: 0;
+      padding: 16px 20px;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 12px;
+    }
+    .event-detail__panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .event-detail__panel-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .event-detail__run {
+      margin: 0 0 8px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--color-text-muted);
+    }
+    .event-detail__timeline {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .event-detail__item {
+      display: grid;
+      grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+      gap: 4px 12px;
+      padding: 10px 0;
+      position: relative;
+    }
+    .event-detail__item::before {
+      content: "";
+      position: absolute;
+      left: calc(1.25rem / 2);
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: var(--color-border);
+      transform: translateX(-50%);
+    }
+    .event-detail__item:first-child::before { top: 20px; }
+    .event-detail__item:last-child::before {
+      bottom: auto;
+      height: 20px;
+    }
+    .event-detail__item:only-child::before { content: none; }
+    .event-detail__dot {
+      width: 8px;
+      height: 8px;
+      margin-top: 6px;
+      justify-self: center;
+      border-radius: 50%;
+      background: var(--color-text-muted);
+      position: relative;
+      z-index: 1;
+      box-shadow: 0 0 0 3px var(--color-surface);
+    }
+    .event-detail__dot--success { background: var(--color-success); }
+    .event-detail__dot--danger { background: var(--color-danger); }
+    .event-detail__dot--info { background: var(--color-info); }
+    .event-detail__dot--neutral { background: var(--color-text-muted); }
+    .event-detail__item-title {
+      margin: 0;
+      font-weight: 600;
+    }
+    .event-detail__item-detail {
+      margin: 4px 0 0;
+      color: var(--color-text-muted);
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    .event-detail__item-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .event-detail__time {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--color-text-muted);
+      white-space: nowrap;
+    }
+
+    /* ===== PK-41 retry-only additions ===== */
+    .retry-confirm__prompt {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-text);
+    }
+    /* Pending is disabled (not clickable) but must stay fully visible.
+       Do not use the default :disabled opacity: 0.5 — that reads as unavailable, not in progress. */
+    .retry-pending__button {
+      gap: 8px;
+    }
+    .button.retry-pending__button:disabled {
+      opacity: 1;
+      cursor: wait;
+      color: var(--color-text-muted);
+    }
+    .retry-spinner {
+      box-sizing: border-box;
+      width: 12px;
+      height: 12px;
+      border: 2px solid color-mix(in srgb, var(--color-secondary) 25%, transparent);
+      border-top-color: var(--color-secondary);
+      border-radius: 50%;
+      /* Frozen mid-spin so the export is stable; animate in the product. */
+      transform: rotate(45deg);
+      flex: none;
+    }
+    .retry-message {
+      margin: 8px 0 0;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .retry-message--warning { color: var(--color-text-muted); }
+    .retry-message--error { color: var(--color-danger); }
+    .retry-message__hint { display: block; margin-top: 2px; }
+    .event-detail__item-actions--stack {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .event-detail__item-actions--stack .retry-message { margin: 0; }
+
+    /* ===== Artboard chrome (not part of the product UI) ===== */
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      background: var(--color-canvas);
+      color: var(--color-text);
+      font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .board {
+      padding: 32px 32px 40px;
+      width: 1160px;
+    }
+    .board__header {
+      margin: 0 0 8px;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .board__sub {
+      margin: 0 0 24px;
+      font-size: 13px;
+      color: var(--color-text-muted);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+    .shot {
+      margin: 0;
+      min-width: 0;
+    }
+    .shot__label {
+      margin: 0 0 8px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--color-text-muted);
+    }
+    .panel-wrap {
+      /* Crop target for individual exports. */
+    }
+  </style>
+</head>
+<body>
+  <div class="board" id="board">
+    <h1 class="board__header" id="board-title">PK-41 Retry states — Rosé Pine Dawn</h1>
+    <p class="board__sub">Event detail timeline. Retry only, under a failed job. Colour from tokens in <code>ui/web/src/colors.css</code>.</p>
+    <div class="grid">
+
+      <figure class="shot" data-state="default">
+        <figcaption class="shot__label">1. Default</figcaption>
+        <div class="panel-wrap" data-shot="default">
+          <section class="event-detail__panel" aria-labelledby="tl-default">
+            <div class="event-detail__panel-head">
+              <h2 id="tl-default">Event-to-job timeline</h2>
+            </div>
+            <p class="event-detail__run">Original run · 14 Nov 2026, 14:02:01.004</p>
+            <ol class="event-detail__timeline">
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--neutral" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Job created · job 12</p>
+                  <p class="event-detail__item-detail">http · queue gh-forward</p>
+                </div>
+                <time class="event-detail__time">14:02:01.120</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Attempt 3 failed · 812ms</p>
+                  <p class="event-detail__item-detail">HTTP 502 · connection refused</p>
+                </div>
+                <time class="event-detail__time">14:02:11.440</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Failed · 3 of 3 attempts</p>
+                  <p class="event-detail__item-detail">connection refused</p>
+                  <div class="event-detail__item-actions">
+                    <button type="button" class="button button--variant-secondary button--size-small" data-focus-target>Retry</button>
+                  </div>
+                </div>
+                <time class="event-detail__time">14:02:11.441</time>
+              </li>
+            </ol>
+          </section>
+        </div>
+      </figure>
+
+      <figure class="shot" data-state="confirm">
+        <figcaption class="shot__label">2. Confirm (inline)</figcaption>
+        <div class="panel-wrap" data-shot="confirm">
+          <section class="event-detail__panel" aria-labelledby="tl-confirm">
+            <div class="event-detail__panel-head">
+              <h2 id="tl-confirm">Event-to-job timeline</h2>
+            </div>
+            <p class="event-detail__run">Original run · 14 Nov 2026, 14:02:01.004</p>
+            <ol class="event-detail__timeline">
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--neutral" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Job created · job 12</p>
+                  <p class="event-detail__item-detail">http · queue gh-forward</p>
+                </div>
+                <time class="event-detail__time">14:02:01.120</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Attempt 3 failed · 812ms</p>
+                  <p class="event-detail__item-detail">HTTP 502 · connection refused</p>
+                </div>
+                <time class="event-detail__time">14:02:11.440</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Failed · 3 of 3 attempts</p>
+                  <p class="event-detail__item-detail">connection refused</p>
+                  <div class="event-detail__item-actions" role="group" aria-labelledby="retry-q">
+                    <p class="retry-confirm__prompt" id="retry-q">Retry this job?</p>
+                    <button type="button" class="button button--variant-primary button--size-small">Retry</button>
+                    <button type="button" class="button button--variant-ghost button--size-small">Keep</button>
+                  </div>
+                </div>
+                <time class="event-detail__time">14:02:11.441</time>
+              </li>
+            </ol>
+          </section>
+        </div>
+      </figure>
+
+      <figure class="shot" data-state="pending">
+        <figcaption class="shot__label">3. Pending</figcaption>
+        <div class="panel-wrap" data-shot="pending">
+          <section class="event-detail__panel" aria-labelledby="tl-pending">
+            <div class="event-detail__panel-head">
+              <h2 id="tl-pending">Event-to-job timeline</h2>
+            </div>
+            <p class="event-detail__run">Original run · 14 Nov 2026, 14:02:01.004</p>
+            <ol class="event-detail__timeline">
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--neutral" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Job created · job 12</p>
+                  <p class="event-detail__item-detail">http · queue gh-forward</p>
+                </div>
+                <time class="event-detail__time">14:02:01.120</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Attempt 3 failed · 812ms</p>
+                  <p class="event-detail__item-detail">HTTP 502 · connection refused</p>
+                </div>
+                <time class="event-detail__time">14:02:11.440</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Failed · 3 of 3 attempts</p>
+                  <p class="event-detail__item-detail">connection refused</p>
+                  <div class="event-detail__item-actions" aria-busy="true">
+                    <button type="button" class="button button--variant-secondary button--size-small retry-pending__button" disabled aria-busy="true">
+                      <span class="retry-spinner" aria-hidden="true"></span>
+                      Retrying…
+                    </button>
+                  </div>
+                </div>
+                <time class="event-detail__time">14:02:11.441</time>
+              </li>
+            </ol>
+          </section>
+        </div>
+      </figure>
+
+      <figure class="shot" data-state="success">
+        <figcaption class="shot__label">4. Success — new queued entry, button hidden</figcaption>
+        <div class="panel-wrap" data-shot="success">
+          <section class="event-detail__panel" aria-labelledby="tl-success">
+            <div class="event-detail__panel-head">
+              <h2 id="tl-success">Event-to-job timeline</h2>
+            </div>
+            <p class="event-detail__run">Original run · 14 Nov 2026, 14:02:01.004</p>
+            <ol class="event-detail__timeline">
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--neutral" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Job created · job 12</p>
+                  <p class="event-detail__item-detail">http · queue gh-forward</p>
+                </div>
+                <time class="event-detail__time">14:02:01.120</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Attempt 3 failed · 812ms</p>
+                  <p class="event-detail__item-detail">HTTP 502 · connection refused</p>
+                </div>
+                <time class="event-detail__time">14:02:11.440</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Failed · 3 of 3 attempts</p>
+                  <p class="event-detail__item-detail">connection refused</p>
+                </div>
+                <time class="event-detail__time">14:02:11.441</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--info" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Queued · manual retry</p>
+                  <p class="event-detail__item-detail">Next attempt 4 of 6 · same target</p>
+                </div>
+                <time class="event-detail__time">14:07:22.018</time>
+              </li>
+            </ol>
+          </section>
+        </div>
+      </figure>
+
+      <figure class="shot" data-state="error-409">
+        <figcaption class="shot__label">5. Error 409 — no longer failed or already retried</figcaption>
+        <div class="panel-wrap" data-shot="error-409">
+          <section class="event-detail__panel" aria-labelledby="tl-409">
+            <div class="event-detail__panel-head">
+              <h2 id="tl-409">Event-to-job timeline</h2>
+            </div>
+            <p class="event-detail__run">Original run · 14 Nov 2026, 14:02:01.004</p>
+            <ol class="event-detail__timeline">
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--neutral" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Job created · job 12</p>
+                  <p class="event-detail__item-detail">http · queue gh-forward</p>
+                </div>
+                <time class="event-detail__time">14:02:01.120</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Attempt 3 failed · 812ms</p>
+                  <p class="event-detail__item-detail">HTTP 502 · connection refused</p>
+                </div>
+                <time class="event-detail__time">14:02:11.440</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Failed · 3 of 3 attempts</p>
+                  <p class="event-detail__item-detail">connection refused</p>
+                  <div class="event-detail__item-actions event-detail__item-actions--stack" role="alert">
+                    <p class="retry-message retry-message--warning">
+                      This job can’t be retried. It may already have been retried, or it is no longer failed.
+                      <span class="retry-message__hint">Refresh the timeline to see its current state.</span>
+                    </p>
+                    <button type="button" class="button button--variant-ghost button--size-small">Refresh</button>
+                  </div>
+                </div>
+                <time class="event-detail__time">14:02:11.441</time>
+              </li>
+            </ol>
+          </section>
+        </div>
+      </figure>
+
+      <figure class="shot" data-state="error-404">
+        <figcaption class="shot__label">6. Error 404 — job not found</figcaption>
+        <div class="panel-wrap" data-shot="error-404">
+          <section class="event-detail__panel" aria-labelledby="tl-404">
+            <div class="event-detail__panel-head">
+              <h2 id="tl-404">Event-to-job timeline</h2>
+            </div>
+            <p class="event-detail__run">Original run · 14 Nov 2026, 14:02:01.004</p>
+            <ol class="event-detail__timeline">
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--neutral" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Job created · job 12</p>
+                  <p class="event-detail__item-detail">http · queue gh-forward</p>
+                </div>
+                <time class="event-detail__time">14:02:01.120</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Attempt 3 failed · 812ms</p>
+                  <p class="event-detail__item-detail">HTTP 502 · connection refused</p>
+                </div>
+                <time class="event-detail__time">14:02:11.440</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Failed · 3 of 3 attempts</p>
+                  <p class="event-detail__item-detail">connection refused</p>
+                  <p class="retry-message retry-message--error" role="alert">Job not found. It may have been purged.</p>
+                </div>
+                <time class="event-detail__time">14:02:11.441</time>
+              </li>
+            </ol>
+          </section>
+        </div>
+      </figure>
+
+      <figure class="shot" data-state="focus">
+        <figcaption class="shot__label">Focus-visible — Retry (keyboard)</figcaption>
+        <div class="panel-wrap" data-shot="focus">
+          <section class="event-detail__panel" aria-labelledby="tl-focus">
+            <div class="event-detail__panel-head">
+              <h2 id="tl-focus">Event-to-job timeline</h2>
+            </div>
+            <p class="event-detail__run">Original run · 14 Nov 2026, 14:02:01.004</p>
+            <ol class="event-detail__timeline">
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--neutral" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Job created · job 12</p>
+                  <p class="event-detail__item-detail">http · queue gh-forward</p>
+                </div>
+                <time class="event-detail__time">14:02:01.120</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Attempt 3 failed · 812ms</p>
+                  <p class="event-detail__item-detail">HTTP 502 · connection refused</p>
+                </div>
+                <time class="event-detail__time">14:02:11.440</time>
+              </li>
+              <li class="event-detail__item">
+                <span class="event-detail__dot event-detail__dot--danger" aria-hidden="true"></span>
+                <div>
+                  <p class="event-detail__item-title">Failed · 3 of 3 attempts</p>
+                  <p class="event-detail__item-detail">connection refused</p>
+                  <div class="event-detail__item-actions">
+                    <button type="button" class="button button--variant-secondary button--size-small is-focus-visible">Retry</button>
+                  </div>
+                </div>
+                <time class="event-detail__time">14:02:11.441</time>
+              </li>
+            </ol>
+          </section>
+        </div>
+      </figure>
+
+    </div>
+  </div>
+</body>
+</html>
