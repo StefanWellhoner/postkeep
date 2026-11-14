@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import EventDetailPage from "./EventDetailPage";
-import { encodeBody, timelineFixture } from "../../test/fixtures";
+import {
+  encodeBody,
+  retriedPendingJobItem,
+  retriedPendingTimeline,
+  timelineFixture,
+} from "../../test/fixtures";
 import { renderWithProviders, stubApi } from "../../test/render";
 
 function renderDetail(route: string) {
@@ -12,6 +17,16 @@ function renderDetail(route: string) {
     </Routes>,
     { route },
   );
+}
+
+async function openRetryConfirm() {
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(screen.getByText("Retry this job?")).toBeTruthy();
+}
+
+async function confirmRetry() {
+  await openRetryConfirm();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 }
 
 afterEach(() => {
@@ -83,15 +98,206 @@ describe("EventDetailPage", () => {
     expect(command).not.toContain("[redacted]");
   });
 
-  it("shows Replay disabled and unwired Retry/Cancel slots", async () => {
+  it("shows Replay disabled and Retry only under a failed job", async () => {
     stubApi();
     renderDetail("/events/21");
     const replay = await screen.findByRole("button", { name: "Replay event" });
     expect(replay.hasAttribute("disabled")).toBe(true);
-    const retry = screen.getByRole("button", { name: "Retry job" });
-    const cancel = screen.getByRole("button", { name: "Cancel job" });
-    expect(retry.hasAttribute("disabled")).toBe(true);
-    expect(cancel.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel job" })).toBeNull();
+  });
+
+  it("asks for an inline confirm before calling the API", async () => {
+    const fetchMock = stubApi();
+    renderDetail("/events/21");
+    await openRetryConfirm();
+    expect(screen.getByRole("group", { name: "Retry this job?" })).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          String(input).includes("/retry") &&
+          (init?.method ?? "GET").toUpperCase() === "POST",
+      ),
+    ).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.queryByText("Retry this job?")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("dismisses the confirm with Escape and focuses Retry", async () => {
+    stubApi();
+    renderDetail("/events/21");
+    await openRetryConfirm();
+    const group = screen.getByRole("group", { name: "Retry this job?" });
+    expect(screen.getByRole("button", { name: "Retry" })).toBe(
+      document.activeElement,
+    );
+    fireEvent.keyDown(group, { key: "Escape" });
+    expect(screen.queryByText("Retry this job?")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBe(
+      document.activeElement,
+    );
+  });
+
+  it("does not show Retry for completed or running jobs", async () => {
+    const timeline = timelineFixture();
+    const job = timeline.jobs[0];
+    if (!job) {
+      throw new Error("expected a job in the fixture");
+    }
+    const completed = {
+      ...job,
+      id: 8,
+      state: "completed" as const,
+      attempt: 1,
+      max_attempts: 3,
+      last_error: undefined,
+    };
+    const running = {
+      ...job,
+      id: 9,
+      state: "running" as const,
+      attempt: 1,
+      max_attempts: 3,
+      last_error: undefined,
+    };
+    const completedAttempt = {
+      ...job.attempts[0]!,
+      id: 21,
+      job_id: 8,
+      number: 1,
+      error: undefined,
+      http_status: 200,
+    };
+    const runningAttempt = {
+      ...job.attempts[0]!,
+      id: 22,
+      job_id: 9,
+      number: 1,
+      finished_at: "0001-01-01T00:00:00Z",
+      error: undefined,
+      http_status: undefined,
+    };
+    stubApi({
+      timeline: {
+        ...timeline,
+        jobs: [
+          { ...completed, attempts: [completedAttempt] },
+          { ...running, attempts: [runningAttempt] },
+        ],
+        entries: [
+          timeline.entries[0],
+          {
+            kind: "job",
+            at: completed.created_at,
+            job: completed,
+          },
+          {
+            kind: "attempt",
+            at: completedAttempt.finished_at,
+            attempt: completedAttempt,
+          },
+          {
+            kind: "job",
+            at: running.created_at,
+            job: running,
+          },
+          {
+            kind: "attempt",
+            at: runningAttempt.started_at,
+            attempt: runningAttempt,
+          },
+        ],
+      },
+    });
+    renderDetail("/events/21");
+    expect(await screen.findByText("Succeeded · 1 of 3 attempts")).toBeTruthy();
+    expect(screen.getByText("Attempt 1 running…")).toBeTruthy();
+    expect(screen.queryByText(/Failed ·/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("refetches the timeline after a successful retry", async () => {
+    let retried = false;
+    const fetchMock = stubApi({
+      timeline: () => (retried ? retriedPendingTimeline() : timelineFixture()),
+      retry: retriedPendingJobItem(),
+      onRetry: () => {
+        retried = true;
+      },
+    });
+    renderDetail("/events/21");
+    await confirmRetry();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    });
+    expect(screen.getByText("Failed · 3 of 3 attempts")).toBeTruthy();
+    expect(screen.getByText("Queued · manual retry")).toBeTruthy();
+    expect(screen.getByText("Next attempt 4 of 6 · same target")).toBeTruthy();
+    const retryCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        String(input) === "/api/jobs/5/retry" &&
+        (init?.method ?? "GET").toUpperCase() === "POST",
+    );
+    expect(retryCall).toBeTruthy();
+  });
+
+  it("shows a muted 409 warning with Refresh, without a status code", async () => {
+    stubApi({
+      retry: { error: "job cannot be retried" },
+      retryStatus: 409,
+    });
+    renderDetail("/events/21");
+    await confirmRetry();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "This job can’t be retried. It may already have been retried, or it is no longer failed.",
+    );
+    expect(alert.textContent).toContain(
+      "Refresh the timeline to see its current state.",
+    );
+    expect(alert.textContent).not.toContain("409");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows a disabled Retrying… state while the request is in flight", async () => {
+    let release!: () => void;
+    const retryWait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    stubApi({
+      retry: { error: "job cannot be retried" },
+      retryStatus: 409,
+      retryWait,
+    });
+    renderDetail("/events/21");
+    await confirmRetry();
+    const pending = await screen.findByRole("button", { name: "Retrying…" });
+    expect(pending.hasAttribute("disabled")).toBe(true);
+    expect(pending.getAttribute("aria-busy")).toBe("true");
+    expect(pending.className).toContain("retry-pending__button");
+    expect(pending.querySelector(".retry-spinner")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    release();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toContain("409");
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
+  });
+
+  it("shows an inline 404 error without a status code", async () => {
+    stubApi({
+      retry: { error: "job not found" },
+      retryStatus: 404,
+    });
+    renderDetail("/events/21");
+    await confirmRetry();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Job not found. It may have been purged.");
+    expect(alert.textContent).not.toContain("404");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("shows the event-not-found state for a missing event", async () => {
@@ -143,5 +349,14 @@ describe("EventDetailPage", () => {
     expect(screen.getByText(/\(truncated\)/)).toBeTruthy();
     expect(screen.getByText(/output omitted/)).toBeTruthy();
     expect(screen.queryByText(/secret-should-not-show/)).toBeNull();
+  });
+
+  it("shows an inline error when the retry request fails on the network", async () => {
+    stubApi({ retryNetworkError: true });
+    renderDetail("/events/21");
+    await confirmRetry();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Couldn’t reach the API. Please try again.");
+    expect(alert.textContent).not.toMatch(/\b\d{3}\b/);
   });
 });

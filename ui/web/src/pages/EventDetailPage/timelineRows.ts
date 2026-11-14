@@ -3,6 +3,7 @@ import type {
   JobState,
   TimelineAttempt,
   TimelineEvent,
+  TimelineJob,
   TimelineJobInfo,
   TimelineMatch,
 } from "../../api/schemas";
@@ -17,7 +18,8 @@ export type TimelineRow =
       attempt: TimelineAttempt;
       job: TimelineJobInfo | undefined;
     }
-  | { type: "final"; at: string; job: TimelineJobInfo };
+  | { type: "final"; at: string; job: TimelineJobInfo; currentState: JobState }
+  | { type: "queued"; at: string; job: TimelineJobInfo };
 
 const terminalStates = new Set<JobState>(["completed", "failed", "cancelled"]);
 
@@ -63,7 +65,12 @@ export function rowsFromTimeline(timeline: EventTimeline): TimelineRow[] {
       const hasAttempts =
         next?.kind === "attempt" && next.attempt?.job_id === job.id;
       if (!hasAttempts && isTerminalJobState(job.state)) {
-        rows.push({ type: "final", at: job.updated_at, job });
+        rows.push({
+          type: "final",
+          at: job.updated_at,
+          job,
+          currentState: job.state,
+        });
       }
       index += 1;
       continue;
@@ -82,7 +89,12 @@ export function rowsFromTimeline(timeline: EventTimeline): TimelineRow[] {
         next?.kind !== "attempt" ||
         next.attempt?.job_id !== entry.attempt.job_id;
       if (isLastForJob && job && isTerminalJobState(job.state)) {
-        rows.push({ type: "final", at: job.updated_at, job });
+        rows.push({
+          type: "final",
+          at: job.updated_at,
+          job,
+          currentState: job.state,
+        });
       }
       index += 1;
       continue;
@@ -91,7 +103,91 @@ export function rowsFromTimeline(timeline: EventTimeline): TimelineRow[] {
     index += 1;
   }
 
-  return rows;
+  return appendManualRetryRows(rows, timeline.jobs);
+}
+
+function attemptFailed(attempt: TimelineAttempt): boolean {
+  if (attempt.error) {
+    return true;
+  }
+  return attempt.http_status !== undefined && attempt.http_status >= 400;
+}
+
+/** A failed job that was manually retried is pending again, with its
+ * attempt history kept and max_attempts raised (ADR 0002). Show the
+ * historical Failed row and a queued entry until the next attempt starts.
+ */
+export function isManualRetryQueued(job: TimelineJob): boolean {
+  if (job.state !== "pending" || job.last_error) {
+    return false;
+  }
+  if (job.attempt <= 0 || job.attempts.length !== job.attempt) {
+    return false;
+  }
+  if (job.max_attempts <= job.attempt) {
+    return false;
+  }
+  const last = job.attempts[job.attempts.length - 1];
+  return last !== undefined && attemptFailed(last);
+}
+
+function appendManualRetryRows(
+  rows: TimelineRow[],
+  jobs: TimelineJob[],
+): TimelineRow[] {
+  const result = [...rows];
+  for (const job of jobs) {
+    if (!isManualRetryQueued(job)) {
+      continue;
+    }
+    const lastAttempt = job.attempts[job.attempts.length - 1];
+    if (!lastAttempt) {
+      continue;
+    }
+    const alreadyQueued = result.some(
+      (row) => row.type === "queued" && row.job.id === job.id,
+    );
+    if (alreadyQueued) {
+      continue;
+    }
+    const failedAt = lastAttempt.finished_at;
+    const exhausted = {
+      ...job,
+      state: "failed" as const,
+      max_attempts: job.attempt,
+      last_error: lastAttempt.error ?? job.last_error,
+      updated_at: failedAt,
+    };
+    const insertAt = lastIndexForJob(result, job.id) + 1;
+    result.splice(
+      insertAt,
+      0,
+      {
+        type: "final",
+        at: failedAt,
+        job: exhausted,
+        currentState: job.state,
+      },
+      { type: "queued", at: job.updated_at, job },
+    );
+  }
+  return result;
+}
+
+function lastIndexForJob(rows: TimelineRow[], jobId: number): number {
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (!row) continue;
+    if (row.type === "job" && row.job.id === jobId) return i;
+    if (row.type === "attempt" && row.attempt.job_id === jobId) return i;
+    if (row.type === "final" && row.job.id === jobId) return i;
+    if (row.type === "queued" && row.job.id === jobId) return i;
+  }
+  return rows.length - 1;
+}
+
+export function queuedRetryDetail(job: TimelineJobInfo): string {
+  return `Next attempt ${job.attempt + 1} of ${job.max_attempts} · same target`;
 }
 
 export function parseEventId(value: string | undefined): number | undefined {

@@ -10,9 +10,15 @@ import {
   pauseQueue,
   requestHeaders,
   resumeQueue,
+  retryJob,
 } from "./client";
 import { countNewerEvents } from "./query";
-import { eventFixture, isoNow, timelineFixture } from "../test/fixtures";
+import {
+  eventFixture,
+  isoNow,
+  retriedPendingJobItem,
+  timelineFixture,
+} from "../test/fixtures";
 import { jsonResponse } from "../test/render";
 
 afterEach(() => {
@@ -186,5 +192,36 @@ describe("fetchEventTimeline", () => {
     await expect(fetchEventTimeline(1)).rejects.toBeInstanceOf(
       APIValidationError,
     );
+  });
+});
+
+describe("retryJob", () => {
+  it("POSTs with X-Postkeep-Request and parses the job", async () => {
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      jsonResponse(retriedPendingJobItem()),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const job = await retryJob(5);
+    expect(job.id).toBe(5);
+    expect(job.state).toBe("pending");
+    expect(job.display_state).toBe("available");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/jobs/5/retry");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
+    expect(
+      new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get(csrfRequestHeader),
+    ).toBe(csrfRequestValue);
+  });
+
+  it("raises APIError on 409", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ error: "job cannot be retried" }, 409)),
+    );
+    await expect(retryJob(5)).rejects.toMatchObject({
+      name: "APIError",
+      status: 409,
+      message: "job cannot be retried",
+    } satisfies Partial<APIError>);
   });
 });
