@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
   Banner,
@@ -14,7 +14,7 @@ import {
 } from "../../components";
 import { Page } from "../../containers";
 import { APIError } from "../../api/client";
-import { useEventTimelineQuery } from "../../api/query";
+import { useEventTimelineQuery, useRetryJobMutation } from "../../api/query";
 import type {
   JobState,
   TimelineAttempt,
@@ -41,6 +41,7 @@ import {
 import { displayHeaders } from "../../lib/redactHeaders";
 import {
   parseEventId,
+  queuedRetryDetail,
   rowsFromTimeline,
   type TimelineRow,
 } from "./timelineRows";
@@ -236,6 +237,7 @@ function EventDetailPage() {
                     <TimelineItem
                       key={`${row.type}-${row.at}-${index}`}
                       row={row}
+                      onRefresh={() => query.refetch()}
                     />
                   ))}
                 </ol>
@@ -323,8 +325,18 @@ function EventDetailPage() {
   );
 }
 
-function TimelineItem({ row }: { row: TimelineRow }) {
+function TimelineItem({
+  row,
+  onRefresh,
+}: {
+  row: TimelineRow;
+  onRefresh: () => Promise<unknown>;
+}) {
   const tone = rowTone(row);
+  const showRetry =
+    row.type === "final" &&
+    row.job.state === "failed" &&
+    row.currentState === "failed";
   return (
     <li className={`event-detail__item event-detail__item--${row.type}`}>
       <span
@@ -336,25 +348,8 @@ function TimelineItem({ row }: { row: TimelineRow }) {
         {rowDetail(row) ? (
           <p className="event-detail__item-detail">{rowDetail(row)}</p>
         ) : null}
-        {row.type === "final" && row.job.state === "failed" ? (
-          <div className="event-detail__item-actions">
-            <Button
-              variant="secondary"
-              size="small"
-              disabled
-              title="Retry and cancel ship in PK-41."
-            >
-              Retry job
-            </Button>
-            <Button
-              variant="ghost"
-              size="small"
-              disabled
-              title="Retry and cancel ship in PK-41."
-            >
-              Cancel job
-            </Button>
-          </div>
+        {showRetry ? (
+          <JobRetryAction jobId={row.job.id} onRefresh={onRefresh} />
         ) : null}
       </div>
       <time className="event-detail__time" dateTime={row.at}>
@@ -366,12 +361,181 @@ function TimelineItem({ row }: { row: TimelineRow }) {
   );
 }
 
+const retryCopy = {
+  button: "Retry",
+  confirmPrompt: "Retry this job?",
+  keep: "Keep",
+  pending: "Retrying…",
+  queuedTitle: "Queued · manual retry",
+  conflict:
+    "This job can’t be retried. It may already have been retried, or it is no longer failed.",
+  conflictHint: "Refresh the timeline to see its current state.",
+  refresh: "Refresh",
+  missing: "Job not found. It may have been purged.",
+  network: "Couldn’t reach the API. Please try again.",
+} as const;
+
+function retryStatus(error: unknown): number | undefined {
+  return error instanceof APIError ? error.status : undefined;
+}
+
+function JobRetryAction({
+  jobId,
+  onRefresh,
+}: {
+  jobId: number;
+  onRefresh: () => Promise<unknown>;
+}) {
+  const retry = useRetryJobMutation();
+  const [confirming, setConfirming] = useState(false);
+  const defaultRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef<HTMLButtonElement>(null);
+  const restoreDefaultFocus = useRef(false);
+  const status = retryStatus(retry.error);
+
+  useLayoutEffect(() => {
+    if (retry.isPending) {
+      pendingRef.current?.focus();
+      return;
+    }
+    if (confirming) {
+      confirmRef.current?.focus();
+      return;
+    }
+    if (restoreDefaultFocus.current) {
+      restoreDefaultFocus.current = false;
+      defaultRef.current?.focus();
+    }
+  }, [confirming, retry.isPending]);
+
+  function cancelConfirm() {
+    restoreDefaultFocus.current = true;
+    setConfirming(false);
+  }
+
+  async function refreshTimeline() {
+    await onRefresh();
+    retry.reset();
+  }
+
+  if (retry.isPending) {
+    return (
+      <div className="event-detail__item-actions" aria-busy="true">
+        <Button
+          ref={pendingRef}
+          variant="secondary"
+          size="small"
+          className="retry-pending__button"
+          disabled
+          aria-busy="true"
+        >
+          <span className="retry-spinner" aria-hidden="true" />
+          {retryCopy.pending}
+        </Button>
+        <span className="visually-hidden" aria-live="polite">
+          {retryCopy.pending}
+        </span>
+      </div>
+    );
+  }
+
+  if (status === 409) {
+    return (
+      <div
+        className="event-detail__item-actions event-detail__item-actions--stack"
+        role="alert"
+      >
+        <p className="retry-message retry-message--warning">
+          {retryCopy.conflict}
+          <span className="retry-message__hint">{retryCopy.conflictHint}</span>
+        </p>
+        <Button
+          variant="ghost"
+          size="small"
+          onClick={() => void refreshTimeline()}
+        >
+          {retryCopy.refresh}
+        </Button>
+      </div>
+    );
+  }
+
+  if (status === 404) {
+    return (
+      <p className="retry-message retry-message--error" role="alert">
+        {retryCopy.missing}
+      </p>
+    );
+  }
+
+  if (retry.error) {
+    return (
+      <p className="retry-message retry-message--error" role="alert">
+        {retryCopy.network}
+      </p>
+    );
+  }
+
+  if (confirming) {
+    const promptId = `retry-prompt-${jobId}`;
+    return (
+      <div
+        className="event-detail__item-actions"
+        role="group"
+        aria-labelledby={promptId}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            cancelConfirm();
+          }
+        }}
+      >
+        <p className="retry-confirm__prompt" id={promptId}>
+          {retryCopy.confirmPrompt}
+        </p>
+        <Button
+          ref={confirmRef}
+          variant="primary"
+          size="small"
+          onClick={() => {
+            retry.mutate(jobId);
+          }}
+        >
+          {retryCopy.button}
+        </Button>
+        <Button variant="ghost" size="small" onClick={cancelConfirm}>
+          {retryCopy.keep}
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="event-detail__item-actions">
+      <Button
+        ref={defaultRef}
+        variant="secondary"
+        size="small"
+        onClick={() => {
+          setConfirming(true);
+        }}
+      >
+        {retryCopy.button}
+      </Button>
+    </div>
+  );
+}
+
 function rowTone(row: TimelineRow): "success" | "danger" | "info" | "neutral" {
   if (row.type === "arrival" || row.type === "job") {
     return "neutral";
   }
   if (row.type === "matches") {
     return "success";
+  }
+  if (row.type === "queued") {
+    return "info";
   }
   if (row.type === "final") {
     return jobTone(row.job.state);
@@ -426,6 +590,9 @@ function rowTitle(row: TimelineRow): string {
       ? `Attempt ${row.attempt.number} ${status} · ${duration}`
       : `Attempt ${row.attempt.number} ${status}`;
   }
+  if (row.type === "queued") {
+    return retryCopy.queuedTitle;
+  }
   return finalTitle(row.job);
 }
 
@@ -460,6 +627,9 @@ function rowDetail(row: TimelineRow): string {
   }
   if (row.type === "attempt") {
     return attemptDetail(row.attempt);
+  }
+  if (row.type === "queued") {
+    return queuedRetryDetail(row.job);
   }
   return row.job.last_error ?? "";
 }

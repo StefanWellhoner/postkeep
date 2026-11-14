@@ -3,6 +3,7 @@ import {
   countsSchema,
   eventTimelineSchema,
   eventsListSchema,
+  jobItemSchema,
   jobsListSchema,
   queueSchema,
   queuesListSchema,
@@ -10,6 +11,7 @@ import {
   type DisplayState,
   type EventTimeline,
   type EventsList,
+  type JobItem,
   type JobsList,
   type Queue,
   type QueuesList,
@@ -182,4 +184,9 @@ export async function resumeQueue(name: string): Promise<Queue> {
 export async function fetchEventTimeline(id: number): Promise<EventTimeline> {
   const path = `/api/events/${id}/timeline`;
   return parse(eventTimelineSchema, await request(path), path);
+}
+
+export async function retryJob(id: number): Promise<JobItem> {
+  const path = `/api/jobs/${encodeURIComponent(String(id))}/retry`;
+  return parse(jobItemSchema, await request(path, { method: "POST" }), path);
 }

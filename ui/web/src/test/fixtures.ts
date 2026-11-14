@@ -189,3 +189,37 @@ export function timelineFixture(
   };
   return { ...timeline, ...overrides };
 }
+
+export function retriedPendingJobItem() {
+  return jobFixture(5, {
+    state: "pending",
+    display_state: "available",
+    event_id: 21,
+    attempt: 3,
+    max_attempts: 6,
+    last_error: undefined,
+  });
+}
+
+export function retriedPendingTimeline(id = 21): EventTimeline {
+  const timeline = timelineFixture(id);
+  const job = timeline.jobs[0];
+  if (!job) {
+    return timeline;
+  }
+  const pending = {
+    ...job,
+    state: "pending" as const,
+    attempt: 3,
+    max_attempts: 6,
+    last_error: undefined,
+    updated_at: "2026-11-11T12:04:00.000Z",
+  };
+  return {
+    ...timeline,
+    jobs: [{ ...pending, attempts: job.attempts }],
+    entries: timeline.entries.map((entry) =>
+      entry.kind === "job" && entry.job ? { ...entry, job: pending } : entry,
+    ),
+  };
+}

@@ -38,8 +38,13 @@ export type ApiStub = {
   queues?: unknown;
   pause?: unknown;
   resume?: unknown;
-  timeline?: unknown;
+  timeline?: unknown | (() => unknown);
   timelineStatus?: number;
+  retry?: unknown;
+  retryStatus?: number;
+  retryWait?: Promise<void>;
+  retryNetworkError?: boolean;
+  onRetry?: () => void;
 };
 
 export function defaultApiData() {
@@ -90,11 +95,37 @@ export function stubApi(data: ApiStub = {}): ReturnType<typeof vi.fn> {
     if (url.startsWith("/api/counts")) return jsonResponse(resolved.counts);
     if (url.includes("/timeline")) {
       if (data.timeline !== undefined) {
-        return jsonResponse(data.timeline, data.timelineStatus ?? 200);
+        const payload =
+          typeof data.timeline === "function" ? data.timeline() : data.timeline;
+        return jsonResponse(payload, data.timelineStatus ?? 200);
       }
       return jsonResponse(timelineFixture(), 200);
     }
     if (url.startsWith("/api/events")) return jsonResponse(resolved.events);
+    if (method === "POST" && /\/api\/jobs\/\d+\/retry(?:\?|$)/.test(url)) {
+      data.onRetry?.();
+      if (data.retryWait) {
+        return data.retryWait.then(() => {
+          if (data.retryNetworkError) {
+            return Promise.reject(new TypeError("Failed to fetch"));
+          }
+          return jsonResponse(
+            data.retry ?? { error: "job cannot be retried" },
+            data.retryStatus ?? 409,
+          );
+        });
+      }
+      if (data.retryNetworkError) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      if (data.retry !== undefined) {
+        return jsonResponse(data.retry, data.retryStatus ?? 200);
+      }
+      return jsonResponse(
+        { error: "job cannot be retried" },
+        data.retryStatus ?? 409,
+      );
+    }
     if (url.startsWith("/api/jobs")) return jsonResponse(resolved.jobs);
     if (method === "POST" && url.includes("/pause")) {
       return jsonResponse(

@@ -13,6 +13,7 @@ import {
   fetchQueues,
   pauseQueue,
   resumeQueue,
+  retryJob,
   type EventsQuery,
   type JobsQuery,
   type QueuesQuery,
@@ -122,6 +123,16 @@ export function useResumeQueueMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: resumeQueue,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
+    },
+  });
+}
+
+export function useRetryJobMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: retryJob,
     onSuccess: async () => {
       await queryClient.invalidateQueries();
     },

@@ -200,3 +200,51 @@ func TestHandlerNoResponseHasNullHTTPStatus(t *testing.T) {
 		t.Fatalf("job=%+v attempt=%+v", j, as)
 	}
 }
+
+// PK-41: a job that has exhausted automatic retries can be manually retried
+// and then succeeds against the same fixed HTTP target.
+func TestHandlerManualRetryAfterExhaustion(t *testing.T) {
+	var n atomic.Int32
+	srv := newRecorder(t, func(w http.ResponseWriter, _ *http.Request) {
+		if n.Add(1) <= 2 {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, "nope")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "ok")
+	})
+	c, db := newClient(t)
+	f := mustNew(t, localTarget("fixed", srv.URL))
+	if err := forward.Register(c, f, nil); err != nil {
+		t.Fatal(err)
+	}
+	startClient(t, c)
+	j := ingest(t, c, f, store.NewEvent{Source: "webhook", Body: []byte("x")}, 2)
+	j = waitJob(t, db, j.ID, store.JobStateFailed)
+	if j.Attempt != 2 {
+		t.Fatalf("exhausted job = %+v, want attempt 2", j)
+	}
+
+	got, err := c.Retry(context.Background(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != store.JobStatePending {
+		t.Fatalf("Retry = %+v, want pending", got)
+	}
+
+	j = waitJob(t, db, j.ID, store.JobStateCompleted)
+	if n.Load() != 3 || j.Attempt != 3 {
+		t.Fatalf("after manual retry job=%+v hits=%d, want attempt 3 and 3 hits", j, n.Load())
+	}
+	as := attemptsOf(t, db, j.ID)
+	if len(as) != 3 {
+		t.Fatalf("attempts = %+v, want 3", as)
+	}
+	last := as[2]
+	if last.Number != 3 || last.HTTPStatus == nil || *last.HTTPStatus != 200 ||
+		string(last.Output) != "ok" || last.Error != "" {
+		t.Fatalf("successful attempt = %+v", last)
+	}
+}

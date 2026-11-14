@@ -183,8 +183,77 @@
 .event-detail__item-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+.event-detail__item-actions--stack {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.retry-confirm__prompt {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.retry-pending__button {
+  gap: 8px;
+}
+
+.button.retry-pending__button:disabled {
+  opacity: 1;
+  cursor: wait;
+  color: var(--color-text-muted);
+}
+
+.retry-spinner {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, var(--color-secondary) 25%, transparent);
+  border-top-color: var(--color-secondary);
+  border-radius: 50%;
+  flex: none;
+  animation: retry-spin 0.7s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .retry-spinner {
+    animation: none;
+  }
+}
+
+@keyframes retry-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.retry-message {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.retry-message--warning {
+  color: var(--color-text-muted);
+}
+
+.retry-message--error {
+  color: var(--color-danger);
+}
+
+.retry-message__hint {
+  display: block;
+  margin-top: 2px;
+}
+
+.event-detail__item-actions--stack .retry-message {
+  margin: 0;
 }
 
 .event-detail__time {
