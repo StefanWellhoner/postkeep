@@ -157,3 +157,13 @@ export function replayableUntil(createdAt: string): string | undefined {
   }
   return new Date(date.getTime() + RETENTION_MS).toISOString();
 }
+
+/** True while the event is inside the fixed 7-day retention window, so it
+ * can still be replayed. */
+export function isWithinRetention(
+  createdAt: string,
+  now: number = Date.now(),
+): boolean {
+  const until = replayableUntil(createdAt);
+  return until !== undefined && Date.parse(until) > now;
+}

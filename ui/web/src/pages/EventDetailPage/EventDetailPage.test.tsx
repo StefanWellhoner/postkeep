@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import EventDetailPage from "./EventDetailPage";
 import {
   encodeBody,
+  jobFixture,
+  replayedTimeline,
   retriedPendingJobItem,
   retriedPendingTimeline,
   timelineFixture,
@@ -29,9 +31,30 @@ async function confirmRetry() {
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 }
 
+/** Inside the fixture event's 7-day retention window. */
+const insideRetention = Date.parse("2026-11-12T09:00:00.000Z");
+
+beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(insideRetention);
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
+
+function replayPosts(fetchMock: ReturnType<typeof stubApi>) {
+  return fetchMock.mock.calls.filter(
+    ([input, init]) =>
+      String(input) === "/api/events/21/replay" &&
+      (init?.method ?? "GET").toUpperCase() === "POST",
+  );
+}
+
+async function openReplayConfirm() {
+  fireEvent.click(await screen.findByRole("button", { name: "Replay event" }));
+  return screen.getByRole("dialog", { name: "Replay this event?" });
+}
 
 describe("EventDetailPage", () => {
   it("renders event metadata, redacted headers, pretty body and timeline", async () => {
@@ -98,11 +121,11 @@ describe("EventDetailPage", () => {
     expect(command).not.toContain("[redacted]");
   });
 
-  it("shows Replay disabled and Retry only under a failed job", async () => {
+  it("enables Replay inside retention and shows Retry only under a failed job", async () => {
     stubApi();
     renderDetail("/events/21");
     const replay = await screen.findByRole("button", { name: "Replay event" });
-    expect(replay.hasAttribute("disabled")).toBe(true);
+    expect(replay.hasAttribute("disabled")).toBe(false);
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel job" })).toBeNull();
   });
@@ -358,5 +381,150 @@ describe("EventDetailPage", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Couldn’t reach the API. Please try again.");
     expect(alert.textContent).not.toMatch(/\b\d{3}\b/);
+  });
+
+  describe("replay", () => {
+    it("confirms before calling the API and can be cancelled", async () => {
+      const fetchMock = stubApi();
+      renderDetail("/events/21");
+      const dialog = await openReplayConfirm();
+      expect(within(dialog).getByText(/through the/).textContent).toContain(
+        "Replay sends event 21 through the current routing rules",
+      );
+      expect(within(dialog).getByText(/Rules may have changed/)).toBeTruthy();
+      expect(replayPosts(fetchMock)).toHaveLength(0);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(
+        screen.queryByRole("dialog", { name: "Replay this event?" }),
+      ).toBeNull();
+      expect(replayPosts(fetchMock)).toHaveLength(0);
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Replay event" }),
+      );
+    });
+
+    it("POSTs with the CSRF header, shows pending, then a success toast", async () => {
+      let release = () => {};
+      const replayWait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fetchMock = stubApi({
+        replay: { jobs: [jobFixture(9, { event_id: 21 })] },
+        replayWait,
+      });
+      renderDetail("/events/21");
+      const dialog = await openReplayConfirm();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Replay event" }),
+      );
+
+      const pending = await within(dialog).findByRole("button", {
+        name: "Replaying…",
+      });
+      expect(pending.hasAttribute("disabled")).toBe(true);
+      expect(pending.getAttribute("aria-busy")).toBe("true");
+      expect(
+        within(dialog)
+          .getByRole("button", { name: "Cancel" })
+          .hasAttribute("disabled"),
+      ).toBe(true);
+
+      const posts = replayPosts(fetchMock);
+      expect(posts).toHaveLength(1);
+      expect(
+        new Headers(posts[0]?.[1]?.headers).get("X-Postkeep-Request"),
+      ).toBe("1");
+
+      release();
+      expect(await screen.findByText("Replay started")).toBeTruthy();
+      expect(
+        screen.getByText(
+          "1 new job created from the current routing rules. The original run is unchanged.",
+        ),
+      ).toBeTruthy();
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Replay this event?" }),
+        ).toBeNull(),
+      );
+    });
+
+    it("says so when no routing rule matches", async () => {
+      stubApi({ replay: { jobs: [] } });
+      renderDetail("/events/21");
+      const dialog = await openReplayConfirm();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Replay event" }),
+      );
+      expect(await screen.findByText("Nothing to replay")).toBeTruthy();
+      expect(
+        screen.getByText(
+          "No routing rule matches this event now, so no jobs were created.",
+        ),
+      ).toBeTruthy();
+    });
+
+    it("shows a Replay failed toast for a purged event", async () => {
+      stubApi({ replay: { error: "event not found" }, replayStatus: 404 });
+      renderDetail("/events/21");
+      const dialog = await openReplayConfirm();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Replay event" }),
+      );
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("Replay failed")).toBeTruthy();
+      expect(
+        within(alert).getByText("Event not found. It may have been purged."),
+      ).toBeTruthy();
+    });
+
+    it("shows a Replay failed toast when the API is unreachable", async () => {
+      stubApi({ replayNetworkError: true });
+      renderDetail("/events/21");
+      const dialog = await openReplayConfirm();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Replay event" }),
+      );
+      const alert = await screen.findByRole("alert");
+      expect(within(alert).getByText("Replay failed")).toBeTruthy();
+      expect(
+        within(alert).getByText("Couldn’t reach the API. Please try again."),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Replay event" })).toBeTruthy();
+    });
+
+    it("disables Replay with an explanation outside retention", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(
+        Date.parse("2026-11-20T00:00:00.000Z"),
+      );
+      stubApi();
+      renderDetail("/events/21");
+      const replay = await screen.findByRole("button", {
+        name: "Replay event",
+      });
+      expect(replay.hasAttribute("disabled")).toBe(true);
+      const describedBy = replay.getAttribute("aria-describedby");
+      expect(describedBy).toBeTruthy();
+      expect(document.getElementById(describedBy ?? "")?.textContent).toBe(
+        "This event is outside the 7-day retention window and can’t be replayed.",
+      );
+    });
+
+    it("groups replay-created jobs under a Replay #1 card", async () => {
+      stubApi({ timeline: replayedTimeline() });
+      renderDetail("/events/21");
+      const card = await screen.findByRole("region", { name: "Replay #1" });
+      expect(within(card).getByText("Job created · job 9")).toBeTruthy();
+      expect(within(card).getByText(/Attempt 1 succeeded/)).toBeTruthy();
+      expect(
+        within(card).getByText("Succeeded · 1 of 3 attempts"),
+      ).toBeTruthy();
+      expect(
+        within(card).getByText(/1 job created · evaluated with current rules/),
+      ).toBeTruthy();
+      expect(within(card).queryByText("Job created · job 5")).toBeNull();
+      expect(screen.getByText("Job created · job 5")).toBeTruthy();
+      expect(screen.getByText("Failed · 3 of 3 attempts")).toBeTruthy();
+    });
   });
 });

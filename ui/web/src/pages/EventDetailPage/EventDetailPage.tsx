@@ -5,6 +5,7 @@ import {
   Button,
   SegmentedControl,
   Skeleton,
+  StatusBadge,
   Table,
   TableBody,
   TableCell,
@@ -40,11 +41,14 @@ import {
 } from "../../lib/format";
 import { displayHeaders } from "../../lib/redactHeaders";
 import {
+  groupRowsByRun,
   parseEventId,
   queuedRetryDetail,
   rowsFromTimeline,
+  type TimelineGroup,
   type TimelineRow,
 } from "./timelineRows";
+import ReplayEventAction from "./ReplayEventAction";
 import "./EventDetailPage.css";
 
 function EventDetailPage() {
@@ -115,7 +119,9 @@ function EventDetailPage() {
     bodyMode === "pretty" && pretty !== undefined
       ? pretty
       : (bodyText ?? undefined);
-  const rows = timeline ? rowsFromTimeline(timeline) : [];
+  const groups = timeline
+    ? groupRowsByRun(timeline, rowsFromTimeline(timeline))
+    : [];
   const until = event ? replayableUntil(event.created_at) : undefined;
 
   return (
@@ -132,12 +138,10 @@ function EventDetailPage() {
             <Button variant="secondary" onClick={() => void copyCurl(event)}>
               {copied ? "Copied" : "Copy as curl"}
             </Button>
-            <Button
-              disabled
-              title="Replay is not available yet. It ships in PK-36."
-            >
-              Replay event
-            </Button>
+            <ReplayEventAction
+              eventId={event.id}
+              createdAt={event.created_at}
+            />
           </>
         ) : undefined
       }
@@ -226,21 +230,17 @@ function EventDetailPage() {
                     Event-to-job timeline
                   </h2>
                 </div>
-                <p className="event-detail__run">
-                  Original run
-                  {event.created_at
-                    ? ` · ${formatAbsoluteTimestamp(event.created_at)}`
-                    : ""}
-                </p>
-                <ol className="event-detail__timeline">
-                  {rows.map((row, index) => (
-                    <TimelineItem
-                      key={`${row.type}-${row.at}-${index}`}
-                      row={row}
-                      onRefresh={() => query.refetch()}
-                    />
-                  ))}
-                </ol>
+                {groups.map((group) => (
+                  <TimelineRunGroup
+                    key={
+                      group.run.kind === "original"
+                        ? "original"
+                        : `replay-${group.run.number}`
+                    }
+                    group={group}
+                    onRefresh={() => query.refetch()}
+                  />
+                ))}
                 {timeline?.truncated ? (
                   <p className="event-detail__hint">
                     Some jobs or attempts were omitted from this timeline.
@@ -322,6 +322,53 @@ function EventDetailPage() {
         ) : null}
       </div>
     </Page>
+  );
+}
+
+function TimelineRunGroup({
+  group,
+  onRefresh,
+}: {
+  group: TimelineGroup;
+  onRefresh: () => Promise<unknown>;
+}) {
+  const items = (
+    <ol className="event-detail__timeline">
+      {group.rows.map((row, index) => (
+        <TimelineItem
+          key={`${row.type}-${row.at}-${index}`}
+          row={row}
+          onRefresh={onRefresh}
+        />
+      ))}
+    </ol>
+  );
+  const { run } = group;
+  if (run.kind === "original") {
+    return (
+      <>
+        <p className="event-detail__run">
+          Original run
+          {run.at ? ` · ${formatAbsoluteTimestamp(run.at)}` : ""}
+        </p>
+        {items}
+      </>
+    );
+  }
+  const headingId = `event-detail-replay-${run.number}`;
+  return (
+    <section className="event-detail__replay" aria-labelledby={headingId}>
+      <div className="event-detail__replay-head">
+        <h3 id={headingId} className="event-detail__replay-title">
+          <StatusBadge color="replay">Replay #{run.number}</StatusBadge>
+        </h3>
+        <p className="event-detail__replay-meta">
+          <time dateTime={run.at}>{formatAbsoluteTimestamp(run.at)}</time>
+          {` · ${run.jobCount} job${run.jobCount === 1 ? "" : "s"} created · evaluated with current rules · originals untouched`}
+        </p>
+      </div>
+      {items}
+    </section>
   );
 }
 

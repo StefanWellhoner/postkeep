@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { retriedPendingTimeline, timelineFixture } from "../../test/fixtures";
 import {
+  replayedTimeline,
+  retriedPendingTimeline,
+  timelineFixture,
+} from "../../test/fixtures";
+import {
+  groupRowsByRun,
   parseEventId,
   queuedRetryDetail,
   rowsFromTimeline,
@@ -75,5 +80,108 @@ describe("parseEventId", () => {
     expect(parseEventId("-1")).toBeUndefined();
     expect(parseEventId("abc")).toBeUndefined();
     expect(parseEventId(undefined)).toBeUndefined();
+  });
+});
+
+describe("groupRowsByRun", () => {
+  it("keeps everything in the original run when nothing was replayed", () => {
+    const timeline = timelineFixture();
+    const groups = groupRowsByRun(timeline, rowsFromTimeline(timeline));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.run.kind).toBe("original");
+    expect(groups[0]?.rows).toHaveLength(7);
+  });
+
+  it("puts replay-created jobs in a Replay #1 group", () => {
+    const timeline = replayedTimeline();
+    const groups = groupRowsByRun(timeline, rowsFromTimeline(timeline));
+    expect(groups.map((group) => group.run.kind)).toEqual([
+      "original",
+      "replay",
+    ]);
+    expect(groups[0]?.rows.map((row) => row.type)).toEqual([
+      "arrival",
+      "matches",
+      "job",
+      "attempt",
+      "attempt",
+      "attempt",
+      "final",
+    ]);
+    expect(groups[1]?.rows.map((row) => row.type)).toEqual([
+      "matches",
+      "job",
+      "attempt",
+      "final",
+    ]);
+    expect(groups[1]?.run).toEqual({
+      kind: "replay",
+      number: 1,
+      at: "2026-11-11T12:10:00.000Z",
+      jobCount: 1,
+    });
+  });
+
+  it("numbers separate replays and counts their jobs", () => {
+    const base = replayedTimeline();
+    const later = "2026-11-11T13:00:00.000Z";
+    const template = base.jobs[0];
+    if (!template) throw new Error("fixture has no job");
+    const { attempts: _unused, ...info } = template;
+    void _unused;
+    const extraInfo = [10, 11].map((id) => ({
+      ...info,
+      id,
+      state: "pending" as const,
+      attempt: 0,
+      last_error: undefined,
+      created_at: later,
+      scheduled_at: later,
+      updated_at: later,
+    }));
+    const timeline = {
+      ...base,
+      jobs: [
+        ...base.jobs,
+        ...extraInfo.map((job) => ({ ...job, attempts: [] })),
+      ],
+      entries: [
+        ...base.entries,
+        ...extraInfo.map((job) => ({ kind: "job" as const, at: later, job })),
+      ],
+    };
+    const groups = groupRowsByRun(timeline, rowsFromTimeline(timeline));
+    expect(groups.map((group) => group.run)).toEqual([
+      { kind: "original", at: base.event.created_at },
+      {
+        kind: "replay",
+        number: 1,
+        at: "2026-11-11T12:10:00.000Z",
+        jobCount: 1,
+      },
+      { kind: "replay", number: 2, at: later, jobCount: 2 },
+    ]);
+    expect(groups[2]?.rows.map((row) => row.type)).toEqual(["job", "job"]);
+  });
+
+  it("treats the first jobs as a replay when no rule matched at arrival", () => {
+    const base = replayedTimeline();
+    const timeline = {
+      ...base,
+      jobs: base.jobs.filter((job) => job.id === 9),
+      entries: base.entries.filter(
+        (entry) =>
+          entry.kind === "arrival" ||
+          entry.job?.id === 9 ||
+          entry.attempt?.job_id === 9 ||
+          entry.match?.job_id === 9,
+      ),
+    };
+    const groups = groupRowsByRun(timeline, rowsFromTimeline(timeline));
+    expect(groups.map((group) => group.run.kind)).toEqual([
+      "original",
+      "replay",
+    ]);
+    expect(groups[0]?.rows.map((row) => row.type)).toEqual(["arrival"]);
   });
 });

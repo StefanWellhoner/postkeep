@@ -186,6 +186,89 @@ function lastIndexForJob(rows: TimelineRow[], jobId: number): number {
   return rows.length - 1;
 }
 
+/** Jobs created within this window of each other belong to one routing
+ * pass: the ingest that stored the event (original run) or one replay. A
+ * routing pass enqueues all of its jobs in a single transaction, so its
+ * created_at values sit within milliseconds of each other.
+ */
+export const RUN_WINDOW_MS = 1000;
+
+export type TimelineRun =
+  | { kind: "original"; at: string }
+  | { kind: "replay"; number: number; at: string; jobCount: number };
+
+export type TimelineGroup = { run: TimelineRun; rows: TimelineRow[] };
+
+/** Splits timeline rows into the original run and one group per replay
+ * (Replay #1, #2, …). Replays are not stored as their own records; a job
+ * created more than RUN_WINDOW_MS after the event arrived came from a
+ * replay, and jobs created within RUN_WINDOW_MS of each other share one.
+ */
+export function groupRowsByRun(
+  timeline: EventTimeline,
+  rows: TimelineRow[],
+): TimelineGroup[] {
+  const arrival = Date.parse(timeline.event.created_at);
+  const sorted = [...timeline.jobs].sort(
+    (a, b) =>
+      Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id,
+  );
+  const runOf = new Map<number, number>();
+  const replays: { at: string; jobCount: number }[] = [];
+  let runStart: number | undefined;
+  for (const job of sorted) {
+    const at = Date.parse(job.created_at);
+    if (replays.length === 0 && at - arrival <= RUN_WINDOW_MS) {
+      runOf.set(job.id, 0);
+      continue;
+    }
+    const current = replays[replays.length - 1];
+    if (
+      current === undefined ||
+      runStart === undefined ||
+      at - runStart > RUN_WINDOW_MS
+    ) {
+      replays.push({ at: job.created_at, jobCount: 1 });
+      runStart = at;
+    } else {
+      current.jobCount += 1;
+    }
+    runOf.set(job.id, replays.length);
+  }
+
+  const groups: TimelineGroup[] = [
+    { run: { kind: "original", at: timeline.event.created_at }, rows: [] },
+    ...replays.map((replay, index) => ({
+      run: {
+        kind: "replay" as const,
+        number: index + 1,
+        at: replay.at,
+        jobCount: replay.jobCount,
+      },
+      rows: [],
+    })),
+  ];
+  for (const row of rows) {
+    const jobId = rowJobId(row);
+    const index = jobId === undefined ? 0 : (runOf.get(jobId) ?? 0);
+    groups[index]?.rows.push(row);
+  }
+  return groups;
+}
+
+function rowJobId(row: TimelineRow): number | undefined {
+  switch (row.type) {
+    case "arrival":
+      return undefined;
+    case "matches":
+      return row.matches[0]?.job_id;
+    case "attempt":
+      return row.attempt.job_id;
+    default:
+      return row.job.id;
+  }
+}
+
 export function queuedRetryDetail(job: TimelineJobInfo): string {
   return `Next attempt ${job.attempt + 1} of ${job.max_attempts} · same target`;
 }

@@ -101,6 +101,55 @@
   color: var(--color-text-muted);
 }
 
+/* A replay generation: tinted card with the Replay #n tag and attribution,
+   grouped apart from the original run (PK-42 pack, status.replay.*). */
+.event-detail__replay {
+  margin-top: 16px;
+  padding: 12px 16px 4px;
+  border: 1px solid var(--color-replay-border);
+  border-radius: 8px;
+  background: var(--color-replay-bg);
+}
+
+.event-detail__replay-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.event-detail__replay-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.event-detail__replay-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.replay-dialog__copy,
+.replay-dialog__hint {
+  margin: 0;
+}
+
+.replay-dialog__hint {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.replay-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.replay-dialog__actions .retry-spinner {
+  margin-right: 6px;
+}
+
 .event-detail__timeline {
   list-style: none;
   margin: 0;
