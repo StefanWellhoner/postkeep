@@ -21,6 +21,7 @@ var jobCases = []testCase{
 	{"Cancel", testJobCancel},
 	{"ManualRetry", testJobManualRetry},
 	{"ManualRetryAndCancelRace", testJobManualRetryAndCancelRace},
+	{"StaleCompleteAfterManualRetryOrCancel", testJobStaleCompleteAfterManualRetryOrCancel},
 	{"FinishRequiresRunning", testJobFinishRequiresRunning},
 	{"ListFiltersAndCursor", testJobListCursor},
 	{"ListByEventOldestFirst", testJobListByEvent},
@@ -421,6 +422,55 @@ func testJobManualRetryAndCancelRace(t *testing.T, s store.Store) {
 			wantState(t, got, store.JobStateCompleted)
 		default:
 			t.Fatalf("unexpected winner %q", wins.name)
+		}
+	})
+}
+
+// testJobStaleCompleteAfterManualRetryOrCancel pins the lease guard for the
+// PK-89 paths: a worker that still believes it holds attempt N must not
+// finalize after a manual retry and reclaim at attempt N+1, or after a
+// cancel (PK-90).
+func testJobStaleCompleteAfterManualRetryOrCancel(t *testing.T, s store.Store) {
+	t.Run("after manual retry and reclaim", func(t *testing.T) {
+		enqueue(t, s, "stale-retry")
+		stale := claimOne(t, s, "stale-retry", "w-old", time.Minute)
+		must(s.FailJob(ctx(t), heldFail(stale, "fatal", store.AttemptMeta{}))).get(t)
+		must(s.ManualRetryJob(ctx(t), stale.ID)).get(t)
+		owner := claimOne(t, s, "stale-retry", "w-new", time.Minute)
+		if owner.ID != stale.ID || owner.Attempt != stale.Attempt+1 {
+			t.Fatalf("reclaimed = %+v, want job %d at attempt %d", owner, stale.ID, stale.Attempt+1)
+		}
+
+		_, err := s.CompleteJob(ctx(t), heldComplete(stale, store.AttemptMeta{Output: []byte("stale")}))
+		wantErr(t, err, store.ErrConflict)
+		got := must(s.GetJob(ctx(t), stale.ID)).get(t)
+		wantState(t, got, store.JobStateRunning)
+		if got.LeaseOwner != "w-new" || got.Attempt != owner.Attempt {
+			t.Fatalf("job after stale complete = %+v, want still leased to w-new at attempt %d", got, owner.Attempt)
+		}
+
+		must(s.CompleteJob(ctx(t), heldComplete(owner, store.AttemptMeta{}))).get(t)
+		as := must(s.ListAttempts(ctx(t), stale.ID, 0)).get(t)
+		if len(as) != 2 || as[0].Number != stale.Attempt || as[1].Number != owner.Attempt {
+			t.Fatalf("attempts = %+v, want the original failure and the new owner's success only", as)
+		}
+		for _, a := range as {
+			if string(a.Output) == "stale" {
+				t.Fatalf("stale output persisted: %+v", as)
+			}
+		}
+	})
+
+	t.Run("after cancel", func(t *testing.T) {
+		enqueue(t, s, "stale-cancel")
+		stale := claimOne(t, s, "stale-cancel", "w-old", time.Minute)
+		must(s.CancelJob(ctx(t), stale.ID)).get(t)
+
+		_, err := s.CompleteJob(ctx(t), heldComplete(stale, store.AttemptMeta{}))
+		wantErr(t, err, store.ErrConflict)
+		wantState(t, must(s.GetJob(ctx(t), stale.ID)).get(t), store.JobStateCancelled)
+		if as := must(s.ListAttempts(ctx(t), stale.ID, 0)).get(t); len(as) != 0 {
+			t.Fatalf("attempts = %+v, want none after a cancelled lease", as)
 		}
 	})
 }

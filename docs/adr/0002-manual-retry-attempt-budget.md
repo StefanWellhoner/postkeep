@@ -55,6 +55,8 @@ Cancel is unchanged: only `pending` or `running` jobs can be cancelled. A failed
 
 PK-89 implements this decision. Store tests cover two successive retries with N=2 (`max_attempts` goes 2, then 4, then 6), plus the eligible transition, ineligible states, unknown ids, preserved attempt numbers, a v3-to-v4 backfill, and a concurrent update that matches no row (`ErrConflict` / HTTP 409).
 
+PK-90 adds `CHECK (original_max_attempts > 0)` in schema version 5, exposes the column on the job list, retry/cancel, and timeline payloads, and has the HTTP retry and cancel routes call `Client.Retry` / `Client.Cancel`.
+
 ## Pros and Cons of the Options
 
 ### Reset `attempt` to 0 and keep `max_attempts` unchanged

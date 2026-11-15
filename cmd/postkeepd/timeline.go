@@ -141,10 +141,12 @@ type timelineJobInfoJSON struct {
 	EventID     int64          `json:"event_id,omitempty"`
 	Attempt     int            `json:"attempt"`
 	MaxAttempts int            `json:"max_attempts"`
-	ScheduledAt time.Time      `json:"scheduled_at"`
-	LastError   string         `json:"last_error,omitempty"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
+	// OriginalMaxAttempts is the enqueue-time budget (see jobListItemJSON).
+	OriginalMaxAttempts int       `json:"original_max_attempts"`
+	ScheduledAt         time.Time `json:"scheduled_at"`
+	LastError           string    `json:"last_error,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type timelineJobJSON struct {
@@ -228,7 +230,7 @@ func encodeTimelineRule(r postkeep.Rule) timelineRuleJSON {
 func encodeTimelineJobInfo(j store.Job) timelineJobInfoJSON {
 	out := timelineJobInfoJSON{
 		ID: j.ID, Queue: j.Queue, Kind: j.Kind, State: j.State,
-		Attempt: j.Attempt, MaxAttempts: j.MaxAttempts,
+		Attempt: j.Attempt, MaxAttempts: j.MaxAttempts, OriginalMaxAttempts: j.OriginalMaxAttempts,
 		ScheduledAt: j.ScheduledAt, LastError: j.LastError,
 		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt,
 	}

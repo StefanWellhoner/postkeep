@@ -372,7 +372,7 @@ const retryCopy = {
   conflictHint: "Refresh the timeline to see its current state.",
   refresh: "Refresh",
   missing: "Job not found. It may have been purged.",
-  network: "Couldn’t reach the API. Please try again.",
+  network: "Couldn’t reach the API. The job was not retried.",
 } as const;
 
 function retryStatus(error: unknown): number | undefined {
@@ -471,9 +471,22 @@ function JobRetryAction({
 
   if (retry.error) {
     return (
-      <p className="retry-message retry-message--error" role="alert">
-        {retryCopy.network}
-      </p>
+      <div className="event-detail__item-actions event-detail__item-actions--stack">
+        <p className="retry-message retry-message--warning" role="alert">
+          {retryCopy.network}
+        </p>
+        <Button
+          ref={defaultRef}
+          variant="secondary"
+          size="small"
+          onClick={() => {
+            retry.reset();
+            setConfirming(true);
+          }}
+        >
+          {retryCopy.button}
+        </Button>
+      </div>
     );
   }
 

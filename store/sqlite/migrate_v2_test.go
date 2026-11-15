@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/migrate"
@@ -71,8 +72,8 @@ func TestMigrateAttemptMetadataFromV1(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3, 4}) {
-		t.Fatalf("schema versions = %v, want [1 2 3 4]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4 5]", versions)
 	}
 
 	job := must(db.GetJob(ctx, 1)).get(t)
@@ -192,12 +193,111 @@ func TestMigrateOriginalMaxAttemptsFromV3(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3, 4}) {
-		t.Fatalf("schema versions = %v, want [1 2 3 4]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4 5]", versions)
 	}
 
 	job := must(db.GetJob(ctx, 1)).get(t)
 	if job.Attempt != 2 || job.MaxAttempts != 2 || job.OriginalMaxAttempts != 2 {
 		t.Fatalf("backfilled job = %+v, want attempt 2 max 2 original 2", job)
+	}
+}
+
+// A v4 database picks up the original_max_attempts > 0 check on Open. Rows
+// left at 0 are repaired from max_attempts first, and afterwards an insert
+// or update that would store 0 is rejected (PK-90).
+func TestMigrateOriginalMaxAttemptsCheckFromV4(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v4.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migs, err := sqlite.LoadMigrationsForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uptoV4 []migrate.Migration
+	for _, m := range migs {
+		if m.Version <= 4 {
+			uptoV4 = append(uptoV4, m)
+		}
+	}
+	if len(uptoV4) != 4 {
+		t.Fatalf("v1..v4 migrations = %d", len(uptoV4))
+	}
+	if err := migrate.Apply(ctx, raw, uptoV4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO queues (name, paused, created_at, updated_at) VALUES ('q', 0, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	// An insert path that forgot the column gets DEFAULT 0 at v4.
+	if _, err := raw.ExecContext(ctx, `INSERT INTO jobs (queue, kind, args, state, attempt, max_attempts, scheduled_at, created_at, updated_at)
+		VALUES ('q', 'k', x'', 'failed', 2, 2, 1, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sqlite.OpenDB(ctx, path, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	job := must(db.GetJob(ctx, 1)).get(t)
+	if job.OriginalMaxAttempts != 2 {
+		t.Fatalf("repaired job = %+v, want original_max_attempts 2", job)
+	}
+
+	w := db.RawForTest()
+	var ddl string
+	if err := w.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'`).Scan(&ddl); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ddl, "CHECK (original_max_attempts > 0)") {
+		t.Fatalf("jobs DDL missing CHECK: %s", ddl)
+	}
+
+	_, err = w.ExecContext(ctx, `INSERT INTO jobs (queue, kind, args, state, attempt, max_attempts, scheduled_at, created_at, updated_at)
+		VALUES ('q', 'k', x'', 'pending', 0, 3, 1, 1, 1)`)
+	if err == nil {
+		t.Fatal("insert without original_max_attempts succeeded, want NOT NULL or CHECK failure")
+	}
+	_, err = w.ExecContext(ctx, `INSERT INTO jobs (queue, kind, args, state, attempt, max_attempts, original_max_attempts, scheduled_at, created_at, updated_at)
+		VALUES ('q', 'k', x'', 'pending', 0, 3, 0, 1, 1, 1)`)
+	if err == nil || !strings.Contains(err.Error(), "original_max_attempts") {
+		t.Fatalf("insert original_max_attempts=0: err = %v, want check failure", err)
+	}
+	_, err = w.ExecContext(ctx, `UPDATE jobs SET original_max_attempts = 0 WHERE id = 1`)
+	if err == nil || !strings.Contains(err.Error(), "original_max_attempts") {
+		t.Fatalf("update to 0: err = %v, want check failure", err)
+	}
+	if _, err := w.ExecContext(ctx, `UPDATE jobs SET original_max_attempts = 5 WHERE id = 1`); err != nil {
+		t.Fatalf("update to 5: %v", err)
+	}
+
+	// Attempt history must survive the rebuild, and ON DELETE CASCADE must
+	// still point at jobs.
+	if _, err := w.ExecContext(ctx, `INSERT INTO job_attempts (job_id, number, started_at, finished_at, error, output)
+		VALUES (1, 1, 1, 1, '', x'')`); err != nil {
+		t.Fatalf("insert attempt after rebuild: %v", err)
+	}
+	var n int
+	if err := w.QueryRowContext(ctx, `SELECT COUNT(*) FROM job_attempts WHERE job_id = 1`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("attempts after rebuild: n=%d err=%v", n, err)
+	}
+	if _, err := w.ExecContext(ctx, `DELETE FROM jobs WHERE id = 1`); err != nil {
+		t.Fatalf("delete job: %v", err)
+	}
+	if err := w.QueryRowContext(ctx, `SELECT COUNT(*) FROM job_attempts WHERE job_id = 1`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("attempts after job delete: n=%d err=%v, want cascade", n, err)
+	}
+
+	var fk int
+	if err := w.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&fk); err != nil || fk != 0 {
+		t.Fatalf("foreign_key_check = %d err=%v", fk, err)
 	}
 }

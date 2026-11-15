@@ -20,7 +20,7 @@ const pollCacheControl = "private, no-cache"
 //
 // The ETag is a body hash, not a write generation: some fields are derived
 // from the request time (job display state, events in the last 24 h), so a
-// generation counter could serve stale data. See docs/adr/0003.
+// generation counter could serve stale data. See docs/adr/0004.
 func withETag(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {

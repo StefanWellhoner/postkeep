@@ -101,7 +101,7 @@ The JSON object has:
 The same `/api` tree (also behind Basic auth) serves list and queue-control endpoints used by the UI:
 
 - `GET /api/events` — recent events, newest first. Each item includes redacted `headers`, a `job_count`, and an `outcome` (`no_rule_matched`, `jobs_pending`, `all_succeeded`, `some_failed`, or `cancelled`). `cancelled` is used only when every job of the event is cancelled; a mix of succeeded and cancelled stays `all_succeeded`. Bodies are omitted; use the timeline API for one event's payload.
-- `GET /api/jobs` — jobs, newest first. Each item has the stored `state` (`pending`, `running`, `completed`, `failed`, `cancelled`) and a derived `display_state`. Filter with `state`, `display_state`, `queue`, and `kind`.
+- `GET /api/jobs` — jobs, newest first. Each item has the stored `state` (`pending`, `running`, `completed`, `failed`, `cancelled`), a derived `display_state`, and `original_max_attempts` (the enqueue-time budget; a `max_attempts` above it means the job has been manually retried). Filter with `state`, `display_state`, `queue`, and `kind`.
 - `GET /api/queues` — queues by name, with `paused`, `depth` (pending jobs), `running`, and `failed`.
 - `GET /api/counts` — totals for the sidebar and Overview: `events`, `events_24h`, `jobs` (by display state, plus `total`), `queues`, `queues_paused`, and the configured `webhook_endpoints`, `routing_rules`, and `http_targets`.
 - `POST /api/queues/{name}/pause` and `POST /api/queues/{name}/resume` — pause stops new claims from that queue; jobs already running finish. An unknown queue returns `404 {"error":"queue not found"}`.
@@ -112,7 +112,7 @@ State-changing `/api` requests (POST, PUT, PATCH, DELETE) also require a non-emp
 
 List results are bounded: `limit` defaults to 50 and is capped at 1000. Events and jobs take a `before` cursor (the `id` of the last item on the previous page). Queues are name-ascending and take `after` (the last name). Invalid `limit` or `before` values return `400`. Server errors are logged with the error, route, and status, never request or response headers or bodies.
 
-The polled GETs (`/api/events`, `/api/jobs`, `/api/queues`, `/api/counts` and the event timeline) send a strong `ETag` (a hash of the JSON body) with `Cache-Control: private, no-cache`. A request whose `If-None-Match` names the current tag gets `304 Not Modified` with no body, so the UI's 5-second poll costs almost nothing while nothing changes. Error responses carry neither header. See [ADR 0003](docs/adr/0003-live-updates-by-polling.md).
+The polled GETs (`/api/events`, `/api/jobs`, `/api/queues`, `/api/counts` and the event timeline) send a strong `ETag` (a hash of the JSON body) with `Cache-Control: private, no-cache`. A request whose `If-None-Match` names the current tag gets `304 Not Modified` with no body, so the UI's 5-second poll costs almost nothing while nothing changes. Error responses carry neither header. See [ADR 0004](docs/adr/0004-live-updates-by-polling.md).
 
 `display_state` splits pending jobs with a caller-supplied clock (never the database's own now):
 
