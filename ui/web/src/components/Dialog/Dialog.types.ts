@@ -8,4 +8,6 @@ export type DialogProps = Omit<
   onClose: () => void;
   title: React.ReactNode;
   size?: DialogSize;
+  /** Disables the header Close (X) button, e.g. while a request runs. */
+  closeDisabled?: boolean;
 };

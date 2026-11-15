@@ -15,6 +15,7 @@ function Dialog({
   onClose,
   title,
   size = "medium",
+  closeDisabled = false,
   className,
   children,
   ref,
@@ -63,6 +64,7 @@ function Dialog({
           variant="ghost"
           size="small"
           aria-label="Close"
+          disabled={closeDisabled}
           onClick={onClose}
         >
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">

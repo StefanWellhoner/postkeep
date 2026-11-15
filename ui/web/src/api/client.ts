@@ -193,3 +193,8 @@ export async function retryJob(id: number): Promise<JobItem> {
   const path = `/api/jobs/${encodeURIComponent(String(id))}/retry`;
   return parse(jobItemSchema, await request(path, { method: "POST" }), path);
 }
+
+export async function replayEvent(id: number): Promise<JobsList> {
+  const path = `/api/events/${encodeURIComponent(String(id))}/replay`;
+  return parse(jobsListSchema, await request(path, { method: "POST" }), path);
+}
