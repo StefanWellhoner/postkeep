@@ -351,12 +351,16 @@ describe("EventDetailPage", () => {
     expect(screen.queryByText(/secret-should-not-show/)).toBeNull();
   });
 
-  it("shows an inline error when the retry request fails on the network", async () => {
+  it("shows a muted inline alert and keeps Retry when the request fails on the network", async () => {
     stubApi({ retryNetworkError: true });
     renderDetail("/events/21");
     await confirmRetry();
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Couldn’t reach the API. Please try again.");
+    expect(alert.textContent).toBe(
+      "Couldn’t reach the API. The job was not retried.",
+    );
     expect(alert.textContent).not.toMatch(/\b\d{3}\b/);
+    expect(alert.className).toContain("retry-message--warning");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });
