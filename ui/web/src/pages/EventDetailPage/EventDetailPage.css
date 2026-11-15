@@ -130,6 +130,15 @@
   color: var(--color-text-muted);
 }
 
+/* Visible reason next to the disabled Replay button (Dana, PR 57 QA). */
+.replay-retention-note {
+  max-width: 22rem;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--color-text-muted);
+  text-align: right;
+}
+
 .replay-dialog__copy,
 .replay-dialog__hint {
   margin: 0;
@@ -144,10 +153,6 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.replay-dialog__actions .retry-spinner {
-  margin-right: 6px;
 }
 
 .event-detail__timeline {

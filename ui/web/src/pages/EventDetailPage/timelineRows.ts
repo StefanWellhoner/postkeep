@@ -203,6 +203,13 @@ export type TimelineGroup = { run: TimelineRun; rows: TimelineRow[] };
  * (Replay #1, #2, …). Replays are not stored as their own records; a job
  * created more than RUN_WINDOW_MS after the event arrived came from a
  * replay, and jobs created within RUN_WINDOW_MS of each other share one.
+ *
+ * Accepted MVP limitation: two replays started less than RUN_WINDOW_MS
+ * apart show as one Replay #n card with their jobs combined. Likewise, a
+ * library caller that sets NewEvent.CreatedAt more than RUN_WINDOW_MS in
+ * the past gets its ingest jobs (stamped at enqueue time) labelled as a
+ * replay; postkeepd never does that. A stored replay marker on jobs is the
+ * follow-up fix (Next), not part of PK-36.
  */
 export function groupRowsByRun(
   timeline: EventTimeline,

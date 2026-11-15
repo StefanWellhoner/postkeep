@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import EventDetailPage from "./EventDetailPage";
 import {
@@ -423,6 +429,13 @@ describe("EventDetailPage", () => {
       });
       expect(pending.hasAttribute("disabled")).toBe(true);
       expect(pending.getAttribute("aria-busy")).toBe("true");
+      // PK-41 override: full opacity and cursor wait, not the disabled fade.
+      expect(pending.classList.contains("retry-pending__button")).toBe(true);
+      expect(
+        within(dialog)
+          .getByRole("button", { name: "Close" })
+          .hasAttribute("disabled"),
+      ).toBe(true);
       expect(
         within(dialog)
           .getByRole("button", { name: "Cancel" })
@@ -488,7 +501,9 @@ describe("EventDetailPage", () => {
       const alert = await screen.findByRole("alert");
       expect(within(alert).getByText("Replay failed")).toBeTruthy();
       expect(
-        within(alert).getByText("Couldn’t reach the API. Please try again."),
+        within(alert).getByText(
+          "Couldn’t reach the API. The event was not replayed.",
+        ),
       ).toBeTruthy();
       expect(screen.getByRole("button", { name: "Replay event" })).toBeTruthy();
     });
@@ -505,9 +520,35 @@ describe("EventDetailPage", () => {
       expect(replay.hasAttribute("disabled")).toBe(true);
       const describedBy = replay.getAttribute("aria-describedby");
       expect(describedBy).toBeTruthy();
-      expect(document.getElementById(describedBy ?? "")?.textContent).toBe(
+      const note = document.getElementById(describedBy ?? "");
+      expect(note?.textContent).toBe(
         "This event is outside the 7-day retention window and can’t be replayed.",
       );
+      expect(note?.classList.contains("visually-hidden")).toBe(false);
+      expect(
+        screen.getByText(
+          "This event is outside the 7-day retention window and can’t be replayed.",
+        ),
+      ).toBe(note);
+      expect(replay.hasAttribute("title")).toBe(false);
+    });
+
+    it("POSTs once when confirm is double-clicked", async () => {
+      const fetchMock = stubApi({
+        replay: { jobs: [jobFixture(9, { event_id: 21 })] },
+      });
+      renderDetail("/events/21");
+      const dialog = await openReplayConfirm();
+      const confirm = within(dialog).getByRole("button", {
+        name: "Replay event",
+      });
+      // Two native clicks before React re-renders the pending state.
+      act(() => {
+        confirm.click();
+        confirm.click();
+      });
+      expect(await screen.findByText("Replay started")).toBeTruthy();
+      expect(replayPosts(fetchMock)).toHaveLength(1);
     });
 
     it("groups replay-created jobs under a Replay #1 card", async () => {

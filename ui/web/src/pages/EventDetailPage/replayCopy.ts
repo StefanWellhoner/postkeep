@@ -10,7 +10,7 @@ export const replayCopy = {
   noMatch: "No routing rule matches this event now, so no jobs were created.",
   failedTitle: "Replay failed",
   missing: "Event not found. It may have been purged.",
-  network: "Couldn’t reach the API. Please try again.",
+  network: "Couldn’t reach the API. The event was not replayed.",
 } as const;
 
 export function replaySuccessMessage(jobCount: number): string {

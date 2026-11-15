@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import type { ToastColor } from "../../components/Toast/Toast.types";
 import { Button, Dialog } from "../../components";
 import { APIError } from "../../api/client";
 import { useReplayEventMutation } from "../../api/query";
@@ -6,14 +7,14 @@ import { useToast } from "../../hooks/useToast";
 import { formatAbsoluteTimestamp, isWithinRetention } from "../../lib/format";
 import { replayCopy, replaySuccessMessage } from "./replayCopy";
 
-function failureReason(error: unknown): string {
+function failure(error: unknown): { reason: string; color: ToastColor } {
   if (error instanceof APIError) {
     if (error.status === 404) {
-      return replayCopy.missing;
+      return { reason: replayCopy.missing, color: "danger" };
     }
-    return error.message;
+    return { reason: error.message, color: "danger" };
   }
-  return replayCopy.network;
+  return { reason: replayCopy.network, color: "neutral" };
 }
 
 /** The page-header Replay action: confirm, POST /api/events/{id}/replay,
@@ -30,6 +31,9 @@ function ReplayEventAction({
   const { pushToast } = useToast();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // Set synchronously on the first confirm so a double-click cannot POST
+  // twice before React re-renders the disabled pending state.
+  const inFlight = useRef(false);
   const replayable = isWithinRetention(createdAt);
   const pending = replay.isPending;
 
@@ -40,6 +44,8 @@ function ReplayEventAction({
   }
 
   async function confirm() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     try {
       const result = await replay.mutateAsync(eventId);
       const count = result.jobs.length;
@@ -57,14 +63,16 @@ function ReplayEventAction({
             },
       );
     } catch (error) {
+      const { reason, color } = failure(error);
       pushToast({
         title: replayCopy.failedTitle,
-        message: failureReason(error),
-        color: "neutral",
+        message: reason,
+        color,
         role: "alert",
         duration: null,
       });
     } finally {
+      inFlight.current = false;
       replay.reset();
       setOpen(false);
       triggerRef.current?.focus();
@@ -73,11 +81,18 @@ function ReplayEventAction({
 
   return (
     <>
+      {replayable ? null : (
+        <span
+          id={`replay-retention-${eventId}`}
+          className="replay-retention-note"
+        >
+          {replayCopy.outsideRetention}
+        </span>
+      )}
       <Button
         ref={triggerRef}
         disabled={!replayable || pending}
         aria-busy={pending || undefined}
-        title={replayable ? undefined : replayCopy.outsideRetention}
         aria-describedby={
           replayable ? undefined : `replay-retention-${eventId}`
         }
@@ -85,17 +100,13 @@ function ReplayEventAction({
       >
         {replayCopy.button}
       </Button>
-      {replayable ? null : (
-        <span id={`replay-retention-${eventId}`} className="visually-hidden">
-          {replayCopy.outsideRetention}
-        </span>
-      )}
       <Dialog
         open={open}
         onClose={close}
         title={replayCopy.confirmTitle}
         size="small"
         className="replay-dialog"
+        closeDisabled={pending}
       >
         <p className="replay-dialog__copy">
           Replay sends event <code>{eventId}</code> through the{" "}
@@ -110,20 +121,19 @@ function ReplayEventAction({
           <Button variant="secondary" disabled={pending} onClick={close}>
             {replayCopy.cancel}
           </Button>
-          <Button
-            disabled={pending}
-            aria-busy={pending || undefined}
-            onClick={() => void confirm()}
-          >
-            {pending ? (
-              <>
-                <span className="retry-spinner" aria-hidden="true" />
-                {replayCopy.pending}
-              </>
-            ) : (
-              replayCopy.button
-            )}
-          </Button>
+          {pending ? (
+            <Button
+              variant="secondary"
+              className="retry-pending__button"
+              disabled
+              aria-busy="true"
+            >
+              <span className="retry-spinner" aria-hidden="true" />
+              {replayCopy.pending}
+            </Button>
+          ) : (
+            <Button onClick={() => void confirm()}>{replayCopy.button}</Button>
+          )}
         </div>
         {pending ? (
           <span className="visually-hidden" aria-live="polite">

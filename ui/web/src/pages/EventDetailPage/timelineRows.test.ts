@@ -164,6 +164,43 @@ describe("groupRowsByRun", () => {
     expect(groups[2]?.rows.map((row) => row.type)).toEqual(["job", "job"]);
   });
 
+  it("merges two replays less than RUN_WINDOW_MS apart into one card", () => {
+    const base = replayedTimeline();
+    const template = base.jobs[1];
+    if (!template) throw new Error("fixture has no replay job");
+    const { attempts: _unused, ...info } = template;
+    void _unused;
+    // A second replay 600 ms after Replay #1: inside the 1 s window.
+    const soon = "2026-11-11T12:10:00.600Z";
+    const second = {
+      ...info,
+      id: 12,
+      state: "pending" as const,
+      attempt: 0,
+      created_at: soon,
+      scheduled_at: soon,
+      updated_at: soon,
+    };
+    const timeline = {
+      ...base,
+      jobs: [...base.jobs, { ...second, attempts: [] }],
+      entries: [
+        ...base.entries,
+        { kind: "job" as const, at: soon, job: second },
+      ],
+    };
+    const groups = groupRowsByRun(timeline, rowsFromTimeline(timeline));
+    expect(groups.map((group) => group.run)).toEqual([
+      { kind: "original", at: base.event.created_at },
+      {
+        kind: "replay",
+        number: 1,
+        at: "2026-11-11T12:10:00.000Z",
+        jobCount: 2,
+      },
+    ]);
+  });
+
   it("treats the first jobs as a replay when no rule matched at arrival", () => {
     const base = replayedTimeline();
     const timeline = {
