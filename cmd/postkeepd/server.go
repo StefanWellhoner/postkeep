@@ -25,6 +25,7 @@ type httpSource struct {
 	ln     net.Listener
 	errc   chan error // receives a non-shutdown Serve error
 	tl     timelineLoader
+	replay eventReplayer
 	store  apiStore
 	log    zerolog.Logger
 	now    func() time.Time
@@ -92,6 +93,7 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.Handle(timelinePattern, timelineHandler{load: s.tl, log: s.log})
+	mux.Handle(replayPattern, replayHandler{replay: s.replay, log: s.log, now: s.now})
 	apiHandler{store: s.store, log: s.log, now: s.now, extras: s.extras}.register(mux)
 	uih, err := ui.Handler()
 	if err != nil {
