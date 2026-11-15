@@ -121,10 +121,12 @@ export function isManualRetryQueued(job: TimelineJob): boolean {
   if (job.state !== "pending" || job.last_error) {
     return false;
   }
-  if (job.attempt <= 0 || job.attempts.length !== job.attempt) {
+  // Manual retry raises max_attempts above the enqueue-time budget
+  // (ADR 0002). Do not infer this from attempt history alone.
+  if (job.max_attempts <= job.original_max_attempts) {
     return false;
   }
-  if (job.max_attempts <= job.attempt) {
+  if (job.attempt <= 0 || job.attempts.length !== job.attempt) {
     return false;
   }
   const last = job.attempts[job.attempts.length - 1];
