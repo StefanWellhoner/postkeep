@@ -138,7 +138,7 @@ func TestSPAFallback(t *testing.T) {
 
 func TestReservedPathsNotServed(t *testing.T) {
 	h := newHandler(testFS())
-	for _, p := range []string{"/api", "/api/events", "/api/nope", "/in/open", "/healthz", "/metrics"} {
+	for _, p := range []string{"/api", "/api/events", "/api/nope", "/in/open", "/healthz", "/readyz", "/metrics"} {
 		rr := do(h, http.MethodGet, p, nil)
 		if rr.Code != http.StatusNotFound {
 			t.Fatalf("%s = %d, want 404", p, rr.Code)

@@ -143,3 +143,68 @@ func TestFromFS(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
+
+func TestEnsureApplied(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		setup   func(*testing.T, *sql.DB)
+		migs    []migrate.Migration
+		wantErr error
+	}{
+		{
+			name:    "no version table",
+			setup:   func(*testing.T, *sql.DB) {},
+			migs:    base,
+			wantErr: migrate.ErrPending,
+		},
+		{
+			name: "partial",
+			setup: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				if err := migrate.Apply(ctx, db, base[:1]); err != nil {
+					t.Fatal(err)
+				}
+			},
+			migs:    base,
+			wantErr: migrate.ErrPending,
+		},
+		{
+			name: "complete",
+			setup: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				if err := migrate.Apply(ctx, db, base); err != nil {
+					t.Fatal(err)
+				}
+			},
+			migs: base,
+		},
+		{
+			name: "database ahead",
+			setup: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				if err := migrate.Apply(ctx, db, base); err != nil {
+					t.Fatal(err)
+				}
+			},
+			migs:    base[1:], // only version 1 known
+			wantErr: migrate.ErrUnknownVersion,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openDB(t)
+			tt.setup(t, db)
+			err := migrate.EnsureApplied(ctx, db, tt.migs)
+			if tt.wantErr == nil {
+				if err != nil {
+					t.Fatalf("EnsureApplied: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("EnsureApplied: %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}

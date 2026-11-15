@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"go.opentelemetry.io/otel/metric"
 )
 
 // Outcome errors, wrapped by Forwarder.Do so callers can use errors.Is.
@@ -50,6 +51,9 @@ type Forwarder struct {
 	// rewriteAddr, if set (tests only), replaces the host:port being
 	// dialled, to simulate DNS answers without a resolver.
 	rewriteAddr func(addr string) string
+
+	latency    metric.Float64Histogram
+	hasLatency bool
 }
 
 // New validates t, applies defaults and returns a Forwarder with its own
@@ -111,9 +115,15 @@ func (f *Forwarder) Kind() string { return f.t.Kind() }
 // Do sends body to the target with the configured method and headers and
 // classifies the response. A nil error means a 2xx response. ctx bounds
 // the request together with Target.Timeout.
-func (f *Forwarder) Do(ctx context.Context, body []byte) (Result, error) {
-	res := Result{Target: f.t.Name}
+func (f *Forwarder) Do(ctx context.Context, body []byte) (res Result, err error) {
+	res = Result{Target: f.t.Name}
 	start := time.Now()
+	defer func() {
+		if res.Duration == 0 {
+			res.Duration = time.Since(start)
+		}
+		f.observeAttempt(ctx, res, err)
+	}()
 
 	req, err := http.NewRequestWithContext(ctx, f.t.Method, f.t.URL, bytes.NewReader(body))
 	if err != nil {

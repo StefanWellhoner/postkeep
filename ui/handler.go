@@ -26,7 +26,7 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 
 // when the client accepts it (gzip is precomputed at init). index.html,
 // /theme.js, favicons, and unknown non-API routes (the SPA fallback)
 // are served with Cache-Control: private, no-cache. Paths under /api,
-// /in, /healthz and /metrics are not served by this handler so the
+// /in, /healthz, /readyz and /metrics are not served by this handler so the
 // daemon mux can keep those routes.
 func Handler() (http.Handler, error) {
 	fsys, err := FS()
@@ -181,11 +181,11 @@ func requestPath(p string) (string, bool) {
 }
 
 // reservedPath reports routes the daemon owns. The handler 404s them so a
-// catch-all mux pattern cannot swallow /api, ingest, health or metrics.
+// catch-all mux pattern cannot swallow /api, ingest, health, readiness or metrics.
 func reservedPath(p string) bool {
 	return p == "/api" || strings.HasPrefix(p, "/api/") ||
 		p == "/in" || strings.HasPrefix(p, "/in/") ||
-		p == "/healthz" || p == "/metrics"
+		p == "/healthz" || p == "/readyz" || p == "/metrics"
 }
 
 // isHashedAsset reports files under assets/. Vite puts content-hashed
