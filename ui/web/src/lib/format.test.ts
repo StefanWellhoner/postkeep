@@ -9,6 +9,7 @@ import {
   formatRange,
   formatTimestamp,
   isZeroTime,
+  isWithinRetention,
   replayableUntil,
 } from "./format";
 
@@ -73,5 +74,25 @@ describe("format helpers", () => {
       "2026-11-18T12:02:11.204Z",
     );
     expect(formatAbsoluteTimestamp("2026-11-18T12:02:11.204Z")).toMatch(/18/);
+  });
+});
+
+describe("isWithinRetention", () => {
+  const created = "2026-11-11T12:02:11.204Z";
+
+  it("is true before the seven days are up", () => {
+    expect(
+      isWithinRetention(created, Date.parse("2026-11-18T12:02:11.203Z")),
+    ).toBe(true);
+  });
+
+  it("is false once the seven days are up", () => {
+    expect(
+      isWithinRetention(created, Date.parse("2026-11-18T12:02:11.204Z")),
+    ).toBe(false);
+  });
+
+  it("is false for an unparseable timestamp", () => {
+    expect(isWithinRetention("nope", Date.parse(created))).toBe(false);
   });
 });

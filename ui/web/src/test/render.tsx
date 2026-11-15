@@ -45,6 +45,11 @@ export type ApiStub = {
   retryWait?: Promise<void>;
   retryNetworkError?: boolean;
   onRetry?: () => void;
+  replay?: unknown;
+  replayStatus?: number;
+  replayWait?: Promise<void>;
+  replayNetworkError?: boolean;
+  onReplay?: () => void;
 };
 
 export function defaultApiData() {
@@ -100,6 +105,19 @@ export function stubApi(data: ApiStub = {}): ReturnType<typeof vi.fn> {
         return jsonResponse(payload, data.timelineStatus ?? 200);
       }
       return jsonResponse(timelineFixture(), 200);
+    }
+    if (method === "POST" && /\/api\/events\/\d+\/replay(?:\?|$)/.test(url)) {
+      data.onReplay?.();
+      const respond = () => {
+        if (data.replayNetworkError) {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        return jsonResponse(
+          data.replay ?? { jobs: [] },
+          data.replayStatus ?? 200,
+        );
+      };
+      return data.replayWait ? data.replayWait.then(respond) : respond();
     }
     if (url.startsWith("/api/events")) return jsonResponse(resolved.events);
     if (method === "POST" && /\/api\/jobs\/\d+\/retry(?:\?|$)/.test(url)) {

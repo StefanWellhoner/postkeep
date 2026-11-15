@@ -8,6 +8,7 @@ import {
   fetchEventTimeline,
   fetchEvents,
   pauseQueue,
+  replayEvent,
   requestHeaders,
   resumeQueue,
   retryJob,
@@ -16,6 +17,7 @@ import { countNewerEvents } from "./query";
 import {
   eventFixture,
   isoNow,
+  jobFixture,
   retriedPendingJobItem,
   timelineFixture,
 } from "../test/fixtures";
@@ -233,5 +235,50 @@ describe("retryJob", () => {
       status: 409,
       message: "job cannot be retried",
     } satisfies Partial<APIError>);
+  });
+});
+
+describe("replayEvent", () => {
+  it("POSTs with X-Postkeep-Request and parses the new jobs", async () => {
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      jsonResponse({ jobs: [jobFixture(9, { event_id: 21 })] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await replayEvent(21);
+    expect(result.jobs.map((job) => job.id)).toEqual([9]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/events/21/replay");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
+    expect(
+      new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get(csrfRequestHeader),
+    ).toBe(csrfRequestValue);
+  });
+
+  it("accepts an empty job list when no rule matches", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ jobs: [] })),
+    );
+    await expect(replayEvent(21)).resolves.toEqual({ jobs: [] });
+  });
+
+  it("raises APIError on 404", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ error: "event not found" }, 404)),
+    );
+    await expect(replayEvent(21)).rejects.toMatchObject({
+      name: "APIError",
+      status: 404,
+      message: "event not found",
+    } satisfies Partial<APIError>);
+  });
+
+  it("rejects a malformed payload at the boundary", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ jobs: [{ id: "nope" }] })),
+    );
+    await expect(replayEvent(21)).rejects.toBeInstanceOf(APIValidationError);
   });
 });

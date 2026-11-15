@@ -227,3 +227,50 @@ export function retriedPendingTimeline(id = 21): EventTimeline {
     ),
   };
 }
+
+export const replayCreatedAt = "2026-11-11T12:10:00.000Z";
+
+/** The base timeline plus one replay: job 9, created minutes after the
+ * original run, succeeded on its first attempt against the fixed target. */
+export function replayedTimeline(id = 21): EventTimeline {
+  const timeline = timelineFixture(id);
+  const rule = timeline.matches[0];
+  if (!rule) {
+    return timeline;
+  }
+  const attemptEnd = "2026-11-11T12:10:00.340Z";
+  const job = {
+    id: 9,
+    queue: "default",
+    kind: "forward.http",
+    state: "completed" as const,
+    event_id: id,
+    attempt: 1,
+    max_attempts: 3,
+    original_max_attempts: 3,
+    scheduled_at: replayCreatedAt,
+    created_at: replayCreatedAt,
+    updated_at: attemptEnd,
+  };
+  const attempt = {
+    id: 21,
+    job_id: 9,
+    number: 1,
+    started_at: "2026-11-11T12:10:00.020Z",
+    finished_at: attemptEnd,
+    output: encodeBody("ok"),
+    http_status: 200,
+    output_truncated: false,
+    output_omitted: false,
+  };
+  return {
+    ...timeline,
+    jobs: [...timeline.jobs, { ...job, attempts: [attempt] }],
+    entries: [
+      ...timeline.entries,
+      { kind: "match", at: replayCreatedAt, match: { rule, job_id: 9 } },
+      { kind: "job", at: replayCreatedAt, job },
+      { kind: "attempt", at: attemptEnd, attempt },
+    ],
+  };
+}
