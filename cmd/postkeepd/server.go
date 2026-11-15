@@ -26,6 +26,7 @@ type httpSource struct {
 	errc   chan error // receives a non-shutdown Serve error
 	tl     timelineLoader
 	store  apiStore
+	jobs   jobActions
 	log    zerolog.Logger
 	now    func() time.Time
 	extras apiExtras
@@ -92,7 +93,7 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.Handle(timelinePattern, timelineHandler{load: s.tl, log: s.log})
-	apiHandler{store: s.store, log: s.log, now: s.now, extras: s.extras}.register(mux)
+	apiHandler{store: s.store, jobs: s.jobs, log: s.log, now: s.now, extras: s.extras}.register(mux)
 	uih, err := ui.Handler()
 	if err != nil {
 		// The UI is go:embed'd at compile time; a failure here is a broken binary.

@@ -117,6 +117,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	srv := newHTTPSource(wh, ln, client)
 	srv.auth = auth
 	srv.store = client.Store()
+	srv.jobs = client
 	srv.log = log
 	srv.extras = apiExtras{
 		WebhookEndpoints: len(cfg.Webhook.Endpoints),

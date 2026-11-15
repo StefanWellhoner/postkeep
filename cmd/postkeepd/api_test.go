@@ -15,13 +15,32 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
 func apiMux(s apiStore, now func() time.Time, log zerolog.Logger, extras apiExtras) http.Handler {
 	mux := http.NewServeMux()
-	apiHandler{store: s, log: log, now: now, extras: extras}.register(mux)
+	apiHandler{store: s, jobs: testJobActions(s, log), log: log, now: now, extras: extras}.register(mux)
 	return requireAPICSRF(mux)
+}
+
+// testJobActions backs the retry/cancel routes the way postkeepd does: a
+// real *postkeep.Client over the test store. Stubs that implement
+// jobActions themselves are used as-is.
+func testJobActions(s apiStore, log zerolog.Logger) jobActions {
+	if j, ok := s.(jobActions); ok {
+		return j
+	}
+	st, ok := s.(store.Store)
+	if !ok {
+		return nil
+	}
+	c, err := postkeep.New(st, postkeep.Options{Logger: log, DisableRetention: true})
+	if err != nil {
+		panic(err)
+	}
+	return c
 }
 
 func doAPI(h http.Handler, method, path string) *httptest.ResponseRecorder {
@@ -489,10 +508,10 @@ func (s stubAPIError) PauseQueue(context.Context, string) (store.Queue, error) {
 func (s stubAPIError) ResumeQueue(context.Context, string) (store.Queue, error) {
 	return store.Queue{}, s.err
 }
-func (s stubAPIError) ManualRetryJob(context.Context, int64) (store.Job, error) {
+func (s stubAPIError) Retry(context.Context, int64) (store.Job, error) {
 	return store.Job{}, s.err
 }
-func (s stubAPIError) CancelJob(context.Context, int64) (store.Job, error) {
+func (s stubAPIError) Cancel(context.Context, int64) (store.Job, error) {
 	return store.Job{}, s.err
 }
 
@@ -577,8 +596,16 @@ func TestAPIJobRetryAndCancel(t *testing.T) {
 		if got.ID != j.ID || got.State != store.JobStatePending || got.DisplayState != store.DisplayStateAvailable {
 			t.Fatalf("retry body = %+v, want pending/available job %d", got, j.ID)
 		}
-		if got.Attempt != 1 || got.MaxAttempts != 4 {
-			t.Fatalf("budget = attempt %d max %d, want 1 and 4", got.Attempt, got.MaxAttempts)
+		if got.Attempt != 1 || got.MaxAttempts != 4 || got.OriginalMaxAttempts != 3 {
+			t.Fatalf("budget = attempt %d max %d original %d, want 1, 4 and 3", got.Attempt, got.MaxAttempts, got.OriginalMaxAttempts)
+		}
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(rr.Body.Bytes(), &top); err != nil {
+			t.Fatal(err)
+		}
+		raw, ok := top["original_max_attempts"]
+		if !ok || string(raw) != "3" {
+			t.Fatalf("original_max_attempts in payload = %s (present %v), want 3", raw, ok)
 		}
 		if got.LastError != "" {
 			t.Fatalf("last_error = %q, want empty", got.LastError)
@@ -693,6 +720,110 @@ func TestAPIJobRetryAndCancel(t *testing.T) {
 		slices.Sort(codes)
 		if codes[0] != http.StatusOK || codes[1] != http.StatusConflict {
 			t.Fatalf("concurrent retry statuses = %v (%q, %q), want 200 and 409", codes, a.body, b.body)
+		}
+	})
+}
+
+// The job action routes are POST-only; the method-scoped mux patterns must
+// answer other methods with 405, not fall through to another handler (PK-90).
+func TestAPIJobActionsMethodNotAllowed(t *testing.T) {
+	h := apiMux(openTestDB(t), nil, zerolog.Nop(), apiExtras{})
+	for _, action := range []string{"retry", "cancel"} {
+		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+			t.Run(method+" "+action, func(t *testing.T) {
+				rr := doAPICSRF(h, method, "/api/jobs/1/"+action)
+				if rr.Code != http.StatusMethodNotAllowed {
+					t.Fatalf("%s /api/jobs/1/%s = %d %s, want 405", method, action, rr.Code, rr.Body.Bytes())
+				}
+				if allow := rr.Header().Get("Allow"); !strings.Contains(allow, http.MethodPost) {
+					t.Fatalf("Allow = %q, want it to list POST", allow)
+				}
+			})
+		}
+	}
+}
+
+// recordingJobs records which Client method a route called.
+type recordingJobs struct {
+	calls []string
+	job   store.Job
+}
+
+func (r *recordingJobs) Retry(_ context.Context, id int64) (store.Job, error) {
+	r.calls = append(r.calls, "retry "+itoa(id))
+	return r.job, nil
+}
+
+func (r *recordingJobs) Cancel(_ context.Context, id int64) (store.Job, error) {
+	r.calls = append(r.calls, "cancel "+itoa(id))
+	return r.job, nil
+}
+
+// The retry and cancel routes go through the Client (jobActions), not the
+// store, so the Client can wake its claim loop and log the action (PK-90).
+func TestAPIJobActionsUseClient(t *testing.T) {
+	t.Run("routes call jobActions", func(t *testing.T) {
+		rec := &recordingJobs{job: store.Job{ID: 7, Queue: "q", Kind: "k", State: store.JobStateCancelled, MaxAttempts: 3, OriginalMaxAttempts: 3}}
+		mux := http.NewServeMux()
+		apiHandler{store: openTestDB(t), jobs: rec, log: zerolog.Nop()}.register(mux)
+		h := requireAPICSRF(mux)
+		for _, path := range []string{"/api/jobs/7/retry", "/api/jobs/7/cancel"} {
+			if rr := doAPICSRF(h, http.MethodPost, path); rr.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", path, rr.Code, rr.Body.Bytes())
+			}
+		}
+		if !slices.Equal(rec.calls, []string{"retry 7", "cancel 7"}) {
+			t.Fatalf("calls = %v, want retry then cancel through jobActions", rec.calls)
+		}
+	})
+
+	t.Run("nil job actions is a 500", func(t *testing.T) {
+		mux := http.NewServeMux()
+		apiHandler{store: openTestDB(t), log: zerolog.Nop()}.register(mux)
+		rr := doAPICSRF(requireAPICSRF(mux), http.MethodPost, "/api/jobs/1/retry")
+		if rr.Code != http.StatusInternalServerError || decodeError(t, rr) != "retry job failed" {
+			t.Fatalf("nil jobs: %d %s", rr.Code, rr.Body.Bytes())
+		}
+	})
+
+	t.Run("client logs the audit line", func(t *testing.T) {
+		ctx := context.Background()
+		s := openTestDB(t)
+		var buf bytes.Buffer
+		h := apiMux(s, nil, zerolog.New(&buf), apiExtras{})
+
+		running, err := s.EnqueueJob(ctx, store.NewJob{Queue: "audit", Kind: "send", Args: []byte(`{}`), MaxAttempts: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: "audit", WorkerID: "w", Lease: time.Minute, Limit: 1})
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("claim: %v %+v", err, claimed)
+		}
+		if rr := doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(running.ID)+"/cancel"); rr.Code != http.StatusOK {
+			t.Fatalf("cancel running: %d %s", rr.Code, rr.Body.Bytes())
+		}
+		if !strings.Contains(buf.String(), `"message":"job cancelled"`) || !strings.Contains(buf.String(), `"job_id":`+itoa(running.ID)) {
+			t.Fatalf("log = %s, want a job cancelled line with job_id %d", buf.String(), running.ID)
+		}
+
+		buf.Reset()
+		failed, err := s.EnqueueJob(ctx, store.NewJob{Queue: "audit-retry", Kind: "send", Args: []byte(`{}`), MaxAttempts: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c2, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: "audit-retry", WorkerID: "w", Lease: time.Minute, Limit: 1})
+		if err != nil || len(c2) != 1 {
+			t.Fatalf("claim: %v %+v", err, c2)
+		}
+		if _, err := s.FailJob(ctx, store.FailOpts{JobID: failed.ID, WorkerID: "w", Attempt: c2[0].Attempt, Error: "boom", MaxAttempt: true}); err != nil {
+			t.Fatal(err)
+		}
+		if rr := doAPICSRF(h, http.MethodPost, "/api/jobs/"+itoa(failed.ID)+"/retry"); rr.Code != http.StatusOK {
+			t.Fatalf("retry: %d %s", rr.Code, rr.Body.Bytes())
+		}
+		if !strings.Contains(buf.String(), `"message":"job retried"`) || !strings.Contains(buf.String(), `"job_id":`+itoa(failed.ID)) {
+			t.Fatalf("log = %s, want a job retried line with job_id %d", buf.String(), failed.ID)
 		}
 	})
 }
