@@ -247,6 +247,7 @@ export function replayedTimeline(id = 21): EventTimeline {
     event_id: id,
     attempt: 1,
     max_attempts: 3,
+    original_max_attempts: 3,
     scheduled_at: replayCreatedAt,
     created_at: replayCreatedAt,
     updated_at: attemptEnd,
