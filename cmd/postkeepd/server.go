@@ -27,6 +27,7 @@ type httpSource struct {
 	tl     timelineLoader
 	replay eventReplayer
 	store  apiStore
+	jobs   jobActions
 	log    zerolog.Logger
 	now    func() time.Time
 	extras apiExtras
@@ -94,7 +95,7 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 	})
 	mux.Handle(timelinePattern, timelineHandler{load: s.tl, log: s.log})
 	mux.Handle(replayPattern, replayHandler{replay: s.replay, log: s.log, now: s.now})
-	apiHandler{store: s.store, log: s.log, now: s.now, extras: s.extras}.register(mux)
+	apiHandler{store: s.store, jobs: s.jobs, log: s.log, now: s.now, extras: s.extras}.register(mux)
 	uih, err := ui.Handler()
 	if err != nil {
 		// The UI is go:embed'd at compile time; a failure here is a broken binary.

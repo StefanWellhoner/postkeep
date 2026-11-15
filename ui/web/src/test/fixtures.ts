@@ -57,6 +57,7 @@ export function jobFixture(
     event_id: 10,
     attempt: 1,
     max_attempts: 3,
+    original_max_attempts: 3,
     scheduled_at: isoNow,
     created_at: isoNow,
     updated_at: isoNow,
@@ -124,6 +125,7 @@ export function timelineFixture(
     event_id: id,
     attempt: 3,
     max_attempts: 3,
+    original_max_attempts: 3,
     scheduled_at: jobCreated,
     last_error: "HTTP 502 from orders-svc",
     created_at: jobCreated,
@@ -197,6 +199,7 @@ export function retriedPendingJobItem() {
     event_id: 21,
     attempt: 3,
     max_attempts: 6,
+    original_max_attempts: 3,
     last_error: undefined,
   });
 }
@@ -212,6 +215,7 @@ export function retriedPendingTimeline(id = 21): EventTimeline {
     state: "pending" as const,
     attempt: 3,
     max_attempts: 6,
+    original_max_attempts: 3,
     last_error: undefined,
     updated_at: "2026-11-11T12:04:00.000Z",
   };

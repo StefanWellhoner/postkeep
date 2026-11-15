@@ -25,8 +25,11 @@ const (
 	countsPattern = "GET /api/counts"
 	pausePattern  = "POST /api/queues/{name}/pause"
 	resumePattern = "POST /api/queues/{name}/resume"
-	retryPattern  = "POST /api/jobs/{id}/retry"
-	cancelPattern = "POST /api/jobs/{id}/cancel"
+	// retryPattern and cancelPattern have no method so a non-POST request
+	// reaches the handler and gets 405 instead of falling through to the
+	// UI catch-all (which 404s reserved /api paths), same as PK-38 replay.
+	retryPattern  = "/api/jobs/{id}/retry"
+	cancelPattern = "/api/jobs/{id}/cancel"
 )
 
 // apiStore is the narrow store surface the list and pause APIs need.
@@ -42,8 +45,15 @@ type apiStore interface {
 	CountQueues(ctx context.Context) (store.QueueCounts, error)
 	PauseQueue(ctx context.Context, name string) (store.Queue, error)
 	ResumeQueue(ctx context.Context, name string) (store.Queue, error)
-	ManualRetryJob(ctx context.Context, id int64) (store.Job, error)
-	CancelJob(ctx context.Context, id int64) (store.Job, error)
+}
+
+// jobActions is the narrow Client surface behind the job retry and cancel
+// routes. *postkeep.Client implements it: going through the Client (not the
+// store) wakes the claim loop, so a cancelled running job frees its worker
+// slot promptly, and logs the "job retried" / "job cancelled" audit line.
+type jobActions interface {
+	Retry(ctx context.Context, id int64) (store.Job, error)
+	Cancel(ctx context.Context, id int64) (store.Job, error)
 }
 
 // apiExtras are sidebar counts that come from postkeepd config, not the store.
@@ -56,6 +66,7 @@ type apiExtras struct {
 // apiHandler serves the JSON list, counts and queue pause/resume APIs.
 type apiHandler struct {
 	store  apiStore
+	jobs   jobActions
 	log    zerolog.Logger
 	now    func() time.Time
 	extras apiExtras
@@ -349,19 +360,24 @@ func (h apiHandler) setPaused(w http.ResponseWriter, r *http.Request, paused boo
 
 func (h apiHandler) serveRetryJob(w http.ResponseWriter, r *http.Request) {
 	h.mutateJob(w, r, "retry job failed", "job cannot be retried", func(ctx context.Context, id int64) (store.Job, error) {
-		return h.store.ManualRetryJob(ctx, id)
+		return h.jobs.Retry(ctx, id)
 	})
 }
 
 func (h apiHandler) serveCancelJob(w http.ResponseWriter, r *http.Request) {
 	h.mutateJob(w, r, "cancel job failed", "job cannot be cancelled", func(ctx context.Context, id int64) (store.Job, error) {
-		return h.store.CancelJob(ctx, id)
+		return h.jobs.Cancel(ctx, id)
 	})
 }
 
 func (h apiHandler) mutateJob(w http.ResponseWriter, r *http.Request, failOp, conflictMsg string, fn func(context.Context, int64) (store.Job, error)) {
-	if h.store == nil {
-		logAPIError(h.log, r, errAPIStoreNil, failOp)
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if h.jobs == nil {
+		logAPIError(h.log, r, errAPIJobsNil, failOp)
 		writeJSONError(w, http.StatusInternalServerError, failOp)
 		return
 	}
@@ -434,6 +450,7 @@ var (
 	errInvalidCursorID = errors.New("postkeepd: invalid cursor id")
 	errInvalidJobID    = errors.New("postkeepd: invalid job id")
 	errAPIStoreNil     = errors.New("postkeepd: api store is nil")
+	errAPIJobsNil      = errors.New("postkeepd: api job actions are nil")
 )
 
 type eventsListJSON struct {
@@ -465,10 +482,14 @@ type jobListItemJSON struct {
 	EventID      int64              `json:"event_id,omitempty"`
 	Attempt      int                `json:"attempt"`
 	MaxAttempts  int                `json:"max_attempts"`
-	ScheduledAt  time.Time          `json:"scheduled_at"`
-	LastError    string             `json:"last_error,omitempty"`
-	CreatedAt    time.Time          `json:"created_at"`
-	UpdatedAt    time.Time          `json:"updated_at"`
+	// OriginalMaxAttempts is the enqueue-time budget. Manual retry raises
+	// max_attempts to attempt + original_max_attempts (ADR 0002), so a
+	// max_attempts above it marks a manually retried job.
+	OriginalMaxAttempts int       `json:"original_max_attempts"`
+	ScheduledAt         time.Time `json:"scheduled_at"`
+	LastError           string    `json:"last_error,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type queuesListJSON struct {
@@ -528,7 +549,7 @@ func encodeJobListItem(j store.Job, now time.Time) jobListItemJSON {
 	out := jobListItemJSON{
 		ID: j.ID, Queue: j.Queue, Kind: j.Kind, State: j.State,
 		DisplayState: store.JobDisplayState(j, now),
-		Attempt:      j.Attempt, MaxAttempts: j.MaxAttempts,
+		Attempt:      j.Attempt, MaxAttempts: j.MaxAttempts, OriginalMaxAttempts: j.OriginalMaxAttempts,
 		ScheduledAt: j.ScheduledAt, LastError: j.LastError,
 		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt,
 	}

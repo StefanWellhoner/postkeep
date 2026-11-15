@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { retriedPendingTimeline, timelineFixture } from "../../test/fixtures";
 import {
+  isManualRetryQueued,
   parseEventId,
   queuedRetryDetail,
   rowsFromTimeline,
@@ -65,6 +66,19 @@ describe("rowsFromTimeline", () => {
     expect(queuedRetryDetail(queued.job)).toBe(
       "Next attempt 4 of 6 · same target",
     );
+  });
+});
+
+describe("isManualRetryQueued", () => {
+  it("uses original_max_attempts, not a raised max alone", () => {
+    const retried = retriedPendingTimeline().jobs[0];
+    if (!retried) {
+      throw new Error("expected a job");
+    }
+    expect(isManualRetryQueued(retried)).toBe(true);
+
+    const notRetried = { ...retried, max_attempts: 3, original_max_attempts: 3 };
+    expect(isManualRetryQueued(notRetried)).toBe(false);
   });
 });
 
