@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Live list updates by 5-second polling (PK-44, [ADR 0003](docs/adr/0003-live-updates-by-polling.md)). The header chip reads `Live · 5s`, switches to `Stale · retrying` (warning) on the first failed poll while data is on screen or `Offline` (muted) when nothing has loaded, announces changes through a polite live region, and returns to Live on the next good poll. Polling pauses while the tab is hidden and refetches on focus. On Events, the top row revealed by the "↑ N new events" pill gets the accent bar and `--color-accent-subtle` fill; list totals, sidebar counts and Overview stats are polite live regions.
+- The polled GET APIs (events, jobs, queues, counts, timeline) send a body-hash `ETag` with `Cache-Control: private, no-cache` and answer a matching `If-None-Match` with `304 Not Modified`, so an idle poll returns no body (PK-44).
 - `POST /api/jobs/{id}/retry` and `POST /api/jobs/{id}/cancel` re-queue a failed job or cancel a pending/running one, behind the same auth and `X-Postkeep-Request` CSRF pattern as queue pause/resume. The library adds `Client.Retry` and the store adds `ManualRetryJob` (not the worker's lease-backoff `RetryJob`). An ineligible state returns 409; an unknown id returns 404. Manual retry keeps attempt rows, leaves the attempt counter unchanged, and sets `max_attempts = attempt + original_max_attempts` so each retry grants exactly the enqueue-time budget (PK-89, [ADR 0002](docs/adr/0002-manual-retry-attempt-budget.md)).
 - Event detail shows a Retry button under a failed job on the timeline, with an inline confirm. A successful retry refetches the timeline so a Queued · manual retry entry appears under the historical Failed row; a conflict shows a muted warning and Refresh, and a missing job or network error shows inline (PK-41).
 - Event detail page with headers, pretty or raw body, and the event-to-job timeline (PK-42). Replay is visible but disabled until PK-36.
@@ -26,6 +28,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The Live chip's `Offline` state is muted (`--color-text-muted`) instead of danger, and `Reconnecting…` is now `Stale · retrying`, per the PK-44 design pack (PK-44).
 - Schema version 4 adds `jobs.original_max_attempts` (`INTEGER NOT NULL`, set from `max_attempts` at insert). The migration backfills existing rows from `max_attempts` (PK-89).
 - The event list and timeline APIs redact `X-Hub-Signature` and `X-Hub-Signature-*` header values (case-insensitive), keeping a visible algorithm prefix (`sha256=****`). Existing `[redacted]` markers and stored events are unchanged (PK-88).
 - **Breaking:** `Postkeep-Signature` is now `t=<unix seconds>,v1=<hex>`, where `v1` is the lowercase hex HMAC-SHA256 of `t + "." + raw body`. Requests with `|now - t|` greater than 5 minutes (configurable via `webhook.signature_tolerance`, default 5m) are rejected. Body-only signatures no longer verify. There is no legacy mode (PK-78).
