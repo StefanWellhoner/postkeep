@@ -25,8 +25,11 @@ const (
 	countsPattern = "GET /api/counts"
 	pausePattern  = "POST /api/queues/{name}/pause"
 	resumePattern = "POST /api/queues/{name}/resume"
-	retryPattern  = "POST /api/jobs/{id}/retry"
-	cancelPattern = "POST /api/jobs/{id}/cancel"
+	// retryPattern and cancelPattern have no method so a non-POST request
+	// reaches the handler and gets 405 instead of falling through to the
+	// UI catch-all (which 404s reserved /api paths), same as PK-38 replay.
+	retryPattern  = "/api/jobs/{id}/retry"
+	cancelPattern = "/api/jobs/{id}/cancel"
 )
 
 // apiStore is the narrow store surface the list and pause APIs need.
@@ -368,6 +371,11 @@ func (h apiHandler) serveCancelJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h apiHandler) mutateJob(w http.ResponseWriter, r *http.Request, failOp, conflictMsg string, fn func(context.Context, int64) (store.Job, error)) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 	if h.jobs == nil {
 		logAPIError(h.log, r, errAPIJobsNil, failOp)
 		writeJSONError(w, http.StatusInternalServerError, failOp)

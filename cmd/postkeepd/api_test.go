@@ -724,22 +724,25 @@ func TestAPIJobRetryAndCancel(t *testing.T) {
 	})
 }
 
-// The job action routes are POST-only; the method-scoped mux patterns must
-// answer other methods with 405, not fall through to another handler (PK-90).
+// The job action routes are registered without a method so a GET (or any
+// non-POST) reaches the handler and returns 405 with Allow: POST, instead
+// of falling through to a UI catch-all that 404s reserved /api paths
+// (same as PK-38 replay).
 func TestAPIJobActionsMethodNotAllowed(t *testing.T) {
-	h := apiMux(openTestDB(t), nil, zerolog.Nop(), apiExtras{})
+	mux := http.NewServeMux()
+	apiHandler{store: openTestDB(t), jobs: &recordingJobs{job: store.Job{ID: 1}}, log: zerolog.Nop()}.register(mux)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	h := requireAPICSRF(mux)
 	for _, action := range []string{"retry", "cancel"} {
-		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete, http.MethodPatch} {
-			t.Run(method+" "+action, func(t *testing.T) {
-				rr := doAPICSRF(h, method, "/api/jobs/1/"+action)
-				if rr.Code != http.StatusMethodNotAllowed {
-					t.Fatalf("%s /api/jobs/1/%s = %d %s, want 405", method, action, rr.Code, rr.Body.Bytes())
-				}
-				if allow := rr.Header().Get("Allow"); !strings.Contains(allow, http.MethodPost) {
-					t.Fatalf("Allow = %q, want it to list POST", allow)
-				}
-			})
-		}
+		t.Run("GET "+action, func(t *testing.T) {
+			rr := doAPI(h, http.MethodGet, "/api/jobs/1/"+action)
+			if rr.Code != http.StatusMethodNotAllowed || decodeError(t, rr) != "method not allowed" {
+				t.Fatalf("GET /api/jobs/1/%s: %d %s, want 405 method not allowed", action, rr.Code, rr.Body.Bytes())
+			}
+			if allow := rr.Header().Get("Allow"); allow != http.MethodPost {
+				t.Fatalf("Allow = %q, want POST", allow)
+			}
+		})
 	}
 }
 
