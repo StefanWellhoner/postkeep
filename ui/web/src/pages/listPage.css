@@ -100,6 +100,16 @@
   outline-offset: 3px;
 }
 
+/* Top row revealed by the "N new events" pill: leading accent bar and a
+   static accent.subtle fill (PK-44). No fade, so nothing to reduce. */
+.list-page__row--new > td {
+  background-color: var(--color-accent-subtle);
+}
+
+.list-page__row--new > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
 .list-page__states {
   display: flex;
   flex-wrap: wrap;

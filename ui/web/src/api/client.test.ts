@@ -97,6 +97,7 @@ describe("API client", () => {
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/queues/default/resume");
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).toMatchObject({ method: "POST" });
+      expect(init?.cache).toBeUndefined();
       const headers = new Headers(init?.headers);
       expect(headers.get("Accept")).toBe("application/json");
       expect(headers.get(csrfRequestHeader)).toBe(csrfRequestValue);
@@ -156,6 +157,15 @@ describe("API client", () => {
     });
     expect(overwrittenAccept.get(csrfRequestHeader)).toBe(csrfRequestValue);
     expect(overwrittenAccept.get("Accept")).toBe("text/plain");
+  });
+});
+
+describe("polled GETs", () => {
+  it("revalidate with the HTTP cache so an unchanged poll is a 304", async () => {
+    const fetchMock = vi.fn<typeof fetch>(() => jsonResponse({ events: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchEvents();
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ cache: "no-cache" });
   });
 });
 

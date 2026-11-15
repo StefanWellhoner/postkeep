@@ -47,8 +47,10 @@ export const queryKeys = {
   eventTimeline: (id: number) => ["event-timeline", id] as const,
 };
 
+// Polling pauses while the tab is hidden and refetches on focus (PK-44).
 const listQueryOptions = {
   refetchInterval: pollInterval(),
+  refetchIntervalInBackground: false,
 };
 
 export function useCountsQuery() {

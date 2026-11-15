@@ -91,10 +91,10 @@ func (h apiHandler) withReadTx(ctx context.Context, fn func(apiStore) error) err
 }
 
 func (h apiHandler) register(mux *http.ServeMux) {
-	mux.HandleFunc(eventsPattern, h.serveEvents)
-	mux.HandleFunc(jobsPattern, h.serveJobs)
-	mux.HandleFunc(queuesPattern, h.serveQueues)
-	mux.HandleFunc(countsPattern, h.serveCounts)
+	mux.Handle(eventsPattern, withETag(http.HandlerFunc(h.serveEvents)))
+	mux.Handle(jobsPattern, withETag(http.HandlerFunc(h.serveJobs)))
+	mux.Handle(queuesPattern, withETag(http.HandlerFunc(h.serveQueues)))
+	mux.Handle(countsPattern, withETag(http.HandlerFunc(h.serveCounts)))
 	mux.HandleFunc(pausePattern, h.servePause)
 	mux.HandleFunc(resumePattern, h.serveResume)
 	mux.HandleFunc(retryPattern, h.serveRetryJob)

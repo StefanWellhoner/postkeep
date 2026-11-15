@@ -23,7 +23,9 @@ function SideNavLinks({
             <span className="side-nav__icon" aria-hidden="true" />
             <span className="side-nav__text">{item.label}</span>
             {item.count ? (
-              <span className="side-nav__count">{item.count}</span>
+              <span className="side-nav__count" aria-live="polite">
+                {item.count}
+              </span>
             ) : null}
           </NavLink>
         </li>

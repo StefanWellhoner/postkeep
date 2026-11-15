@@ -27,20 +27,22 @@
   background-color: var(--color-success);
 }
 
-.live-indicator--reconnecting {
+.live-indicator--stale {
   color: var(--color-warning-text);
 }
 
-.live-indicator--reconnecting .live-indicator__dot {
+.live-indicator--stale .live-indicator__dot {
   background-color: var(--color-warning);
 }
 
+/* Offline is muted, not danger: warning is reserved for Stale · retrying and
+   danger for the sidebar badge (PK-44 pack). */
 .live-indicator--offline {
-  color: var(--color-danger);
+  color: var(--color-text-muted);
 }
 
 .live-indicator--offline .live-indicator__dot {
-  background-color: var(--color-danger);
+  background-color: var(--color-text-muted);
 }
 
 .live-indicator__refresh {

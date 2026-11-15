@@ -112,6 +112,8 @@ State-changing `/api` requests (POST, PUT, PATCH, DELETE) also require a non-emp
 
 List results are bounded: `limit` defaults to 50 and is capped at 1000. Events and jobs take a `before` cursor (the `id` of the last item on the previous page). Queues are name-ascending and take `after` (the last name). Invalid `limit` or `before` values return `400`. Server errors are logged with the error, route, and status, never request or response headers or bodies.
 
+The polled GETs (`/api/events`, `/api/jobs`, `/api/queues`, `/api/counts` and the event timeline) send a strong `ETag` (a hash of the JSON body) with `Cache-Control: private, no-cache`. A request whose `If-None-Match` names the current tag gets `304 Not Modified` with no body, so the UI's 5-second poll costs almost nothing while nothing changes. Error responses carry neither header. See [ADR 0004](docs/adr/0004-live-updates-by-polling.md).
+
 `display_state` splits pending jobs with a caller-supplied clock (never the database's own now):
 
 - `available` — `pending` and `scheduled_at <= now` (including a retry that is due)
