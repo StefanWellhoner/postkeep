@@ -260,7 +260,7 @@ function JobsPage() {
               </TableBody>
             </Table>
             <div className="list-page__pagination">
-              <p className="list-page__meta">
+              <p className="list-page__meta" aria-live="polite">
                 {formatRange(start, end, filteredTotal)}
               </p>
               <div className="list-page__pagination-actions">

@@ -101,8 +101,16 @@ describe("EventsPage", () => {
       await screen.findByRole("button", { name: "2 new events" }),
     ).toBeTruthy();
     expect(screen.queryByText("22")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "2 new events" }).textContent,
+    ).toBe("↑2 new events");
+    expect(document.querySelector(".list-page__row--new")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "2 new events" }));
     expect(await screen.findByText("22")).toBeTruthy();
+    const highlighted = document.querySelectorAll(".list-page__row--new");
+    expect(highlighted).toHaveLength(1);
+    expect(highlighted[0]?.textContent).toContain("22");
+    expect(screen.queryByRole("button", { name: /new event/ })).toBeNull();
   });
 
   it("copies the sample curl command", async () => {

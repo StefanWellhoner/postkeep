@@ -19,6 +19,7 @@ function StatsCard({
     <Card size="small" className="stats-card">
       <p className="stats-card__title">{title}</p>
       <p
+        aria-live="polite"
         className={classNames(
           "stats-card__value",
           tone === "danger" && "stats-card__value--danger",
