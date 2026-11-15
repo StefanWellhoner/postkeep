@@ -7,7 +7,7 @@
 -- SQLite cannot add a CHECK to an existing table, and PRAGMA foreign_keys
 -- cannot be turned off inside the migrator's per-migration transaction, so
 -- DROP TABLE jobs would cascade-delete job_attempts. Rebuild both tables
--- (child first on drop) and recreate the jobs indexes.
+-- (child first on drop) and recreate the jobs indexes (ADR 0003).
 --
 -- The rebuilt jobs table also drops DEFAULT 0: every insert must set the
 -- real value. Rows that would violate the check are repaired first.

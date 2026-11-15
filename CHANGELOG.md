@@ -27,7 +27,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Job list, job mutation, and event-timeline payloads include `original_max_attempts`, the enqueue-time budget. The event-detail UI uses it to detect a queued manual retry (PK-90).
-- Schema version 5 adds `CHECK (original_max_attempts > 0)`. The migration rebuilds `jobs` and `job_attempts` (SQLite cannot add a CHECK in place) and drops the temporary `DEFAULT 0` from version 4 (PK-90).
+- Schema version 5 adds `CHECK (original_max_attempts > 0)`. The migration rebuilds `jobs` and `job_attempts` (SQLite cannot add a CHECK in place) and drops the temporary `DEFAULT 0` from version 4 (PK-90, [ADR 0003](docs/adr/0003-original-max-attempts-check.md)).
 - Schema version 4 adds `jobs.original_max_attempts` (`INTEGER NOT NULL`, set from `max_attempts` at insert). The migration backfills existing rows from `max_attempts` in one transaction, rewriting every jobs row. That is fine at typical sizes; Pi operators with a large retained jobs table should expect a brief lock during the upgrade (PK-89, PK-90).
 - The event list and timeline APIs redact `X-Hub-Signature` and `X-Hub-Signature-*` header values (case-insensitive), keeping a visible algorithm prefix (`sha256=****`). Existing `[redacted]` markers and stored events are unchanged (PK-88).
 - **Breaking:** `Postkeep-Signature` is now `t=<unix seconds>,v1=<hex>`, where `v1` is the lowercase hex HMAC-SHA256 of `t + "." + raw body`. Requests with `|now - t|` greater than 5 minutes (configurable via `webhook.signature_tolerance`, default 5m) are rejected. Body-only signatures no longer verify. There is no legacy mode (PK-78).
