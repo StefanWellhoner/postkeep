@@ -45,6 +45,8 @@ function EventsPage() {
     data?: EventsList;
   }>({});
   const [copied, setCopied] = useState(false);
+  // Newest row revealed by the last pill click; gets the accent bar (PK-44).
+  const [highlightId, setHighlightId] = useState<number | undefined>();
 
   const incoming = eventsQuery.data;
   if (!isFirstPage && pin.data !== undefined) {
@@ -84,6 +86,7 @@ function EventsPage() {
 
   function showLatest() {
     if (eventsQuery.data) {
+      setHighlightId(eventsQuery.data.events[0]?.id);
       setPin({
         headId: eventsQuery.data.events[0]?.id,
         data: eventsQuery.data,
@@ -169,9 +172,12 @@ function EventsPage() {
                   className="list-page__pill"
                   onClick={showLatest}
                 >
-                  {newCount >= PAGE_SIZE
-                    ? `${PAGE_SIZE}+ new events`
-                    : `${newCount} new event${newCount === 1 ? "" : "s"}`}
+                  <span aria-hidden="true">↑</span>
+                  <span aria-live="polite">
+                    {newCount >= PAGE_SIZE
+                      ? `${PAGE_SIZE}+ new events`
+                      : `${newCount} new event${newCount === 1 ? "" : "s"}`}
+                  </span>
                 </button>
               </div>
             ) : null}
@@ -188,8 +194,15 @@ function EventsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {items.map((event) => (
-                  <TableRow key={event.id}>
+                {items.map((event, index) => (
+                  <TableRow
+                    key={event.id}
+                    className={
+                      isFirstPage && index === 0 && event.id === highlightId
+                        ? "list-page__row--new"
+                        : undefined
+                    }
+                  >
                     <TableCell className="list-page__mono">
                       {formatTimestamp(event.created_at, {
                         milliseconds: true,
@@ -225,7 +238,7 @@ function EventsPage() {
               </TableBody>
             </Table>
             <div className="list-page__pagination">
-              <p className="list-page__meta">
+              <p className="list-page__meta" aria-live="polite">
                 {formatRange(start, end, total)}
               </p>
               <div className="list-page__pagination-actions">

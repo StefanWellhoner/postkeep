@@ -229,7 +229,7 @@ function QueuesPage() {
               </TableBody>
             </Table>
             <div className="list-page__pagination">
-              <p className="list-page__meta">
+              <p className="list-page__meta" aria-live="polite">
                 {formatRange(start, end, counts.data?.queues)}
               </p>
               <div className="list-page__pagination-actions">

@@ -1,4 +1,4 @@
-export type LiveStatus = "live" | "reconnecting" | "offline" | "loading";
+export type LiveStatus = "live" | "stale" | "offline" | "loading";
 
 export type LiveIndicatorProps = {
   status?: LiveStatus;

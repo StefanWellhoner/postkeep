@@ -81,6 +81,9 @@ export function requestHeaders(init?: RequestInit): Headers {
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, {
+    // Revalidate GETs with If-None-Match so an unchanged poll is a 304 and
+    // the browser serves its cached body (PK-44).
+    ...(isMutatingRequest(init) ? {} : { cache: "no-cache" as const }),
     ...init,
     headers: requestHeaders(init),
   });
