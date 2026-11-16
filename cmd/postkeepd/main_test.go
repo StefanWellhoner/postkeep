@@ -564,3 +564,131 @@ func TestPostkeepdWiresMaxBodyBytes(t *testing.T) {
 		t.Fatalf("at cap: status = %d", ok.StatusCode)
 	}
 }
+
+func TestPostkeepdHealthMetricsAndJSONLogs(t *testing.T) {
+	got := make(chan struct{}, 1)
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case got <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(sink.Close)
+
+	base, dbPath, stop := startServerWith(t, "    - name: open\n",
+		fmt.Sprintf("targets:\n  - name: sink\n    url: %q\n    allow_private_networks: true\n", sink.URL+"/hook")+
+			"routing:\n  rules:\n    - source: webhook\n      endpoint: open\n      kind: forward.sink\n      max_attempts: 1\n")
+
+	get := func(path string) *http.Response {
+		t.Helper()
+		resp, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+
+	if resp := get("/healthz"); resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("healthz: %d %s", resp.StatusCode, b)
+	}
+	resp := get("/readyz")
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(b) != "ok\n" {
+		t.Fatalf("readyz = %d %q", resp.StatusCode, b)
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, base+"/in/open", strings.NewReader(`{"n":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	ir, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ir.Body.Close()
+	if ir.StatusCode != http.StatusAccepted {
+		t.Fatalf("ingest: %d", ir.StatusCode)
+	}
+
+	select {
+	case <-got:
+	case <-time.After(10 * time.Second):
+		t.Fatal("target never received the event")
+	}
+	ro := openQueryOnly(t, dbPath)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		js := listJobs(t, ro)
+		if jobCompletedState(js) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("forward job not completed: %s", jobBrief(js))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	resp = get("/metrics")
+	mb, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("metrics: %d", resp.StatusCode)
+	}
+	text := string(mb)
+	for _, name := range []string{
+		"postkeep_events_ingested_total",
+		"postkeep_queue_depth",
+		"postkeep_jobs_completed_total",
+		"postkeep_job_duration_seconds",
+		"postkeep_http_target_attempt_duration_seconds",
+	} {
+		if !strings.Contains(text, name) {
+			t.Fatalf("metrics missing %s:\n%s", name, text)
+		}
+	}
+	if !strings.Contains(text, `source="webhook"`) {
+		t.Fatalf("ingested series missing source=webhook:\n%s", text)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPostkeepdLogsJSON(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "pk.db")
+	cfg := writeConfig(t, "postkeepd.yaml", fmt.Sprintf(
+		"listen: 127.0.0.1:0\ndb: %q\nlog_level: info\nauth:\n  disabled: true\nwebhook:\n  endpoints:\n    - name: open\n", dbPath))
+	ctx, cancel := context.WithCancel(context.Background())
+	addrc := make(chan string, 1)
+	errc := make(chan error, 1)
+	logs := &syncBuf{}
+	go func() { errc <- run(ctx, []string{"-config", cfg}, logs, func(a string) { addrc <- a }) }()
+	select {
+	case <-addrc:
+	case err := <-errc:
+		cancel()
+		t.Fatalf("run: %v\n%s", err, logs)
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatal("server did not start")
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatalf("stop: %v\n%s", err, logs)
+	}
+	got := logs.String()
+	var n int
+	for _, line := range strings.Split(got, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		n++
+		if !strings.HasPrefix(line, "{") || !strings.Contains(line, `"service":"postkeepd"`) {
+			t.Fatalf("non-JSON log line: %s", line)
+		}
+	}
+	if n == 0 || !strings.Contains(got, `"message":"postkeepd listening"`) {
+		t.Fatalf("missing JSON listening line (%d lines): %s", n, got)
+	}
+}

@@ -54,6 +54,9 @@ func Handler(events EventGetter, f *Forwarder, onResult ResultFunc) func(context
 // Register registers f's Handler on c under f.Kind(), loading events from
 // c.Store(). Route events to it with a Rule whose Kind is f.Kind().
 func Register(c *postkeep.Client, f *Forwarder, onResult ResultFunc) error {
+	if err := f.UseMeter(c.Meter()); err != nil {
+		return err
+	}
 	return postkeep.Register(c, f.Kind(), Handler(c.Store(), f, onResult))
 }
 

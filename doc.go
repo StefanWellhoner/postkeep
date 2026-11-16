@@ -16,5 +16,7 @@
 //
 // The library never starts an HTTP server or a metrics exporter: pass a
 // zerolog.Logger and an OTel MeterProvider in Options and wire exporters in
-// your own process. The standalone postkeepd server is built on this API.
+// your own process. postkeepd does that for you (JSON logs, GET /metrics,
+// GET /healthz, GET /readyz). The standalone postkeepd server is built on
+// this API.
 package postkeep
