@@ -230,3 +230,31 @@ func FromFS(fsys fs.FS, dir string) ([]Migration, error) {
 	}
 	return sorted(out)
 }
+
+// ErrPending means the database is missing one or more of the migrations
+// this binary knows (including when the version table does not exist yet).
+var ErrPending = errors.New("migrate: pending migrations")
+
+// EnsureApplied reports whether every migration has been recorded. It
+// returns a wrapped ErrPending when the version table is missing or a
+// version has not been applied, and ErrUnknownVersion when the database
+// is ahead of this binary.
+func EnsureApplied(ctx context.Context, db *sql.DB, migrations []Migration, opts ...Option) error {
+	migs, err := sorted(migrations)
+	if err != nil {
+		return err
+	}
+	applied, err := Applied(ctx, db, opts...)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrPending, err)
+	}
+	if len(applied) > 0 && (len(migs) == 0 || applied[len(applied)-1] > migs[len(migs)-1].Version) {
+		return fmt.Errorf("migrate: database at version %d: %w", applied[len(applied)-1], ErrUnknownVersion)
+	}
+	for _, m := range migs {
+		if _, ok := slices.BinarySearch(applied, m.Version); !ok {
+			return fmt.Errorf("%w: missing version %d (%s)", ErrPending, m.Version, m.Name)
+		}
+	}
+	return nil
+}

@@ -15,6 +15,7 @@ import (
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
 )
 
 type nopIngester struct{}
@@ -31,6 +32,9 @@ func uiTestHandler(t *testing.T, auth *AuthConfig) http.Handler {
 	}
 	s := newHTTPSource(wh, nil, stubTimeline{err: store.ErrNotFound})
 	s.store = openTestDB(t)
+	if db, ok := s.store.(*sqlite.DB); ok {
+		s.ready = db.Ready
+	}
 	s.log = zerolog.Nop()
 	s.now = func() time.Time { return time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC) }
 	if auth != nil {
@@ -100,6 +104,9 @@ func TestUIRequiresAuth(t *testing.T) {
 	// Public paths stay open and are not swallowed by the SPA.
 	if rr := doUI(h, http.MethodGet, "/healthz", nil, "", ""); rr.Code != http.StatusOK || rr.Body.String() != "ok\n" {
 		t.Fatalf("healthz = %d %q", rr.Code, rr.Body.String())
+	}
+	if rr := doUI(h, http.MethodGet, "/readyz", nil, "", ""); rr.Code != http.StatusOK || rr.Body.String() != "ok\n" {
+		t.Fatalf("readyz = %d %q", rr.Code, rr.Body.String())
 	}
 	rr = doUI(h, http.MethodPost, "/in/open", nil, "", "")
 	if rr.Code == http.StatusUnauthorized {
@@ -266,6 +273,7 @@ func TestProcessWideSecurityHeaders(t *testing.T) {
 		{name: "api 401", method: http.MethodGet, path: "/api/counts", wantStatus: http.StatusUnauthorized},
 		{name: "ingest", method: http.MethodPost, path: "/in/open", wantStatus: http.StatusAccepted},
 		{name: "healthz", method: http.MethodGet, path: "/healthz", wantStatus: http.StatusOK},
+		{name: "readyz", method: http.MethodGet, path: "/readyz", wantStatus: http.StatusOK},
 		{name: "index", method: http.MethodGet, path: "/", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
 		{name: "index.html", method: http.MethodGet, path: "/index.html", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},
 		{name: "theme.js", method: http.MethodGet, path: "/theme.js", user: "admin", pass: "s3cret", wantStatus: http.StatusOK, wantCache: shellCache},

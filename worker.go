@@ -265,11 +265,13 @@ func (c *Client) runJob(ctx context.Context, j store.Job) {
 		}
 		ev.Err(err).Dur("took", took).Bool("retry", retry).Msg("job attempt failed")
 	}
-	c.attempts.Add(sctx, 1, metric.WithAttributes(
+	attrs := metric.WithAttributes(
 		attribute.String("kind", j.Kind),
 		attribute.String("queue", j.Queue),
 		attribute.String("outcome", outcome),
-	))
+	)
+	c.metrics.completed.Add(sctx, 1, attrs)
+	c.metrics.duration.Record(sctx, took.Seconds(), attrs)
 }
 
 // call runs w and turns a panic into an error.

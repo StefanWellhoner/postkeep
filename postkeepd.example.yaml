@@ -2,13 +2,13 @@
 # Scalar keys can be overridden by env, e.g. POSTKEEP_LISTEN=:9090,
 # POSTKEEP_DB=/data/postkeep.db, POSTKEEP_LOG_LEVEL=debug.
 
-listen: ":8080"          # one HTTP server; webhooks at /in/{name}, plus /healthz
+listen: ":8080"          # one HTTP server; webhooks at /in/{name}, plus /healthz, /readyz, /metrics
 db: "postkeep.db"        # SQLite file (created if missing)
 log_level: "info"        # zerolog level: debug, info, warn, error
 shutdown_timeout: "10s"  # graceful stop on SIGINT/SIGTERM
 
-# HTTP Basic auth for /api/* and the UI. /in/{name}, /healthz and /metrics stay
-# open. Required: postkeepd refuses to start without credentials unless you set
+# HTTP Basic auth for /api/* and the UI. /in/{name}, /healthz, /readyz and /metrics
+# stay open. Required: postkeepd refuses to start without credentials unless you set
 # disabled: true (it then logs a warning). Prefer env for the password:
 # POSTKEEP_AUTH_USERNAME / POSTKEEP_AUTH_PASSWORD.
 auth:

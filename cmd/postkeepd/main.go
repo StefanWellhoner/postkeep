@@ -67,7 +67,13 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	}
 	defer func() { _ = db.Close() }()
 
-	client, err := postkeep.New(db, postkeep.Options{Logger: log})
+	metrics, err := newMetricsExporter()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = metrics.provider.Shutdown(context.Background()) }()
+
+	client, err := postkeep.New(db, postkeep.Options{Logger: log, MeterProvider: metrics.provider})
 	if err != nil {
 		return err
 	}
@@ -121,6 +127,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	srv.jobs = client
 	srv.replay = client
 	srv.log = log
+	srv.ready = db.Ready
+	srv.metrics = metrics.handler
 	srv.extras = apiExtras{
 		WebhookEndpoints: len(cfg.Webhook.Endpoints),
 		RoutingRules:     len(cfg.Routing.Rules),

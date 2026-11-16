@@ -44,7 +44,7 @@ go build -o bin/postkeepd ./cmd/postkeepd
 ./bin/postkeepd -config postkeepd.yaml   # or POSTKEEP_CONFIG=postkeepd.yaml
 ```
 
-Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_WEBHOOK_SIGNATURE_TOLERANCE`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`). One HTTP server serves the embedded web UI at `/` (unknown non-`/api` paths fall back to `index.html`), webhooks at `/in/{name}`, `GET /healthz`, `GET /api/events/{id}/timeline`, and the list APIs under `/api`; SIGINT/SIGTERM stops it gracefully. Hashed assets under `/assets/` are served with `Cache-Control: private, max-age=31536000, immutable` and gzip (precomputed) when the client accepts it; `index.html`, `/theme.js`, favicons, and the SPA fallback send `Cache-Control: private, no-cache`. Every postkeepd response includes `X-Content-Type-Options: nosniff`. UI responses also include a Content-Security-Policy with `frame-ancestors 'none'`. The UI is behind the same Basic auth as `/api` (see [Authentication](#authentication)). `/in/{name}`, `/healthz` and `/metrics` stay unauthenticated.
+Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_WEBHOOK_SIGNATURE_TOLERANCE`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`). One HTTP server serves the embedded web UI at `/` (unknown non-`/api` paths fall back to `index.html`), webhooks at `/in/{name}`, `GET /healthz`, `GET /readyz`, `GET /metrics`, `GET /api/events/{id}/timeline`, and the list APIs under `/api`; SIGINT/SIGTERM stops it gracefully. Hashed assets under `/assets/` are served with `Cache-Control: private, max-age=31536000, immutable` and gzip (precomputed) when the client accepts it; `index.html`, `/theme.js`, favicons, and the SPA fallback send `Cache-Control: private, no-cache`. Every postkeepd response includes `X-Content-Type-Options: nosniff`. UI responses also include a Content-Security-Policy with `frame-ancestors 'none'`. The UI is behind the same Basic auth as `/api` (see [Authentication](#authentication)). `/in/{name}`, `/healthz`, `/readyz` and `/metrics` stay unauthenticated.
 
 ```sh
 body='{"hello":"world"}'
@@ -59,7 +59,7 @@ An endpoint without a `secret` is open: anyone who can reach it can store events
 
 ### Authentication
 
-`postkeepd` protects `/api/*` and the UI routes with HTTP Basic auth. Everything except `/in/{name}` (senders use the per-endpoint `secret`), `/healthz` and `/metrics` requires credentials, and `postkeepd` refuses to start unless they are set or auth is explicitly disabled. Set them in the config file:
+`postkeepd` protects `/api/*` and the UI routes with HTTP Basic auth. Everything except `/in/{name}` (senders use the per-endpoint `secret`), `/healthz`, `/readyz` and `/metrics` requires credentials, and `postkeepd` refuses to start unless they are set or auth is explicitly disabled. Set them in the config file:
 
 ```yaml
 auth:
@@ -75,6 +75,22 @@ curl -u admin:change-me localhost:8080/api/events/1/timeline
 ```
 
 To run without authentication (for example behind a trusted reverse proxy), opt out explicitly with `auth.disabled: true` (`POSTKEEP_AUTH_DISABLED=true`); `postkeepd` logs a warning at startup. The username must not contain `:`. There are no sessions, roles or TLS: Basic credentials are sent in clear text, so serve `postkeepd` over HTTPS (for example behind a TLS-terminating proxy) when it is reachable beyond localhost.
+
+### Health and metrics
+
+Logs are JSON via [zerolog](https://github.com/rs/zerolog); `log_level` / `POSTKEEP_LOG_LEVEL` sets the level (`debug`, `info`, `warn`, `error`). The same logger is passed into the library.
+
+`GET /healthz` returns `200 ok` while the process can serve (liveness). `GET /readyz` returns `200 ok` once the SQLite database is open, migrations are applied and the writer is reachable, and `503` otherwise (readiness). k3s probe wiring belongs with the PK-47 manifests.
+
+`GET /metrics` is a Prometheus scrape endpoint, backed by the OpenTelemetry metrics API. The library records the series; postkeepd wires the Prometheus exporter. Names are prefixed `postkeep_`:
+
+- `postkeep_events_ingested_total` — ingested events, by `source`
+- `postkeep_queue_depth` — jobs in a queue, by `queue` and `state` (`pending`, `running`, `failed`)
+- `postkeep_jobs_completed_total` — finished job attempts, by `queue`, `kind` and `outcome` (`completed`, `retry`, `failed`)
+- `postkeep_job_duration_seconds` — attempt duration, same attributes
+- `postkeep_http_target_attempt_duration_seconds` — HTTP target attempt duration, by `target` and `outcome`
+
+Embedders pass an OTel `MeterProvider` in `Options`; the library never starts an exporter.
 
 Routing rules come from config under `routing.rules` (see the example). Each rule needs a `source` (`webhook`) and a job `kind`, and can narrow by `endpoint` and exact `headers` (including `:path` / `:method`); `queue` defaults to `default`. Every matching rule enqueues one job, linked to the event, in the same transaction that stores it. With no rules, events are still stored and no jobs are enqueued.
 
