@@ -76,8 +76,7 @@ build-linux-arm64:
 # Does not load into the local daemon (multi-platform) and does not push
 # (registry publishing is PK-46). Requires docker buildx.
 image: build-linux
-	@command -v docker >/dev/null || { echo "image: docker not found"; exit 1; }
-	docker buildx build --platform linux/arm64,linux/amd64 -t postkeep:local .
+	bash scripts/build-image.sh postkeep:local
 
 # Local GoReleaser snapshot (linux/amd64 + linux/arm64 archives in dist/,
 # plus per-arch images tagged postkeep:<version>-<arch> with skip_push).

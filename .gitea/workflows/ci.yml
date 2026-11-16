@@ -119,11 +119,7 @@ jobs:
         run: make build-linux
 
       - name: docker buildx (linux/arm64, linux/amd64)
-        run: |
-          set -euo pipefail
-          command -v docker
-          docker buildx version
-          docker buildx build --platform linux/arm64,linux/amd64 -t postkeep:ci .
+        run: bash scripts/build-image.sh postkeep:ci
 
   dco:
     name: DCO
