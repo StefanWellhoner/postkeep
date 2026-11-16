@@ -74,7 +74,7 @@ build-linux-arm64:
 
 # Multi-arch runtime image from the pre-built linux binaries (PK-48).
 # Does not load into the local daemon (multi-platform) and does not push
-# (registry publishing is PK-46). Requires docker buildx.
+# (CI publishes via .gitea/workflows/publish.yml, PK-46). Requires docker buildx.
 image: build-linux
 	bash scripts/build-image.sh postkeep:local
 

@@ -1,4 +1,4 @@
-# UI checks (PK-70). Runs only when ui/web changes. Image push stays in PK-46.
+# UI checks (PK-70). Runs only when ui/web changes. Image push lives in publish.yml (PK-46).
 name: UI
 
 on:

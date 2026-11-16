@@ -1,9 +1,13 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 # postkeepd static binaries and runtime images for linux/amd64 and
-# linux/arm64 (PK-45, PK-48). Registry publishing stays in PK-46;
-# dockers / docker_manifests set skip_push so snapshots and tag
-# releases do not push.
+# linux/arm64 (PK-45, PK-48, PK-46). Snapshots (`make release-snapshot`) never
+# push. Tag releases (.gitea/workflows/publish.yml) push the images to the
+# Gitea registry and publish a Gitea release.
 version: 2
+
+gitea_urls:
+  api: https://gitea.wellhoner.com/api/v1
+  download: https://gitea.wellhoner.com
 
 project_name: postkeep
 
@@ -38,6 +42,11 @@ checksum:
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
+release:
+  gitea:
+    owner: stefan.wellhoner
+    name: postkeep
+
 changelog:
   use: git
   sort: asc
@@ -54,10 +63,10 @@ dockers:
     goos: linux
     goarch: amd64
     image_templates:
-      - "postkeep:{{ .Version }}-amd64"
+      - "gitea.wellhoner.com/stefan.wellhoner/postkeep:{{ .Version }}-amd64"
     dockerfile: Dockerfile
     use: buildx
-    skip_push: true
+    skip_push: "{{ if .IsSnapshot }}true{{ else }}false{{ end }}"
     extra_files:
       - docker/data/.keep
     build_flag_templates:
@@ -73,10 +82,10 @@ dockers:
     goos: linux
     goarch: arm64
     image_templates:
-      - "postkeep:{{ .Version }}-arm64"
+      - "gitea.wellhoner.com/stefan.wellhoner/postkeep:{{ .Version }}-arm64"
     dockerfile: Dockerfile
     use: buildx
-    skip_push: true
+    skip_push: "{{ if .IsSnapshot }}true{{ else }}false{{ end }}"
     extra_files:
       - docker/data/.keep
     build_flag_templates:
@@ -89,8 +98,8 @@ dockers:
       - "--label=org.opencontainers.image.source=https://gitea.wellhoner.com/stefan.wellhoner/postkeep"
 
 docker_manifests:
-  - name_template: "postkeep:{{ .Version }}"
+  - name_template: "gitea.wellhoner.com/stefan.wellhoner/postkeep:{{ .Version }}"
     image_templates:
-      - "postkeep:{{ .Version }}-amd64"
-      - "postkeep:{{ .Version }}-arm64"
-    skip_push: true
+      - "gitea.wellhoner.com/stefan.wellhoner/postkeep:{{ .Version }}-amd64"
+      - "gitea.wellhoner.com/stefan.wellhoner/postkeep:{{ .Version }}-arm64"
+    skip_push: "{{ if .IsSnapshot }}true{{ else }}false{{ end }}"
