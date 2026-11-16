@@ -11,7 +11,8 @@ LDFLAGS ?= -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.dat
 
 .PHONY: all build test run generate ui lint \
 	fmt-check vet vuln generate-check check ci test-norace \
-	build-linux build-linux-amd64 build-linux-arm64 release-snapshot clean help
+	build-linux build-linux-amd64 build-linux-arm64 \
+	image release-snapshot clean help
 
 all: build
 
@@ -71,8 +72,15 @@ build-linux-arm64:
 	mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/postkeepd-linux-arm64 ./cmd/postkeepd
 
-# Local GoReleaser snapshot (linux/amd64 + linux/arm64 archives in dist/).
-# Image builds and registry pushes stay in PK-46.
+# Multi-arch runtime image from the pre-built linux binaries (PK-48).
+# Does not load into the local daemon (multi-platform) and does not push
+# (registry publishing is PK-46). Requires docker buildx.
+image: build-linux
+	bash scripts/build-image.sh postkeep:local
+
+# Local GoReleaser snapshot (linux/amd64 + linux/arm64 archives in dist/,
+# plus per-arch images tagged postkeep:<version>-<arch> with skip_push).
+# Registry publishing stays in PK-46.
 release-snapshot:
 	@command -v goreleaser >/dev/null || { echo "release-snapshot: goreleaser not found"; exit 1; }
 	goreleaser release --snapshot --clean
@@ -97,5 +105,6 @@ help:
 		'build-linux        cross-build linux/amd64 and linux/arm64' \
 		'build-linux-amd64  cross-build linux/amd64' \
 		'build-linux-arm64  cross-build linux/arm64' \
-		'release-snapshot   goreleaser --snapshot into dist/' \
+		'image              build-linux + docker buildx for linux/arm64,linux/amd64 (no push)' \
+		'release-snapshot   goreleaser --snapshot into dist/ (images with skip_push)' \
 		'clean              remove bin/ and dist/'

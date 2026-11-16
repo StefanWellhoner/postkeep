@@ -1,0 +1,6 @@
+# Keep the buildx context to the prebuilt binaries and the /data placeholder.
+# The image has no Go or Node build stage (PK-48).
+*
+!bin/postkeepd-linux-amd64
+!bin/postkeepd-linux-arm64
+!docker/data/.keep
