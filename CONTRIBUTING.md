@@ -43,7 +43,7 @@ make test
 make build-linux           # CGO_ENABLED=0 linux/amd64 and linux/arm64
 ```
 
-`go get` / `go build ./...` need no Node or C compiler — the built web UI is prebuilt under `ui/web/dist` and embedded in `postkeepd`, and SQLite is the pure-Go modernc driver. `make build-linux` cross-compiles the two Linux binaries; `make image` then runs `docker buildx build --platform linux/arm64,linux/amd64` (no registry push). `make release-snapshot` runs GoReleaser locally into `dist/` and builds the same images with `skip_push: true` (publishing is a later CI step).
+`go get` / `go build ./...` need no Node or C compiler — the built web UI is prebuilt under `ui/web/dist` and embedded in `postkeepd`, and SQLite is the pure-Go modernc driver. `make build-linux` cross-compiles the two Linux binaries; `make image` then runs `docker buildx build --platform linux/arm64,linux/amd64` (no registry push). `make release-snapshot` runs GoReleaser locally into `dist/` and builds the same images with `skip_push: true` (pushing happens only in CI: `.gitea/workflows/publish.yml` on `main` and `v*` tags, using the `REGISTRY_USERNAME` / `REGISTRY_TOKEN` Actions secrets; PR builds never push).
 
 ### sqlc
 

@@ -1,0 +1,121 @@
+# Publish the multi-arch postkeepd image to the Gitea registry (PK-46).
+#
+# - push to main: build linux/amd64 + linux/arm64 and push
+#   <registry>/<repo>:<full commit SHA> and :main.
+# - push of a v* tag: GoReleaser release (archives, checksums, Gitea release,
+#   and the multi-arch image tagged with the version).
+#
+# Secrets (set by the repo owner in Gitea; this file only references names):
+#   REGISTRY_USERNAME  Gitea user that owns the token below
+#   REGISTRY_TOKEN     access token with write:package (and write:repository
+#                      for the tag release job)
+# If they are missing the job warns and skips instead of failing main.
+# PR builds never push; they only run `CI / Image build` in ci.yml.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+concurrency:
+  group: publish-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOFLAGS: -p=2
+  GOTOOLCHAIN: go1.27.4
+  GORELEASER_VERSION: v2.13.0
+
+jobs:
+  image:
+    name: Publish image (main)
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check registry credentials
+        id: creds
+        run: |
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_TOKEN" ]; then
+            echo "::warning::REGISTRY_USERNAME / REGISTRY_TOKEN secrets are not set; skipping image push"
+            echo "have=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Go
+        if: steps.creds.outputs.have == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Build linux binaries
+        if: steps.creds.outputs.have == 'true'
+        run: make build-linux VERSION="main-${GITHUB_SHA::12}" COMMIT="${GITHUB_SHA::12}"
+
+      - name: Log in to the Gitea registry
+        if: steps.creds.outputs.have == 'true'
+        run: |
+          host="${GITHUB_SERVER_URL#*://}"
+          echo "$REGISTRY_TOKEN" | docker login "$host" -u "$REGISTRY_USERNAME" --password-stdin
+
+      - name: Build and push (linux/arm64, linux/amd64)
+        if: steps.creds.outputs.have == 'true'
+        run: |
+          set -euo pipefail
+          host="${GITHUB_SERVER_URL#*://}"
+          image="${host}/${GITHUB_REPOSITORY}"
+          PUSH=1 bash scripts/build-image.sh "${image}:${GITHUB_SHA}" "${image}:main"
+
+  release:
+    name: Release (tag)
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+      GITEA_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require registry credentials
+        run: |
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_TOKEN" ]; then
+            echo "REGISTRY_USERNAME / REGISTRY_TOKEN secrets are required to release a tag" >&2
+            exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Log in to the Gitea registry
+        run: |
+          host="${GITHUB_SERVER_URL#*://}"
+          echo "$REGISTRY_TOKEN" | docker login "$host" -u "$REGISTRY_USERNAME" --password-stdin
+
+      - name: Set up buildx
+        run: |
+          docker buildx inspect postkeep >/dev/null 2>&1 || docker buildx create --name postkeep --driver docker-container
+          docker buildx use postkeep
+          docker buildx inspect --bootstrap
+
+      - name: GoReleaser
+        run: |
+          set -euo pipefail
+          go install "github.com/goreleaser/goreleaser/v2@${GORELEASER_VERSION}"
+          "$(go env GOPATH)/bin/goreleaser" release --clean
