@@ -71,6 +71,23 @@ docker run --rm -p 8080:8080 \
 
 The default command is `-config /etc/postkeepd/postkeepd.yaml`. Override with `-config` or `POSTKEEP_CONFIG`. GoReleaser (`make release-snapshot`) builds the same image per architecture as `postkeep:<version>-amd64` and `postkeep:<version>-arm64`.
 
+## Running on k3s
+
+[`deploy/k3s`](deploy/k3s) is a Kustomize base Flux can reconcile (PK-47). It runs one `postkeepd` pod (`replicas: 1`, `strategy: Recreate`) so an upgrade removes the old pod before the new one starts, and the SQLite file is never opened by two processes. The database is a 1Gi `local-path` PVC mounted at `/data`. The pod listens on 8080, uses liveness `/healthz` and readiness `/readyz`, and asks for 50m CPU / 64Mi memory with limits of 500m / 256Mi. The Service is ClusterIP and carries `prometheus.io` scrape annotations for `/metrics`.
+
+```sh
+kubectl apply -k deploy/k3s
+kubectl -n postkeep create secret generic postkeep-auth \
+  --from-literal=username=admin \
+  --from-literal=password='replace-me'
+```
+
+The Secret has to exist before the pod can start: `POSTKEEP_AUTH_USERNAME` and `POSTKEEP_AUTH_PASSWORD` are taken from it and override the placeholders in [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml). That file's webhook `secret` is also `change-me`; replace it before anything outside the cluster can reach `/in/github`. The rendered ConfigMap name is hashed, so editing the file changes the pod spec and Recreate rolls it.
+
+An Ingress and a Prometheus ServiceMonitor live under [`deploy/k3s/optional`](deploy/k3s/optional) and are not applied by the base. Add one to `resources` in [`deploy/k3s/kustomization.yaml`](deploy/k3s/kustomization.yaml) when the cluster has a host, or the operator CRDs.
+
+The image tag is `newTag` in the kustomization (`gitea.wellhoner.com/stefan.wellhoner/postkeep:main` today). Changing that tag and letting Flux reconcile is what rolls a new image. `:main` itself does not change when a new build is pushed, and `imagePullPolicy` is `IfNotPresent`, so a pod restart keeps the image the node already has. Wiring Flux to commit a new tag is PK-49. If the Gitea package is private, add an `imagePullSecrets` entry on the pod before the first pull.
+
 ## Running postkeepd
 
 `postkeepd` reads a config file with [Viper](https://github.com/spf13/viper) (YAML, TOML or JSON). Copy [`postkeepd.example.yaml`](postkeepd.example.yaml) and edit it; at least one webhook endpoint is required or `postkeepd` refuses to start. Listen address, database path and other scalar keys can be overridden from the environment; webhook endpoints, routing rules and HTTP targets stay in the file.
@@ -116,7 +133,7 @@ To run without authentication (for example behind a trusted reverse proxy), opt 
 
 Logs are JSON via [zerolog](https://github.com/rs/zerolog); `log_level` / `POSTKEEP_LOG_LEVEL` sets the level (`debug`, `info`, `warn`, `error`). The same logger is passed into the library.
 
-`GET /healthz` returns `200 ok` while the process can serve (liveness). `GET /readyz` returns `200 ok` once the SQLite database is open, migrations are applied and the writer is reachable, and `503` otherwise (readiness). k3s probe wiring belongs with the PK-47 manifests.
+`GET /healthz` returns `200 ok` while the process can serve (liveness). `GET /readyz` returns `200 ok` once the SQLite database is open, migrations are applied and the writer is reachable, and `503` otherwise (readiness). The k3s Deployment probes those paths ([`deploy/k3s`](deploy/k3s)).
 
 `GET /metrics` is a Prometheus scrape endpoint, backed by the OpenTelemetry metrics API. The library records the series; postkeepd wires the Prometheus exporter. Names are prefixed `postkeep_`:
 

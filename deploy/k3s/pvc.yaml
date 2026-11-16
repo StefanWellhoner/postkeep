@@ -1,0 +1,17 @@
+# SQLite file for the single postkeepd pod. local-path is the k3s default
+# StorageClass (a directory on the node). ReadWriteOnce matches one writer.
+# Size this before the first apply: local-path does not expand a claim.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postkeep-data
+  namespace: postkeep
+  labels:
+    app.kubernetes.io/name: postkeep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi

@@ -1,0 +1,19 @@
+# Optional ServiceMonitor. Not listed in deploy/k3s/kustomization.yaml:
+# applying it without the Prometheus Operator CRDs fails the reconcile.
+# The Service and the pod already carry prometheus.io annotations, which
+# scrape GET /metrics on port 8080 without this object.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: postkeep
+  namespace: postkeep
+  labels:
+    app.kubernetes.io/name: postkeep
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postkeep
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

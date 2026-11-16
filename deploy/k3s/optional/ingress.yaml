@@ -1,0 +1,23 @@
+# Optional Ingress. Not listed in deploy/k3s/kustomization.yaml, so the
+# default apply stays on ClusterIP. Add this file under resources once
+# the host (and, if the cluster requires one, ingressClassName and TLS)
+# match the Pi. The Service port name is http.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: postkeep
+  namespace: postkeep
+  labels:
+    app.kubernetes.io/name: postkeep
+spec:
+  rules:
+    - host: postkeep.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: postkeep
+                port:
+                  name: http

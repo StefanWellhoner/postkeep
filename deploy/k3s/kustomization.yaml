@@ -1,0 +1,27 @@
+# k3s workload for postkeepd (PK-47).
+#
+# Apply with `kubectl apply -k deploy/k3s`, or point an existing Flux
+# Kustomization at this directory. Image-tag automation (a new tag committed
+# and reconciled without editing this file) is PK-49. Until then, change
+# newTag below and let Flux reconcile: the Deployment uses Recreate, so the
+# old pod is gone before the new one starts.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: postkeep
+
+resources:
+  - namespace.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+
+# Hashed name, so a config edit changes the pod spec and Recreate rolls it.
+configMapGenerator:
+  - name: postkeep-config
+    files:
+      - postkeepd.yaml
+
+images:
+  - name: gitea.wellhoner.com/stefan.wellhoner/postkeep
+    newTag: main
