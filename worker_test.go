@@ -103,14 +103,14 @@ func TestRunJobLogsStaleFinalizeAtWarn(t *testing.T) {
 			var logs bytes.Buffer
 			reader := sdkmetric.NewManualReader()
 			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-			attempts, err := mp.Meter(instrumentationName).Int64Counter(MetricJobAttempts)
+			m, err := newClientMetrics(mp.Meter(instrumentationName))
 			if err != nil {
 				t.Fatal(err)
 			}
 			c := &Client{
-				store:    finalizeErrStore{Store: db, err: tt.storeErr},
-				log:      zerolog.New(&logs),
-				attempts: attempts,
+				store:   finalizeErrStore{Store: db, err: tt.storeErr},
+				log:     zerolog.New(&logs),
+				metrics: m,
 				opts: Options{
 					WorkerID:     "w1",
 					Lease:        time.Minute,
@@ -142,7 +142,7 @@ func TestRunJobLogsStaleFinalizeAtWarn(t *testing.T) {
 			var total int64
 			for _, sm := range rm.ScopeMetrics {
 				for _, m := range sm.Metrics {
-					if m.Name == MetricJobAttempts {
+					if m.Name == MetricJobsCompleted {
 						for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
 							total += dp.Value
 						}
@@ -150,7 +150,7 @@ func TestRunJobLogsStaleFinalizeAtWarn(t *testing.T) {
 				}
 			}
 			if total != 0 {
-				t.Fatalf("%s = %d, want 0 (finalize error must not count an attempt)", MetricJobAttempts, total)
+				t.Fatalf("%s = %d, want 0 (finalize error must not count an attempt)", MetricJobsCompleted, total)
 			}
 		})
 	}

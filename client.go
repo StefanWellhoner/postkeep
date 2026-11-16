@@ -33,10 +33,6 @@ const (
 // instrumentationName scopes the meters this package creates.
 const instrumentationName = "gitea.wellhoner.com/stefan.wellhoner/postkeep"
 
-// MetricJobAttempts counts finished job attempts, with attributes kind,
-// queue and outcome (completed, retry, failed).
-const MetricJobAttempts = "postkeep_job_attempts"
-
 // Errors returned by the Client.
 var (
 	// ErrStarted is returned by Start when the Client is already running or
@@ -100,10 +96,10 @@ type Options struct {
 // Client is the embeddable Postkeep API. Create one with New, register
 // workers and rules, then call Start. All methods are safe for concurrent use.
 type Client struct {
-	store    store.Store
-	log      zerolog.Logger
-	attempts metric.Int64Counter
-	opts     Options
+	store   store.Store
+	log     zerolog.Logger
+	metrics clientMetrics
+	opts    Options
 
 	mu      sync.RWMutex
 	workers map[string]worker
@@ -155,25 +151,26 @@ func New(s store.Store, opts Options) (*Client, error) {
 		opts.RetryBackoff = DefaultRetryBackoff
 	}
 	meter := opts.MeterProvider.Meter(instrumentationName)
-	attempts, err := meter.Int64Counter(MetricJobAttempts,
-		metric.WithDescription("Finished job attempts by kind, queue and outcome."),
-		metric.WithUnit("{attempt}"))
+	metrics, err := newClientMetrics(meter)
 	if err != nil {
-		return nil, fmt.Errorf("postkeep: create counter: %w", err)
+		return nil, err
 	}
 	c := &Client{
-		store:    s,
-		log:      opts.Logger,
-		attempts: attempts,
-		opts:     opts,
-		workers:  map[string]worker{},
-		queues:   map[string]struct{}{DefaultQueue: {}},
-		kick:     make(chan struct{}, 1),
+		store:   s,
+		log:     opts.Logger,
+		metrics: metrics,
+		opts:    opts,
+		workers: map[string]worker{},
+		queues:  map[string]struct{}{DefaultQueue: {}},
+		kick:    make(chan struct{}, 1),
 	}
 	for _, q := range opts.Queues {
 		if q != "" {
 			c.queues[q] = struct{}{}
 		}
+	}
+	if err := c.registerQueueDepth(meter); err != nil {
+		return nil, err
 	}
 	return c, nil
 }

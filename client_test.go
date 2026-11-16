@@ -126,7 +126,7 @@ func TestEnqueueRunsTypedWorker(t *testing.T) {
 	var total int64
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			if m.Name == postkeep.MetricJobAttempts {
+			if m.Name == postkeep.MetricJobsCompleted {
 				for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
 					total += dp.Value
 				}
@@ -134,7 +134,7 @@ func TestEnqueueRunsTypedWorker(t *testing.T) {
 		}
 	}
 	if total != 1 {
-		t.Fatalf("%s = %d, want 1", postkeep.MetricJobAttempts, total)
+		t.Fatalf("%s = %d, want 1", postkeep.MetricJobsCompleted, total)
 	}
 }
 

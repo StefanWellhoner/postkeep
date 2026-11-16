@@ -8,6 +8,9 @@ import (
 	"maps"
 	"strings"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
@@ -99,6 +102,7 @@ func (c *Client) Ingest(ctx context.Context, e store.NewEvent) (store.Event, []s
 		return store.Event{}, nil, fmt.Errorf("postkeep: ingest: %w", err)
 	}
 	c.wake()
+	c.metrics.ingested.Add(ctx, 1, metric.WithAttributes(attribute.String("source", ev.Source)))
 	c.log.Info().Ctx(ctx).Int64("event_id", ev.ID).Str("source", ev.Source).Str("endpoint", ev.Endpoint).
 		Int("jobs", len(jobs)).Msg("event ingested")
 	return ev, jobs, nil

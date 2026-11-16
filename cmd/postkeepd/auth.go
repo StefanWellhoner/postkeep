@@ -25,9 +25,9 @@ var (
 )
 
 // AuthConfig configures HTTP Basic auth for the /api/* and UI routes. The
-// webhook ingest path (/in/{name}), /healthz and /metrics are never covered:
-// senders authenticate with a per-endpoint secret instead, and probes and
-// scrapers must stay anonymous.
+// webhook ingest path (/in/{name}), /healthz, /readyz and /metrics are never
+// covered: senders authenticate with a per-endpoint secret instead, and
+// probes and scrapers must stay anonymous.
 //
 // Auth is on unless Disabled is set explicitly; postkeepd refuses to start
 // with auth on and no credentials. It does not provide login pages,
@@ -92,7 +92,7 @@ func (b basicAuth) check(username, password string) bool {
 // Everything else (including future UI routes) is protected by default.
 func isPublicPath(p string) bool {
 	p = cleanURLPath(p)
-	return p == "/healthz" || p == "/metrics" || p == "/in" || strings.HasPrefix(p, "/in/")
+	return p == "/healthz" || p == "/readyz" || p == "/metrics" || p == "/in" || strings.HasPrefix(p, "/in/")
 }
 
 func cleanURLPath(p string) string {

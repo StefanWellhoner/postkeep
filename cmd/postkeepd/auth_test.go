@@ -20,7 +20,7 @@ func testAuthHandler(t *testing.T) http.Handler {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux := http.NewServeMux()
-	for _, p := range []string{"/api/events/1/timeline", "/ui/", "/in/gh", "/healthz", "/metrics"} {
+	for _, p := range []string{"/api/events/1/timeline", "/ui/", "/in/gh", "/healthz", "/readyz", "/metrics"} {
 		mux.Handle(p, ok)
 	}
 	wrap, err := AuthConfig{Username: "admin", Password: "s3cret"}.middleware(zerolog.Nop())
@@ -49,6 +49,7 @@ func TestBasicAuthMiddleware(t *testing.T) {
 		{"unknown path without creds", "/other", "", "", false, http.StatusUnauthorized},
 		{"ingest unaffected", "/in/gh", "", "", false, http.StatusOK},
 		{"healthz unaffected", "/healthz", "", "", false, http.StatusOK},
+		{"readyz unaffected", "/readyz", "", "", false, http.StatusOK},
 		{"metrics unaffected", "/metrics", "", "", false, http.StatusOK},
 	}
 	for _, tt := range tests {
@@ -187,6 +188,12 @@ func TestPostkeepdBasicAuthEndToEnd(t *testing.T) {
 	if resp := do(http.MethodGet, "/healthz", "", "", false); resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz: %d", resp.StatusCode)
 	}
+	if resp := do(http.MethodGet, "/readyz", "", "", false); resp.StatusCode != http.StatusOK {
+		t.Fatalf("readyz: %d", resp.StatusCode)
+	}
+	if resp := do(http.MethodGet, "/metrics", "", "", false); resp.StatusCode != http.StatusOK {
+		t.Fatalf("metrics: %d", resp.StatusCode)
+	}
 }
 
 func TestIsPublicPathUsesCleanedPath(t *testing.T) {
@@ -195,6 +202,7 @@ func TestIsPublicPathUsesCleanedPath(t *testing.T) {
 		want bool
 	}{
 		{"/healthz", true},
+		{"/readyz", true},
 		{"/metrics", true},
 		{"/in", true},
 		{"/in/", true},
@@ -203,6 +211,7 @@ func TestIsPublicPathUsesCleanedPath(t *testing.T) {
 		{"/in/../settings", false},
 		{"/in/../../etc/passwd", false},
 		{"/in/../healthz", true},
+		{"/in/../readyz", true},
 		{"/in/../metrics", true},
 		{"/in/../in/open", true},
 		{"/settings", false},
