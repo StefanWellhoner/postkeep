@@ -48,8 +48,13 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	fs := flag.NewFlagSet("postkeepd", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", os.Getenv(envPrefix+"_CONFIG"), "path to config file (env POSTKEEP_CONFIG)")
+	showVersion := fs.Bool("version", false, "print version and exit")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *showVersion {
+		fmt.Fprintf(stderr, "postkeepd %s (commit %s, built %s)\n", version, commit, date)
+		return nil
 	}
 	cfg, err := loadConfig(*cfgPath)
 	if err != nil {

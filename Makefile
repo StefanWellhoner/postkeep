@@ -4,16 +4,20 @@ GO ?= go
 CGO_ENABLED ?= 0
 BIN_DIR := bin
 BINARY := $(BIN_DIR)/postkeepd
+VERSION ?= dev
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS ?= -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
 .PHONY: all build test run generate ui lint \
 	fmt-check vet vuln generate-check check ci test-norace \
-	build-linux-amd64 build-linux-arm64 release-snapshot clean help
+	build-linux build-linux-amd64 build-linux-arm64 release-snapshot clean help
 
 all: build
 
 build:
 	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -o $(BINARY) ./cmd/postkeepd
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/postkeepd
 
 test:
 	$(GO) test -race ./...
@@ -57,25 +61,28 @@ generate-check: generate
 check: fmt-check vet lint test vuln generate-check
 ci: check
 
+build-linux: build-linux-amd64 build-linux-arm64
+
 build-linux-amd64:
 	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -o $(BIN_DIR)/postkeepd-linux-amd64 ./cmd/postkeepd
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/postkeepd-linux-amd64 ./cmd/postkeepd
 
 build-linux-arm64:
 	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -o $(BIN_DIR)/postkeepd-linux-arm64 ./cmd/postkeepd
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/postkeepd-linux-arm64 ./cmd/postkeepd
 
-# Local release smoke check once .goreleaser.yml exists (PK-9 / PK-45).
+# Local GoReleaser snapshot (linux/amd64 + linux/arm64 archives in dist/).
+# Image builds and registry pushes stay in PK-46.
 release-snapshot:
-	@test -f .goreleaser.yml || { echo "release-snapshot: add .goreleaser.yml in the release/CI tickets"; exit 1; }
+	@command -v goreleaser >/dev/null || { echo "release-snapshot: goreleaser not found"; exit 1; }
 	goreleaser release --snapshot --clean
 
 clean:
-	rm -rf $(BIN_DIR)
+	rm -rf $(BIN_DIR) dist/
 
 help:
 	@printf '%s\n' \
-		'build              build bin/postkeepd (CGO_ENABLED=0 by default)' \
+		'build              build bin/postkeepd (CGO_ENABLED=0 static, stamped -version)' \
 		'test               go test -race ./...' \
 		'test-norace         go test ./... (no race detector)' \
 		'run                build and run postkeepd' \
@@ -87,7 +94,8 @@ help:
 		'vuln               govulncheck ./...' \
 		'generate-check     make generate and fail on store/sqlite drift' \
 		'check / ci         fmt-check vet lint test vuln generate-check' \
+		'build-linux        cross-build linux/amd64 and linux/arm64' \
 		'build-linux-amd64  cross-build linux/amd64' \
 		'build-linux-arm64  cross-build linux/arm64' \
-		'release-snapshot   goreleaser --snapshot (needs config)' \
-		'clean              remove bin/'
+		'release-snapshot   goreleaser --snapshot into dist/' \
+		'clean              remove bin/ and dist/'

@@ -35,12 +35,25 @@ src, err := webhook.New(webhook.Config{
 err = client.RegisterSource(src)
 ```
 
-## Running postkeepd
+## Building postkeepd
 
-`postkeepd` reads a config file with [Viper](https://github.com/spf13/viper) (YAML, TOML or JSON). Copy [`postkeepd.example.yaml`](postkeepd.example.yaml) and edit it; at least one webhook endpoint is required or `postkeepd` refuses to start.
+`postkeepd` is a single `CGO_ENABLED=0` static binary (modernc SQLite) that embeds the web UI, so `go build` / `go get` need no C compiler or Node. The same binary is built for linux/amd64 (laptops and servers) and linux/arm64 (Raspberry Pi):
 
 ```sh
-go build -o bin/postkeepd ./cmd/postkeepd
+make build                 # host arch, into bin/postkeepd
+make build-linux           # linux/amd64 and linux/arm64
+make release-snapshot      # GoReleaser snapshot archives in dist/ (needs goreleaser)
+./bin/postkeepd -version   # stamped by the Makefile or GoReleaser
+```
+
+[`.goreleaser.yml`](.goreleaser.yml) produces the two Linux archives plus checksums. Image builds and registry pushes are a later CI step.
+
+## Running postkeepd
+
+`postkeepd` reads a config file with [Viper](https://github.com/spf13/viper) (YAML, TOML or JSON). Copy [`postkeepd.example.yaml`](postkeepd.example.yaml) and edit it; at least one webhook endpoint is required or `postkeepd` refuses to start. Listen address, database path and other scalar keys can be overridden from the environment; webhook endpoints, routing rules and HTTP targets stay in the file.
+
+```sh
+make build
 ./bin/postkeepd -config postkeepd.yaml   # or POSTKEEP_CONFIG=postkeepd.yaml
 ```
 

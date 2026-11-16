@@ -40,9 +40,10 @@ Useful targets live in the root `Makefile` (`make help`).
 ```sh
 make build
 make test
+make build-linux           # CGO_ENABLED=0 linux/amd64 and linux/arm64
 ```
 
-`go get` / `go build ./...` need no Node — the built web UI is prebuilt under `ui/web/dist` and embedded in `postkeepd`.
+`go get` / `go build ./...` need no Node or C compiler — the built web UI is prebuilt under `ui/web/dist` and embedded in `postkeepd`, and SQLite is the pure-Go modernc driver. `make release-snapshot` runs GoReleaser locally into `dist/` (linux archives only; image push is a later CI step).
 
 ### sqlc
 
