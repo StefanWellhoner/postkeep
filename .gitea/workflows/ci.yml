@@ -1,4 +1,6 @@
-# Postkeep CI checks (PK-70). Image build/push stays in PK-46.
+# Postkeep CI checks (PK-70). The image job (PK-48) only verifies
+# `docker buildx build --platform linux/arm64,linux/amd64`. Registry
+# publishing stays in PK-46.
 # Runner: single act_runner on Pi 5 (arm64, ubuntu-latest). Keep lean.
 # Module/build cache (setup-go) and golangci-lint cache need the act_runner
 # cache server reachable from job containers. If the runner itself is in
@@ -98,6 +100,30 @@ jobs:
 
       - name: sqlc generate drift
         run: make generate-check
+
+  image:
+    name: Image build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Build linux binaries
+        run: make build-linux
+
+      - name: docker buildx (linux/arm64, linux/amd64)
+        run: |
+          set -euo pipefail
+          command -v docker
+          docker buildx version
+          docker buildx build --platform linux/arm64,linux/amd64 -t postkeep:ci .
 
   dco:
     name: DCO

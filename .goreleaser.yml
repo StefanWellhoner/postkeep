@@ -1,7 +1,8 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
-# postkeepd static binaries for linux/amd64 and linux/arm64 (PK-45).
-# Image builds and registry pushes stay in PK-46; this file does not
-# define dockers or a release workflow.
+# postkeepd static binaries and runtime images for linux/amd64 and
+# linux/arm64 (PK-45, PK-48). Registry publishing stays in PK-46;
+# dockers / docker_manifests set skip_push so snapshots and tag
+# releases do not push.
 version: 2
 
 project_name: postkeep
@@ -46,3 +47,50 @@ changelog:
       - "^test:"
       - "^chore:"
       - "^ci:"
+
+dockers:
+  - id: postkeepd-linux-amd64
+    ids: [postkeepd]
+    goos: linux
+    goarch: amd64
+    image_templates:
+      - "postkeep:{{ .Version }}-amd64"
+    dockerfile: Dockerfile
+    use: buildx
+    skip_push: true
+    extra_files:
+      - docker/data/.keep
+    build_flag_templates:
+      - "--pull"
+      - "--platform=linux/amd64"
+      - "--build-arg=BIN=postkeepd"
+      - "--label=org.opencontainers.image.title=postkeepd"
+      - "--label=org.opencontainers.image.version={{ .Version }}"
+      - "--label=org.opencontainers.image.revision={{ .FullCommit }}"
+      - "--label=org.opencontainers.image.source=https://gitea.wellhoner.com/stefan.wellhoner/postkeep"
+  - id: postkeepd-linux-arm64
+    ids: [postkeepd]
+    goos: linux
+    goarch: arm64
+    image_templates:
+      - "postkeep:{{ .Version }}-arm64"
+    dockerfile: Dockerfile
+    use: buildx
+    skip_push: true
+    extra_files:
+      - docker/data/.keep
+    build_flag_templates:
+      - "--pull"
+      - "--platform=linux/arm64"
+      - "--build-arg=BIN=postkeepd"
+      - "--label=org.opencontainers.image.title=postkeepd"
+      - "--label=org.opencontainers.image.version={{ .Version }}"
+      - "--label=org.opencontainers.image.revision={{ .FullCommit }}"
+      - "--label=org.opencontainers.image.source=https://gitea.wellhoner.com/stefan.wellhoner/postkeep"
+
+docker_manifests:
+  - name_template: "postkeep:{{ .Version }}"
+    image_templates:
+      - "postkeep:{{ .Version }}-amd64"
+      - "postkeep:{{ .Version }}-arm64"
+    skip_push: true
