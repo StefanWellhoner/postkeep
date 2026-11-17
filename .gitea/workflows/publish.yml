@@ -103,6 +103,11 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      - name: Check linux static binaries
+        env:
+          POSTKEEP_STATIC_BINARY_TEST: "1"
+        run: go test ./cmd/postkeepd -run TestLinuxStaticBinaries -count=1
+
       - name: Log in to the Gitea registry
         run: |
           host="${GITHUB_SERVER_URL#*://}"
