@@ -1,0 +1,23 @@
+# Mounted at /etc/postkeepd/postkeepd.yaml. SQLite stays on the PVC
+# (POSTKEEP_DB in the Deployment overrides db as well).
+#
+# auth.username / auth.password below are placeholders. The Deployment
+# sets POSTKEEP_AUTH_USERNAME and POSTKEEP_AUTH_PASSWORD from the
+# postkeep-auth Secret, and those win. The webhook secret cannot come
+# from the environment: replace "change-me" before anything outside the
+# cluster can reach /in/github.
+listen: ":8080"
+db: /data/postkeep.db
+log_level: info
+shutdown_timeout: 10s
+
+auth:
+  username: admin
+  password: change-me
+
+webhook:
+  max_body_bytes: 1048576
+  endpoints:
+    - name: github
+      secret: change-me
+      dedupe_header: X-GitHub-Delivery

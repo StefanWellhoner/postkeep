@@ -1,0 +1,23 @@
+# ClusterIP only. deploy/k3s/optional/ingress.yaml is the opt-in exposure.
+# prometheus.io annotations scrape /metrics without a ServiceMonitor CRD;
+# deploy/k3s/optional/servicemonitor.yaml is there when the operator is installed.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postkeep
+  namespace: postkeep
+  labels:
+    app.kubernetes.io/name: postkeep
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8080"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: postkeep
+    app.kubernetes.io/component: postkeepd
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
