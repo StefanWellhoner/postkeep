@@ -80,6 +80,10 @@ kubectl apply -k deploy/k3s
 kubectl -n postkeep create secret generic postkeep-auth \
   --from-literal=username=admin \
   --from-literal=password='replace-me'
+kubectl -n postkeep create secret docker-registry postkeep-registry \
+  --docker-server=gitea.wellhoner.com \
+  --docker-username='<gitea-user>' \
+  --docker-password='<token-with-read:package>'
 ```
 
 The Secret has to exist before the pod can start: `POSTKEEP_AUTH_USERNAME` and `POSTKEEP_AUTH_PASSWORD` are taken from it and override the placeholders in [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml). That file's webhook `secret` is also `change-me`; replace it before anything outside the cluster can reach `/in/github`. The rendered ConfigMap name is hashed, so editing the file changes the pod spec and Recreate rolls it.
@@ -88,7 +92,7 @@ An Ingress and a Prometheus ServiceMonitor live under [`deploy/k3s/optional`](de
 
 The image tag is `newTag` in [`deploy/k3s/kustomization.yaml`](deploy/k3s/kustomization.yaml) (`gitea.wellhoner.com/stefan.wellhoner/postkeep:main` until the first versioned tag lands). [`deploy/flux`](deploy/flux) is the GitOps path for an already-running Flux: it watches `deploy/k3s`, scans the Gitea registry, and commits a new `newTag` when a GoReleaser version tag (for example `1.2.3` from a `v1.2.3` git tag) appears. The floating `:main` tag and the commit-SHA tags from a push to `main` are not selected, and neither are the arch-specific `*-amd64` / `*-arm64` tags. `imagePullPolicy` is `IfNotPresent`, so a pod restart keeps the image the node already has until that tag changes.
 
-Secrets are created on the cluster, not in git. `postkeep-git` (in `flux-system`) needs a Gitea token that can push to `main`; `postkeep-registry` is a docker-registry Secret for pulling the package if it is private. Apply the CRs once:
+Secrets are created on the cluster, not in git. `postkeep-git` (in `flux-system`) needs a Gitea token that can push to `main`. `postkeep-registry` is a docker-registry Secret that has to exist in two namespaces: `flux-system`, so ImageRepository can scan the private package, and `postkeep`, which the Deployment already names in `imagePullSecrets`. Apply the CRs once:
 
 ```sh
 kubectl -n flux-system create secret generic postkeep-git \
@@ -98,10 +102,14 @@ kubectl -n flux-system create secret docker-registry postkeep-registry \
   --docker-server=gitea.wellhoner.com \
   --docker-username='<gitea-user>' \
   --docker-password='<token-with-read:package>'
+kubectl -n postkeep create secret docker-registry postkeep-registry \
+  --docker-server=gitea.wellhoner.com \
+  --docker-username='<gitea-user>' \
+  --docker-password='<token-with-read:package>'
 kubectl apply -k deploy/flux
 ```
 
-The Flux git user has to be allowed to push to `main` (the branch is otherwise protected). After that, publishing a `v*` tag is enough for the new image to roll; no manual `kubectl` is required. If the Gitea package is private, also add an `imagePullSecrets` entry on the pod before the first pull.
+The Flux git user has to be allowed to push to `main` (the branch is otherwise protected). After that, publishing a `v*` tag is enough for the new image to roll; no manual `kubectl` is required. The `postkeep-data` PVC and the `postkeep` Namespace are annotated `kustomize.toolkit.fluxcd.io/prune: disabled`, so a prune of the workload Kustomization does not delete the SQLite volume.
 
 ## Running postkeepd
 

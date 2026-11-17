@@ -131,6 +131,12 @@ func TestFluxManifests(t *testing.T) {
 	if !strings.Contains(msg, "Signed-off-by:") {
 		t.Errorf("commit template missing Signed-off-by: %q", msg)
 	}
+	if !strings.Contains(msg, "[skip ci]") {
+		t.Errorf("commit template missing [skip ci]: %q", msg)
+	}
+	if strings.Contains(msg, "Assisted-by:") {
+		t.Errorf("commit template should not have Assisted-by: %q", msg)
+	}
 	update := object(t, autoSpec["update"])
 	if str(t, update["path"]) != "./deploy/k3s" {
 		t.Errorf("update.path = %q", update["path"])

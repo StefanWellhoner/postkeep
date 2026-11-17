@@ -20,11 +20,10 @@ spec:
         name: Flux
         email: flux@wellhoner.com
       messageTemplate: |
-        chore(deploy): update postkeep image (PK-49)
+        chore(deploy): update postkeep image (PK-49) [skip ci]
 
         {{.Changed.Summary}}
 
-        Assisted-by: Flux
         Signed-off-by: Flux <flux@wellhoner.com>
     push:
       branch: main
