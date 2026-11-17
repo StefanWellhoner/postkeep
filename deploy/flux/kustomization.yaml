@@ -1,0 +1,25 @@
+# Flux CRs that watch deploy/k3s and roll a new postkeepd image tag (PK-49).
+#
+# This path is not part of the workload base. Apply it once against the
+# existing Flux install (cluster bootstrap is out of scope):
+#
+#   kubectl apply -k deploy/flux
+#
+# or point an already-reconciled Flux Kustomization at this directory.
+# After that, the postkeep-flux Kustomization below keeps these CRs in sync.
+#
+# Secrets are created on the cluster, not in git:
+#   postkeep-git       (flux-system)  HTTPS credentials that can push to main
+#   postkeep-registry  (flux-system)  docker-registry pull credentials
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: flux-system
+
+resources:
+  - gitrepository.yaml
+  - kustomization-postkeep.yaml
+  - kustomization-flux.yaml
+  - imagerepository.yaml
+  - imagepolicy.yaml
+  - imageupdateautomation.yaml

@@ -8,6 +8,9 @@ metadata:
   namespace: postkeep
   labels:
     app.kubernetes.io/name: postkeep
+  annotations:
+    # Survive a prune if the workload Kustomization is renamed or removed.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   accessModes:
     - ReadWriteOnce

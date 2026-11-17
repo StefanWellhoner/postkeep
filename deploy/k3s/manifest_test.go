@@ -38,6 +38,17 @@ func TestK3sManifests(t *testing.T) {
 		t.Errorf("image newTag = %q", got)
 	}
 
+	rawKust, err := os.ReadFile("kustomization.yaml")
+	if err != nil {
+		t.Fatalf("read kustomization.yaml: %v", err)
+	}
+	if !strings.Contains(string(rawKust), `{"$imagepolicy": "flux-system:postkeep:tag"}`) {
+		t.Error("kustomization.yaml is missing the Flux image policy marker on newTag")
+	}
+	if contains(resources, "../flux") || strings.Contains(string(rawKust), "imageupdateautomation") {
+		t.Error("k3s base must not apply the Flux CRs")
+	}
+
 	gens := slice(t, kust["configMapGenerator"])
 	if len(gens) != 1 || str(t, object(t, gens[0])["name"]) != "postkeep-config" {
 		t.Fatalf("configMapGenerator = %#v", gens)
@@ -81,6 +92,10 @@ func TestK3sManifests(t *testing.T) {
 	}
 	if got := str(t, ctr["imagePullPolicy"]); got != "IfNotPresent" {
 		t.Errorf("imagePullPolicy = %q", got)
+	}
+	pullSecrets := slice(t, tmpl["imagePullSecrets"])
+	if len(pullSecrets) != 1 || str(t, object(t, pullSecrets[0])["name"]) != "postkeep-registry" {
+		t.Errorf("imagePullSecrets = %#v", pullSecrets)
 	}
 
 	env := map[string]any{}
@@ -151,7 +166,18 @@ func TestK3sManifests(t *testing.T) {
 		t.Errorf("pod annotations = %#v", anns)
 	}
 
+	ns := loadYAML(t, "namespace.yaml")
+	if str(t, ns["kind"]) != "Namespace" {
+		t.Errorf("namespace kind = %v", ns["kind"])
+	}
+	if got := annotation(t, ns, "kustomize.toolkit.fluxcd.io/prune"); got != "disabled" {
+		t.Errorf("namespace prune annotation = %q", got)
+	}
+
 	pvc := loadYAML(t, "pvc.yaml")
+	if got := annotation(t, pvc, "kustomize.toolkit.fluxcd.io/prune"); got != "disabled" {
+		t.Errorf("pvc prune annotation = %q", got)
+	}
 	pvcSpec := object(t, pvc["spec"])
 	if str(t, pvcSpec["storageClassName"]) != "local-path" {
 		t.Errorf("storageClassName = %v", pvcSpec["storageClassName"])
@@ -207,6 +233,13 @@ func assertProbe(t *testing.T, ctr map[string]any, name, path string) {
 	if got := str(t, httpGet["port"]); got != "http" {
 		t.Errorf("%s port = %q", name, got)
 	}
+}
+
+func annotation(t *testing.T, doc map[string]any, key string) string {
+	t.Helper()
+	meta := object(t, doc["metadata"])
+	anns := object(t, meta["annotations"])
+	return str(t, anns[key])
 }
 
 func loadYAML(t *testing.T, name string) map[string]any {
