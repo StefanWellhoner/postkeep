@@ -38,6 +38,17 @@ func TestK3sManifests(t *testing.T) {
 		t.Errorf("image newTag = %q", got)
 	}
 
+	rawKust, err := os.ReadFile("kustomization.yaml")
+	if err != nil {
+		t.Fatalf("read kustomization.yaml: %v", err)
+	}
+	if !strings.Contains(string(rawKust), `{"$imagepolicy": "flux-system:postkeep:tag"}`) {
+		t.Error("kustomization.yaml is missing the Flux image policy marker on newTag")
+	}
+	if contains(resources, "../flux") || strings.Contains(string(rawKust), "imageupdateautomation") {
+		t.Error("k3s base must not apply the Flux CRs")
+	}
+
 	gens := slice(t, kust["configMapGenerator"])
 	if len(gens) != 1 || str(t, object(t, gens[0])["name"]) != "postkeep-config" {
 		t.Fatalf("configMapGenerator = %#v", gens)

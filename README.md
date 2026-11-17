@@ -86,7 +86,22 @@ The Secret has to exist before the pod can start: `POSTKEEP_AUTH_USERNAME` and `
 
 An Ingress and a Prometheus ServiceMonitor live under [`deploy/k3s/optional`](deploy/k3s/optional) and are not applied by the base. Add one to `resources` in [`deploy/k3s/kustomization.yaml`](deploy/k3s/kustomization.yaml) when the cluster has a host, or the operator CRDs.
 
-The image tag is `newTag` in the kustomization (`gitea.wellhoner.com/stefan.wellhoner/postkeep:main` today). Changing that tag and letting Flux reconcile is what rolls a new image. `:main` itself does not change when a new build is pushed, and `imagePullPolicy` is `IfNotPresent`, so a pod restart keeps the image the node already has. Wiring Flux to commit a new tag is PK-49. If the Gitea package is private, add an `imagePullSecrets` entry on the pod before the first pull.
+The image tag is `newTag` in [`deploy/k3s/kustomization.yaml`](deploy/k3s/kustomization.yaml) (`gitea.wellhoner.com/stefan.wellhoner/postkeep:main` until the first versioned tag lands). [`deploy/flux`](deploy/flux) is the GitOps path for an already-running Flux: it watches `deploy/k3s`, scans the Gitea registry, and commits a new `newTag` when a GoReleaser version tag (for example `1.2.3` from a `v1.2.3` git tag) appears. The floating `:main` tag and the commit-SHA tags from a push to `main` are not selected, and neither are the arch-specific `*-amd64` / `*-arm64` tags. `imagePullPolicy` is `IfNotPresent`, so a pod restart keeps the image the node already has until that tag changes.
+
+Secrets are created on the cluster, not in git. `postkeep-git` (in `flux-system`) needs a Gitea token that can push to `main`; `postkeep-registry` is a docker-registry Secret for pulling the package if it is private. Apply the CRs once:
+
+```sh
+kubectl -n flux-system create secret generic postkeep-git \
+  --from-literal=username='<gitea-user>' \
+  --from-literal=password='<token-with-write-to-this-repo>'
+kubectl -n flux-system create secret docker-registry postkeep-registry \
+  --docker-server=gitea.wellhoner.com \
+  --docker-username='<gitea-user>' \
+  --docker-password='<token-with-read:package>'
+kubectl apply -k deploy/flux
+```
+
+The Flux git user has to be allowed to push to `main` (the branch is otherwise protected). After that, publishing a `v*` tag is enough for the new image to roll; no manual `kubectl` is required. If the Gitea package is private, also add an `imagePullSecrets` entry on the pod before the first pull.
 
 ## Running postkeepd
 

@@ -1,10 +1,10 @@
 # k3s workload for postkeepd (PK-47).
 #
-# Apply with `kubectl apply -k deploy/k3s`, or point an existing Flux
-# Kustomization at this directory. Image-tag automation (a new tag committed
-# and reconciled without editing this file) is PK-49. Until then, change
-# newTag below and let Flux reconcile: the Deployment uses Recreate, so the
-# old pod is gone before the new one starts.
+# Apply with `kubectl apply -k deploy/k3s`, or point Flux at this directory
+# via the CRs in deploy/flux (PK-49). ImageUpdateAutomation rewrites newTag
+# below when a new GoReleaser version tag appears in the Gitea registry.
+# The Deployment uses Recreate, so the old pod is gone before the new one
+# starts.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -24,4 +24,4 @@ configMapGenerator:
 
 images:
   - name: gitea.wellhoner.com/stefan.wellhoner/postkeep
-    newTag: main
+    newTag: main # {"$imagepolicy": "flux-system:postkeep:tag"}

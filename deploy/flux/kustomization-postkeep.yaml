@@ -1,0 +1,17 @@
+# Reconciles the k3s workload in this repo. A newTag commit from
+# ImageUpdateAutomation is picked up on the next interval.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: postkeep
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./deploy/k3s
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: postkeep

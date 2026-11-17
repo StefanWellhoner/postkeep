@@ -1,0 +1,15 @@
+# Source for both the workload Kustomization and ImageUpdateAutomation.
+# secretRef must already exist in flux-system; the token needs write access
+# so automation can push a newTag commit to main.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: postkeep
+  namespace: flux-system
+spec:
+  interval: 10m
+  url: https://gitea.wellhoner.com/stefan.wellhoner/postkeep.git
+  ref:
+    branch: main
+  secretRef:
+    name: postkeep-git

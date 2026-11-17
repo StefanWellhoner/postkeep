@@ -1,0 +1,33 @@
+# Rewrites images.newTag in deploy/k3s/kustomization.yaml when the policy
+# selects a newer tag, then pushes to main. The postkeep GitRepository
+# credentials must be allowed to push to main (branch protection).
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: postkeep
+  namespace: flux-system
+spec:
+  interval: 30m
+  sourceRef:
+    kind: GitRepository
+    name: postkeep
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        name: Flux
+        email: flux@wellhoner.com
+      messageTemplate: |
+        chore(deploy): update postkeep image (PK-49)
+
+        {{.Changed.Summary}}
+
+        Assisted-by: Flux
+        Signed-off-by: Flux <flux@wellhoner.com>
+    push:
+      branch: main
+  update:
+    path: ./deploy/k3s
+    strategy: Setters

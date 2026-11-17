@@ -1,0 +1,12 @@
+# Scans the Gitea package for postkeep image tags. 15m is plenty for a
+# Pi and stays well under the registry rate of a solo project.
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: postkeep
+  namespace: flux-system
+spec:
+  image: gitea.wellhoner.com/stefan.wellhoner/postkeep
+  interval: 15m
+  secretRef:
+    name: postkeep-registry
