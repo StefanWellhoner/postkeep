@@ -193,15 +193,15 @@ func metaNameNS(t *testing.T, doc map[string]any) (string, string) {
 	return str(t, meta["name"]), str(t, meta["namespace"])
 }
 
-func assertMinInterval(t *testing.T, name string, v any, min time.Duration) {
+func assertMinInterval(t *testing.T, name string, v any, least time.Duration) {
 	t.Helper()
 	s := str(t, v)
 	d, err := time.ParseDuration(s)
 	if err != nil {
 		t.Fatalf("%s interval %q: %v", name, s, err)
 	}
-	if d < min {
-		t.Errorf("%s interval %s is below the Pi-friendly minimum %s", name, d, min)
+	if d < least {
+		t.Errorf("%s interval %s is below the Pi-friendly minimum %s", name, d, least)
 	}
 }
 
