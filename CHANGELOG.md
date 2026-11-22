@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-22
+
 ### Breaking
 
 - `CompleteOpts` and `FailOpts` now require `WorkerID` and `Attempt`. A finalize that no longer holds that lease, including a zero-value call that only passes `JobID`, returns `ErrConflict` and writes nothing (PK-77).
