@@ -75,7 +75,7 @@ To run the same Go hygiene checks as Gitea Actions (PK-70):
 make check   # or: make ci
 ```
 
-That runs `fmt-check`, `vet`, `lint` (needs `golangci-lint` v2.15+ on your PATH), `test` (`go test -race ./...`), `vuln` (needs `govulncheck`), and `generate-check`. On the Pi act_runner, CI probes race first and falls back to `make test-norace` when ThreadSanitizer rejects the host VMA range (common with 47-bit ARM64 Docker).
+That runs `fmt-check`, `vet`, `lint` (needs `golangci-lint` v2.15+ on your PATH), `test` (`go test -race ./...`), `vuln` (needs `govulncheck`), and `generate-check`. On the Pi act_runner, CI probes race first and falls back to `make test-norace` when ThreadSanitizer rejects the host VMA range (common with 47-bit ARM64 Docker). `TestLinuxStaticBinaries` is skipped unless `POSTKEEP_STATIC_BINARY_TEST=1` is set (it cross-compiles linux/amd64 and linux/arm64). CI sets that on pushes to `main` and in the `v*` release job; pull-request Go checks leave it unset. To run it locally: `POSTKEEP_STATIC_BINARY_TEST=1 go test ./cmd/postkeepd -run TestLinuxStaticBinaries`.
 
 Install helpers:
 

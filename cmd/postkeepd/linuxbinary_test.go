@@ -12,6 +12,12 @@ import (
 )
 
 func TestLinuxStaticBinaries(t *testing.T) {
+	// Cross-compiling both linux architectures is slow on the Pi runner, so
+	// this test is opt-in. CI sets POSTKEEP_STATIC_BINARY_TEST=1 on pushes
+	// to main and on v* release jobs (PK-92).
+	if os.Getenv("POSTKEEP_STATIC_BINARY_TEST") != "1" {
+		t.Skip("set POSTKEEP_STATIC_BINARY_TEST=1 to build and check the linux static binaries")
+	}
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go toolchain not on PATH")
 	}

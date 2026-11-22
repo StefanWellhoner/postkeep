@@ -37,6 +37,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `TestLinuxStaticBinaries` is opt-in: it runs only when `POSTKEEP_STATIC_BINARY_TEST=1`. CI sets that on pushes to `main` and in the `v*` release job; pull-request Go checks skip it so they stay shorter (PK-92).
 - The job-attempt counter instrument is now `postkeep_jobs_completed_total` (was `postkeep_job_attempts`). The exported Go constant `MetricJobAttempts` is a deprecated alias of `MetricJobsCompleted` (PK-67).
 - The Live chip's `Offline` state is muted (`--color-text-muted`) instead of danger, and `Reconnecting…` is now `Stale · retrying`, per the PK-44 design pack (PK-44).
 - Job list, job mutation, and event-timeline payloads include `original_max_attempts`, the enqueue-time budget. The event-detail UI uses it to detect a queued manual retry (PK-90).

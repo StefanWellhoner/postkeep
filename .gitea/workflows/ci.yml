@@ -80,6 +80,10 @@ jobs:
         run: make lint
 
       - name: go test
+        env:
+          # Skip TestLinuxStaticBinaries on pull_request (PK-92). Enable it
+          # on pushes to main; v* releases run the same test in publish.yml.
+          POSTKEEP_STATIC_BINARY_TEST: ${{ github.event_name == 'push' && '1' || '' }}
         run: |
           set -euo pipefail
           # Race (TSAN) needs 48-bit VMA. The Pi act_runner Docker jobs often
