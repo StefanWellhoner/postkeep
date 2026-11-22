@@ -19,6 +19,8 @@ func writeConfig(t *testing.T, name, body string) string {
 }
 
 func TestLoadConfig(t *testing.T) {
+	t.Setenv("POSTKEEP_AUTH_USERNAME", "admin")
+	t.Setenv("POSTKEEP_AUTH_PASSWORD", "test-secret-ok")
 	tests := []struct {
 		name    string
 		file    string
@@ -203,8 +205,26 @@ func TestZeroEndpointsSentinel(t *testing.T) {
 	}
 }
 
-func TestExampleConfigLoads(t *testing.T) {
-	c, err := loadConfig("../../postkeepd.example.yaml")
+func TestExampleConfigRejectsPlaceholders(t *testing.T) {
+	_, err := loadConfig("../../postkeepd.example.yaml")
+	if err == nil || !errors.Is(err, errPlaceholderSecret) {
+		t.Fatalf("err = %v, want errPlaceholderSecret", err)
+	}
+	if !strings.Contains(err.Error(), "auth.password") {
+		t.Fatalf("err = %v, want auth.password in the message", err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "change-me") {
+		t.Fatalf("error leaked the secret value: %v", err)
+	}
+}
+
+func TestExampleConfigLoadsWhenSecretsReplaced(t *testing.T) {
+	raw, err := os.ReadFile("../../postkeepd.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.ReplaceAll(string(raw), "change-me", "test-secret-ok")
+	c, err := loadConfig(writeConfig(t, "example.yaml", body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,5 +236,116 @@ func TestExampleConfigLoads(t *testing.T) {
 	}
 	if len(c.Targets) != 1 || c.Targets[0].Name != "ci-hook" || c.Targets[0].AllowPrivateNetworks {
 		t.Fatalf("targets: %+v", c.Targets)
+	}
+}
+
+func TestRejectsPlaceholderSecrets(t *testing.T) {
+	base := "listen: :8080\ndb: x.db\nwebhook:\n  endpoints:\n    - name: a\n      secret: real-webhook-secret\n"
+	authOK := "auth:\n  username: admin\n  password: real-auth-secret\n"
+	tests := []struct {
+		name    string
+		body    string
+		env     map[string]string
+		wantKey string
+		wantOK  bool
+	}{
+		{
+			name:   "valid secrets",
+			body:   authOK + base,
+			wantOK: true,
+		},
+		{
+			name:    "auth.password change-me",
+			body:    "auth:\n  username: admin\n  password: change-me\n" + base,
+			wantKey: "auth.password",
+		},
+		{
+			name:    "auth.password Change-Me case",
+			body:    "auth:\n  username: admin\n  password: Change-Me\n" + base,
+			wantKey: "auth.password",
+		},
+		{
+			name:    "auth.password changeme",
+			body:    "auth:\n  username: admin\n  password: changeme\n" + base,
+			wantKey: "auth.password",
+		},
+		{
+			name:    "auth.password replace-me",
+			body:    "auth:\n  username: admin\n  password: replace-me\n" + base,
+			wantKey: "auth.password",
+		},
+		{
+			name:    "auth.password whitespace-only",
+			body:    "auth:\n  username: admin\n  password: \"   \"\n" + base,
+			wantKey: "auth is not configured",
+		},
+		{
+			name:    "auth.password via env placeholder",
+			body:    "auth:\n  username: admin\n" + base,
+			env:     map[string]string{"POSTKEEP_AUTH_PASSWORD": "change-me"},
+			wantKey: "auth.password",
+		},
+		{
+			name:    "webhook secret change-me",
+			body:    authOK + "listen: :8080\ndb: x.db\nwebhook:\n  endpoints:\n    - name: github\n      secret: change-me\n",
+			wantKey: "webhook.endpoints[github].secret",
+		},
+		{
+			name:    "webhook secret replace-me with spaces",
+			body:    authOK + "listen: :8080\ndb: x.db\nwebhook:\n  endpoints:\n    - name: github\n      secret: \"  replace-me  \"\n",
+			wantKey: "webhook.endpoints[github].secret",
+		},
+		{
+			name:   "empty webhook secret allowed",
+			body:   authOK + "listen: :8080\ndb: x.db\nwebhook:\n  endpoints:\n    - name: open\n",
+			wantOK: true,
+		},
+		{
+			name:   "disabled auth may keep a placeholder password",
+			body:   "auth:\n  disabled: true\n  username: admin\n  password: change-me\nlisten: :8080\ndb: x.db\nwebhook:\n  endpoints:\n    - name: open\n",
+			wantOK: true,
+		},
+		{
+			name:    "target Authorization Bearer change-me",
+			body:    authOK + base + "targets:\n  - name: ci-hook\n    url: https://ci.example.com/hooks/postkeep\n    headers:\n      Authorization: \"Bearer change-me\"\n",
+			wantKey: "targets[ci-hook].headers.",
+		},
+		{
+			name:   "target Authorization real bearer token",
+			body:   authOK + base + "targets:\n  - name: ci-hook\n    url: https://ci.example.com/hooks/postkeep\n    headers:\n      Authorization: \"Bearer real-token-ok\"\n",
+			wantOK: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			c, err := loadConfig(writeConfig(t, "c.yaml", tt.body))
+			if tt.wantOK {
+				if err != nil {
+					t.Fatalf("err = %v", err)
+				}
+				if c.Listen == "" {
+					t.Fatal("empty config")
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), tt.wantKey) {
+				t.Fatalf("err = %v, want key %q", err, tt.wantKey)
+			}
+			if tt.wantKey != "auth is not configured" && !errors.Is(err, errPlaceholderSecret) {
+				t.Fatalf("err = %v, want errPlaceholderSecret", err)
+			}
+			low := strings.ToLower(err.Error())
+			for _, leaked := range []string{"change-me", "changeme", "replace-me", "replaceme"} {
+				if strings.Contains(low, leaked) {
+					t.Fatalf("error leaked the secret value %q: %v", leaked, err)
+				}
+			}
+		})
 	}
 }

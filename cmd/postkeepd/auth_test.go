@@ -85,6 +85,8 @@ func TestAuthConfigValidate(t *testing.T) {
 		{"no username", AuthConfig{Password: "p"}, errAuthNotConfigured},
 		{"colon in username", AuthConfig{Username: "a:b", Password: "p"}, errAuthBadUsername},
 		{"ok", AuthConfig{Username: "a", Password: "p"}, nil},
+		{"whitespace password", AuthConfig{Username: "a", Password: "   "}, errAuthNotConfigured},
+		{"whitespace username", AuthConfig{Username: "  ", Password: "p"}, errAuthNotConfigured},
 		{"explicitly disabled", AuthConfig{Disabled: true}, nil},
 	}
 	for _, tt := range tests {

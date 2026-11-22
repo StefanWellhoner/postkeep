@@ -1,4 +1,8 @@
-# postkeepd example config. Run: postkeepd -config postkeepd.example.yaml
+# postkeepd example config. Copy this file and replace every placeholder
+# secret before running: postkeepd refuses to start if auth.password, a
+# webhook endpoint secret, or a target header is change-me, changeme, or
+# replace-me (case-insensitive; a Bearer/Basic/Token prefix is ignored).
+# Run: postkeepd -config postkeepd.yaml
 # Scalar keys can be overridden by env, e.g. POSTKEEP_LISTEN=:9090,
 # POSTKEEP_DB=/data/postkeep.db, POSTKEEP_LOG_LEVEL=debug.
 
@@ -13,7 +17,7 @@ shutdown_timeout: "10s"  # graceful stop on SIGINT/SIGTERM
 # POSTKEEP_AUTH_USERNAME / POSTKEEP_AUTH_PASSWORD.
 auth:
   username: "admin"
-  password: "change-me"
+  password: "change-me"  # placeholder: must be replaced (or set POSTKEEP_AUTH_PASSWORD)
   # disabled: true  # explicit opt-out; leaves /api and the UI open
 
 webhook:
@@ -23,7 +27,7 @@ webhook:
   endpoints:
     - name: github
       # Postkeep-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "t." + raw body>.
-      secret: "change-me"
+      secret: "change-me"  # placeholder: must be replaced; omit or leave empty for an open endpoint
       # Optional: request header whose value becomes the event's dedupe key.
       dedupe_header: "X-GitHub-Delivery"
     - name: open-demo
@@ -73,7 +77,7 @@ targets:
     max_response_bytes: 65536                      # response kept for the attempt
     headers:
       Content-Type: "application/json"
-      Authorization: "Bearer change-me"
+      Authorization: "Bearer change-me"  # placeholder: must be replaced
     # Loopback/private/link-local destinations are refused unless you opt in
     # (checked on the resolved IP at connect time):
     allow_private_networks: false

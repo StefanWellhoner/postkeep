@@ -42,10 +42,12 @@ func (a AuthConfig) validate() error {
 	if a.Disabled {
 		return nil
 	}
-	if a.Username == "" || a.Password == "" {
+	user := strings.TrimSpace(a.Username)
+	pass := strings.TrimSpace(a.Password)
+	if user == "" || pass == "" {
 		return errAuthNotConfigured
 	}
-	if strings.Contains(a.Username, ":") {
+	if strings.Contains(user, ":") {
 		return errAuthBadUsername
 	}
 	return nil
