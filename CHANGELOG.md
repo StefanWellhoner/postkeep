@@ -4,16 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Changed
-
-- CI pins third-party Actions to full commit SHAs, verifies the golangci-lint v2.15.0 tarball sha256 against the official release checksums before extracting, and declares `permissions: contents: read` on every workflow (PK-82).
-- postkeepd refuses to start when a configured secret is a placeholder (`change-me`, `changeme`, `replace-me`, `replaceme`, case-insensitive, including a `Bearer` / `Basic` / `Token` prefix) or, where a secret is required (`auth.password` unless `auth.disabled` is set), empty after trim. The error names the config key and never the value. Webhook endpoint secrets and HTTP target header values are also checked; an empty webhook secret is still allowed (open endpoint). [`postkeepd.example.yaml`](postkeepd.example.yaml) and [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml) still ship placeholders and must be replaced before use (PK-82).
-
-### Security
-
-- The HTTP target dial guard now decodes the IPv4 address embedded in NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`) and Teredo (`2001::/32`, server and client) addresses and re-checks it against the IPv4 blocklist, so `64:ff9b::a00:1` (10.0.0.1) is refused while a public embedded address still passes. Those prefixes are not blocked as a whole. The discard prefix `100::/64` is blocked outright (PK-81).
-
-## [0.1.0] - 2026-11-22
+## [0.1.0] - 2026-11-27
 
 ### Breaking
 
@@ -45,6 +36,7 @@ All notable changes to this project will be documented in this file.
 - `display_state` on listed jobs, derived in Go from the stored state plus `scheduled_at` and `attempt` (available, scheduled, or retrying for pending jobs). Store counts and filters use the same rule, with `now` passed as a query parameter.
 - An index on `jobs (state, scheduled_at)` so those display-state counts and filters can use it.
 - Event list `outcome` value `cancelled`, used only when every job of the event is cancelled. A mix of succeeded and cancelled stays `all_succeeded`.
+- Webhook endpoints accept `secret_file` as an alternative to an inline `secret`: a path read once at startup with one trailing newline stripped, for example a key of a mounted k8s Secret. Setting both is a startup error; setting neither still means an open endpoint. An empty, unreadable or placeholder file stops startup with an error that names the endpoint and the path, never the contents. Secret values are not logged (PK-95).
 
 ### Changed
 
@@ -64,6 +56,9 @@ All notable changes to this project will be documented in this file.
 - POST, PUT, PATCH and DELETE under `/api` now require a non-empty `X-Postkeep-Request` header and, when `Sec-Fetch-Site` is present, a value of `same-origin` or `none`. `cross-site` and `same-site` requests are rejected with `403 {"error":"forbidden"}`. Non-browser clients that omit `Sec-Fetch-Site` are allowed when the custom header is present (PK-76). GET, HEAD and OPTIONS, and webhook ingest at `/in/{name}`, are unchanged.
 - `postkeep.TimelineStore`'s `ListJobsByEvent` and `ListAttempts` now take a `limit` argument (`0` means the default).
 - Timeline list queries are bounded, and postkeepd logs API 500s with the error, route, and status, never request or response headers or bodies.
+- CI pins third-party Actions to full commit SHAs, verifies the golangci-lint v2.15.0 tarball sha256 against the official release checksums before extracting, and declares `permissions: contents: read` on every workflow (PK-82).
+- postkeepd refuses to start when a configured secret is a placeholder (`change-me`, `changeme`, `replace-me`, `replaceme`, case-insensitive, including a `Bearer` / `Basic` / `Token` prefix) or, where a secret is required (`auth.password` unless `auth.disabled` is set), empty after trim. The error names the config key and never the value. Webhook endpoint secrets and HTTP target header values are also checked; an empty webhook secret is still allowed (open endpoint). [`postkeepd.example.yaml`](postkeepd.example.yaml) still ships placeholders that must be replaced before use; [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml) no longer has any (PK-95) (PK-82).
+- The k3s manifests no longer carry secrets. [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml) drops the inline `secret: change-me` and the placeholder `auth.password`; the `github` endpoint reads `secret_file: /etc/postkeepd/secrets/github` from the `postkeepd-webhook-secrets` Secret, which the Deployment mounts read-only. Create that Secret on the cluster before upgrading (see the README) or the pod will not start (PK-95).
 
 ### Fixed
 
@@ -73,3 +68,7 @@ All notable changes to this project will be documented in this file.
 - Queue list `after` is exclusive on name (names are unique), so a small `limit` no longer repeats the cursor row.
 - `ListEvents` selects list columns only and does not load bodies. `GET /api/queues` counts pending, running and failed jobs via a grouped subquery instead of joining every job. Multi-query list and counts reads use one read snapshot.
 - Bump the Go toolchain to 1.27.4 to address [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (`net/http` MaxBytesReader header race).
+
+### Security
+
+- The HTTP target dial guard now decodes the IPv4 address embedded in NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`) and Teredo (`2001::/32`, server and client) addresses and re-checks it against the IPv4 blocklist, so `64:ff9b::a00:1` (10.0.0.1) is refused while a public embedded address still passes. Those prefixes are not blocked as a whole. The discard prefix `100::/64` is blocked outright (PK-81).
