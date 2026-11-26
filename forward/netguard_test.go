@@ -40,6 +40,37 @@ func TestBlockedAddr(t *testing.T) {
 		{"93.184.216.34", false},
 		{"2606:4700:4700::1111", false},
 		{"::ffff:1.1.1.1", false},
+
+		// PK-81: discard prefix is blocked outright.
+		{"100::", true},
+		{"100::1", true},
+		{"100:0:0:1::1", false}, // outside 100::/64
+
+		// PK-81: NAT64 64:ff9b::/96 embeds the IPv4 in the last 32 bits.
+		{"64:ff9b::a00:1", true},      // 10.0.0.1
+		{"64:ff9b::7f00:1", true},     // 127.0.0.1
+		{"64:ff9b::a9fe:a9fe", true},  // 169.254.169.254
+		{"64:ff9b::c0a8:101", true},   // 192.168.1.1
+		{"64:ff9b::808:808", false},   // 8.8.8.8
+		{"64:ff9b::5db8:d822", false}, // 93.184.216.34
+		{"64:ff9b:0:1::a00:1", false}, // outside /96, not blocked as a whole
+
+		// PK-81: 6to4 2002::/16 embeds the IPv4 in bits 16-47.
+		{"2002:a00:1::1", true},        // 10.0.0.1
+		{"2002:7f00:1::", true},        // 127.0.0.1
+		{"2002:a9fe:a9fe::1", true},    // 169.254.169.254
+		{"2002:c0a8:101:1::1", true},   // 192.168.1.1
+		{"2002:808:808::1", false},     // 8.8.8.8
+		{"2002:5db8:d822:1::1", false}, // 93.184.216.34
+
+		// PK-81: Teredo 2001::/32 has the server IPv4 in bytes 4-7 and the
+		// client IPv4 bit-inverted in bytes 12-15.
+		{"2001:0:808:808::f5ff:fffe", true},   // public server, client 10.0.0.1
+		{"2001:0:808:808::80ff:fffe", true},   // public server, client 127.0.0.1
+		{"2001:0:a00:101::f7f7:f7f7", true},   // server 10.0.1.1, public client
+		{"2001:0:4136:e378::3fff:fdd2", true}, // RFC 4380 example, client 192.0.2.45
+		{"2001:0:808:808::f7f7:fbfb", false},  // public server 8.8.8.8, client 8.8.4.4
+		{"2001:4860:4860::8888", false},       // other 2001::/16 space is untouched
 	}
 	for _, tt := range tests {
 		if got := blockedAddr(netip.MustParseAddr(tt.ip)); got != tt.blocked {

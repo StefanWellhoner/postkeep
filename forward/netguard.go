@@ -23,11 +23,41 @@ var extraBlocked = []netip.Prefix{
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, incl. broadcast
 	netip.MustParsePrefix("2001:db8::/32"),   // documentation
 	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
+	netip.MustParsePrefix("100::/64"),        // discard-only (RFC 6666)
+}
+
+// IPv6 transition prefixes that embed an IPv4 address. They are not blocked
+// as a whole; the embedded IPv4 address is checked like any other.
+var (
+	nat64Prefix  = netip.MustParsePrefix("64:ff9b::/96") // RFC 6052 well-known
+	sixToFourNet = netip.MustParsePrefix("2002::/16")    // RFC 3056
+	teredoNet    = netip.MustParsePrefix("2001::/32")    // RFC 4380
+)
+
+// embeddedIPv4 returns the IPv4 addresses carried by a NAT64, 6to4 or Teredo
+// address. Teredo carries two: the server (bytes 4-7) and the client, stored
+// bit-inverted (bytes 12-15); both are returned.
+func embeddedIPv4(ip netip.Addr) []netip.Addr {
+	if !ip.Is6() {
+		return nil
+	}
+	b := ip.As16()
+	switch {
+	case nat64Prefix.Contains(ip):
+		return []netip.Addr{netip.AddrFrom4([4]byte(b[12:16]))}
+	case sixToFourNet.Contains(ip):
+		return []netip.Addr{netip.AddrFrom4([4]byte(b[2:6]))}
+	case teredoNet.Contains(ip):
+		client := [4]byte{^b[12], ^b[13], ^b[14], ^b[15]}
+		return []netip.Addr{netip.AddrFrom4([4]byte(b[4:8])), netip.AddrFrom4(client)}
+	}
+	return nil
 }
 
 // blockedAddr reports whether ip is loopback, private, link-local (which
 // includes cloud metadata at 169.254.169.254), multicast, unspecified or in
-// another non-public range.
+// another non-public range. For NAT64, 6to4 and Teredo addresses the embedded
+// IPv4 address is checked too, so they cannot smuggle in a blocked IPv4.
 func blockedAddr(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
@@ -37,6 +67,11 @@ func blockedAddr(ip netip.Addr) bool {
 	}
 	for _, p := range extraBlocked {
 		if p.Contains(ip) {
+			return true
+		}
+	}
+	for _, v4 := range embeddedIPv4(ip) {
+		if blockedAddr(v4) {
 			return true
 		}
 	}
