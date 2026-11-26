@@ -4,7 +4,8 @@
 #
 # The image tag is set in kustomization.yaml (images.newTag). The pod pulls
 # through imagePullSecrets postkeep-registry (a docker-registry Secret the
-# operator creates in this namespace; not in git).
+# operator creates in this namespace; not in git). postkeep-auth and
+# postkeepd-webhook-secrets are also operator-created Secrets (PK-95).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -111,6 +112,11 @@ spec:
               mountPath: /etc/postkeepd/postkeepd.yaml
               subPath: postkeepd.yaml
               readOnly: true
+            # Webhook HMAC secrets, one file per endpoint (PK-95). Read once
+            # at startup via secret_file in postkeepd.yaml.
+            - name: webhook-secrets
+              mountPath: /etc/postkeepd/secrets
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -120,3 +126,9 @@ spec:
         - name: config
           configMap:
             name: postkeep-config
+        # Created by the operator (kubectl create secret, see README); not in
+        # git. 0440 plus fsGroup 65532 lets only the pod user's group read it.
+        - name: webhook-secrets
+          secret:
+            secretName: postkeepd-webhook-secrets
+            defaultMode: 0440

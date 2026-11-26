@@ -82,13 +82,17 @@ kubectl apply -k deploy/k3s
 kubectl -n postkeep create secret generic postkeep-auth \
   --from-literal=username=admin \
   --from-literal=password='<your-password>'
+# One key per webhook endpoint; the key name is the endpoint name.
+# Read the value from a file so it stays out of shell history.
+kubectl -n postkeep create secret generic postkeepd-webhook-secrets \
+  --from-file=github=./github-webhook-secret
 kubectl -n postkeep create secret docker-registry postkeep-registry \
   --docker-server=gitea.wellhoner.com \
   --docker-username='<gitea-user>' \
   --docker-password='<token-with-read:package>'
 ```
 
-The Secret has to exist before the pod can start: `POSTKEEP_AUTH_USERNAME` and `POSTKEEP_AUTH_PASSWORD` are taken from it and override the placeholders in [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml). The password must not be `change-me`, `changeme`, or `replace-me` (case-insensitive); postkeepd will refuse to start. That file's webhook `secret` is also `change-me` and cannot be set from the environment: replace it in the manifest or postkeepd will refuse to start. Replace it before anything outside the cluster can reach `/in/github`. The rendered ConfigMap name is hashed, so editing the file changes the pod spec and Recreate rolls it.
+Both Secrets have to exist before the pod can start, and neither is committed to git. `POSTKEEP_AUTH_USERNAME` and `POSTKEEP_AUTH_PASSWORD` are taken from `postkeep-auth`. `postkeepd-webhook-secrets` is mounted read-only at `/etc/postkeepd/secrets`, and the `github` endpoint in [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml) reads its HMAC secret from `secret_file: /etc/postkeepd/secrets/github` (PK-95). To add an endpoint, add a key to the Secret and an endpoint with a matching `secret_file` to the config. postkeepd refuses to start if a password or webhook secret is empty, missing, or a placeholder (`change-me`, `changeme`, `replace-me`, `replaceme`, case-insensitive). Secret files are read once at startup, so after changing the Secret restart the pod (`kubectl -n postkeep rollout restart deployment/postkeepd`). The rendered ConfigMap name is hashed, so editing the config file changes the pod spec and Recreate rolls it.
 
 An Ingress and a Prometheus ServiceMonitor live under [`deploy/k3s/optional`](deploy/k3s/optional) and are not applied by the base. Add one to `resources` in [`deploy/k3s/kustomization.yaml`](deploy/k3s/kustomization.yaml) when the cluster has a host, or the operator CRDs.
 
@@ -115,7 +119,7 @@ The Flux git user has to be allowed to push to `main` (the branch is otherwise p
 
 ## Running postkeepd
 
-`postkeepd` reads a config file with [Viper](https://github.com/spf13/viper) (YAML, TOML or JSON). Copy [`postkeepd.example.yaml`](postkeepd.example.yaml) and edit it; at least one webhook endpoint is required or `postkeepd` refuses to start. The example ships placeholder secrets (`change-me`); replace `auth.password`, any webhook `secret`, and any HTTP target header such as `Authorization` before running. Values `change-me`, `changeme`, and `replace-me` (case-insensitive, with an optional `Bearer` / `Basic` / `Token` prefix) are refused, as is an empty `auth.password` after trim (unless `auth.disabled` is set). The error names the config key and never the value. Listen address, database path and other scalar keys can be overridden from the environment; webhook endpoints, routing rules and HTTP targets stay in the file.
+`postkeepd` reads a config file with [Viper](https://github.com/spf13/viper) (YAML, TOML or JSON). Copy [`postkeepd.example.yaml`](postkeepd.example.yaml) and edit it; at least one webhook endpoint is required or `postkeepd` refuses to start. The example ships placeholder secrets (`change-me`); replace `auth.password`, any webhook `secret`, and any HTTP target header such as `Authorization` before running. Values `change-me`, `changeme`, and `replace-me` (case-insensitive, with an optional `Bearer` / `Basic` / `Token` prefix) are refused, as is an empty `auth.password` after trim (unless `auth.disabled` is set). The error names the config key and never the value. Listen address, database path and other scalar keys can be overridden from the environment; webhook endpoints, routing rules and HTTP targets stay in the file. A webhook endpoint takes its HMAC secret from either `secret` (inline) or `secret_file` (a path read once at startup, with one trailing newline stripped), never both; setting both is a startup error, and setting neither makes it an open endpoint. There is no environment override for webhook secrets. An empty, unreadable, or placeholder `secret_file` stops startup with an error that names the endpoint and the path but never the contents (PK-95).
 
 ```sh
 make build

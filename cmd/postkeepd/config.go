@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -104,9 +105,64 @@ type EndpointConfig struct {
 	Name string `mapstructure:"name"`
 	// Secret enables Postkeep-Signature HMAC checks
 	// (t=<unix>,v1=<hex> of t + "." + body). Empty = open endpoint:
-	// anyone who can reach it can store events.
-	Secret       string `mapstructure:"secret"`
+	// anyone who can reach it can store events. After loadConfig it holds
+	// the resolved secret, whether it came from secret or secret_file.
+	Secret string `mapstructure:"secret"`
+	// SecretFile is a path whose contents are the secret, for example a
+	// key of a read-only mounted k8s Secret (PK-95). It is read once at
+	// startup and one trailing newline is stripped. Setting both secret
+	// and secret_file is a startup error.
+	SecretFile   string `mapstructure:"secret_file"`
 	DedupeHeader string `mapstructure:"dedupe_header"`
+}
+
+// endpointKey is the config key used in error messages for endpoint i's
+// field (secret or secret_file). It names the endpoint, never its secret.
+func endpointKey(e EndpointConfig, i int, field string) string {
+	if e.Name == "" {
+		return fmt.Sprintf("webhook.endpoints[%d].%s", i, field)
+	}
+	return fmt.Sprintf("webhook.endpoints[%s].%s", e.Name, field)
+}
+
+// errSecretAndSecretFile is returned when an endpoint sets both secret and
+// secret_file (PK-95).
+var errSecretAndSecretFile = errors.New("set secret or secret_file, not both")
+
+// errEmptySecretFile is returned when secret_file is empty after stripping
+// the trailing newline and surrounding whitespace (PK-95).
+var errEmptySecretFile = errors.New("secret file is empty")
+
+// loadSecretFiles resolves each endpoint's secret_file into Secret. It runs
+// once at startup; there is no reload. Errors name the endpoint and the
+// file path, never the file contents.
+func (c *Config) loadSecretFiles() error {
+	for i := range c.Webhook.Endpoints {
+		e := &c.Webhook.Endpoints[i]
+		if e.SecretFile == "" {
+			continue
+		}
+		key := endpointKey(*e, i, "secret_file")
+		if e.Secret != "" {
+			return fmt.Errorf("postkeepd: %s: %w", key, errSecretAndSecretFile)
+		}
+		raw, err := os.ReadFile(e.SecretFile)
+		if err != nil {
+			// The *PathError carries the path and the OS reason only.
+			return fmt.Errorf("postkeepd: %s: read secret file: %w", key, err)
+		}
+		secret := string(raw)
+		if s, ok := strings.CutSuffix(secret, "\r\n"); ok {
+			secret = s
+		} else {
+			secret = strings.TrimSuffix(secret, "\n")
+		}
+		if strings.TrimSpace(secret) == "" {
+			return fmt.Errorf("postkeepd: %s: %s: %w", key, e.SecretFile, errEmptySecretFile)
+		}
+		e.Secret = secret
+	}
+	return nil
 }
 
 // errNoEndpoints is returned when the config has no webhook endpoints.
@@ -165,6 +221,9 @@ func loadConfig(path string) (Config, error) {
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return Config{}, fmt.Errorf("postkeepd: parse config: %w", err)
+	}
+	if err := cfg.loadSecretFiles(); err != nil {
+		return Config{}, err
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -241,11 +300,10 @@ func (c Config) rejectPlaceholderSecrets() error {
 			continue // empty = open endpoint
 		}
 		if isPlaceholderSecret(secret) {
-			key := fmt.Sprintf("webhook.endpoints[%s].secret", e.Name)
-			if e.Name == "" {
-				key = fmt.Sprintf("webhook.endpoints[%d].secret", i)
+			if e.SecretFile != "" {
+				return placeholderSecretError(endpointKey(e, i, "secret_file") + " " + e.SecretFile)
 			}
-			return placeholderSecretError(key)
+			return placeholderSecretError(endpointKey(e, i, "secret"))
 		}
 	}
 	for i, t := range c.Targets {
