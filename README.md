@@ -81,14 +81,14 @@ The default command is `-config /etc/postkeepd/postkeepd.yaml`. Override with `-
 kubectl apply -k deploy/k3s
 kubectl -n postkeep create secret generic postkeep-auth \
   --from-literal=username=admin \
-  --from-literal=password='replace-me'
+  --from-literal=password='<your-password>'
 kubectl -n postkeep create secret docker-registry postkeep-registry \
   --docker-server=gitea.wellhoner.com \
   --docker-username='<gitea-user>' \
   --docker-password='<token-with-read:package>'
 ```
 
-The Secret has to exist before the pod can start: `POSTKEEP_AUTH_USERNAME` and `POSTKEEP_AUTH_PASSWORD` are taken from it and override the placeholders in [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml). That file's webhook `secret` is also `change-me`; replace it before anything outside the cluster can reach `/in/github`. The rendered ConfigMap name is hashed, so editing the file changes the pod spec and Recreate rolls it.
+The Secret has to exist before the pod can start: `POSTKEEP_AUTH_USERNAME` and `POSTKEEP_AUTH_PASSWORD` are taken from it and override the placeholders in [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml). The password must not be `change-me`, `changeme`, or `replace-me` (case-insensitive); postkeepd will refuse to start. That file's webhook `secret` is also `change-me` and cannot be set from the environment: replace it in the manifest or postkeepd will refuse to start. Replace it before anything outside the cluster can reach `/in/github`. The rendered ConfigMap name is hashed, so editing the file changes the pod spec and Recreate rolls it.
 
 An Ingress and a Prometheus ServiceMonitor live under [`deploy/k3s/optional`](deploy/k3s/optional) and are not applied by the base. Add one to `resources` in [`deploy/k3s/kustomization.yaml`](deploy/k3s/kustomization.yaml) when the cluster has a host, or the operator CRDs.
 
@@ -115,7 +115,7 @@ The Flux git user has to be allowed to push to `main` (the branch is otherwise p
 
 ## Running postkeepd
 
-`postkeepd` reads a config file with [Viper](https://github.com/spf13/viper) (YAML, TOML or JSON). Copy [`postkeepd.example.yaml`](postkeepd.example.yaml) and edit it; at least one webhook endpoint is required or `postkeepd` refuses to start. Listen address, database path and other scalar keys can be overridden from the environment; webhook endpoints, routing rules and HTTP targets stay in the file.
+`postkeepd` reads a config file with [Viper](https://github.com/spf13/viper) (YAML, TOML or JSON). Copy [`postkeepd.example.yaml`](postkeepd.example.yaml) and edit it; at least one webhook endpoint is required or `postkeepd` refuses to start. The example ships placeholder secrets (`change-me`); replace `auth.password`, any webhook `secret`, and any HTTP target header such as `Authorization` before running. Values `change-me`, `changeme`, and `replace-me` (case-insensitive, with an optional `Bearer` / `Basic` / `Token` prefix) are refused, as is an empty `auth.password` after trim (unless `auth.disabled` is set). The error names the config key and never the value. Listen address, database path and other scalar keys can be overridden from the environment; webhook endpoints, routing rules and HTTP targets stay in the file.
 
 ```sh
 make build
@@ -127,7 +127,8 @@ Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEE
 ```sh
 body='{"hello":"world"}'
 t=$(date +%s)
-sig=$(printf '%s.%s' "$t" "$body" | openssl dgst -sha256 -hmac change-me -hex | cut -d' ' -f2)
+# Use the real webhook secret you put in the config, not a placeholder.
+sig=$(printf '%s.%s' "$t" "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | cut -d' ' -f2)
 curl -i -H "Postkeep-Signature: t=$t,v1=$sig" -d "$body" localhost:8080/in/github   # 202 {"event_id":1}
 ```
 
@@ -142,14 +143,14 @@ An endpoint without a `secret` is open: anyone who can reach it can store events
 ```yaml
 auth:
   username: admin
-  password: change-me
+  password: "your-password"  # not change-me, changeme, or replace-me
 ```
 
 or, to keep the password out of the file, from the environment (`POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`):
 
 ```sh
-POSTKEEP_AUTH_USERNAME=admin POSTKEEP_AUTH_PASSWORD=change-me ./bin/postkeepd -config postkeepd.yaml
-curl -u admin:change-me localhost:8080/api/events/1/timeline
+POSTKEEP_AUTH_USERNAME=admin POSTKEEP_AUTH_PASSWORD="$PASSWORD" ./bin/postkeepd -config postkeepd.yaml
+curl -u "admin:${PASSWORD}" localhost:8080/api/events/1/timeline
 ```
 
 To run without authentication (for example behind a trusted reverse proxy), opt out explicitly with `auth.disabled: true` (`POSTKEEP_AUTH_DISABLED=true`); `postkeepd` logs a warning at startup. The username must not contain `:`. There are no sessions, roles or TLS: Basic credentials are sent in clear text, so serve `postkeepd` over HTTPS (for example behind a TLS-terminating proxy) when it is reachable beyond localhost.
@@ -216,11 +217,11 @@ The polled GETs (`/api/events`, `/api/jobs`, `/api/queues`, `/api/counts` and th
 - `running`, `completed`, `failed`, `cancelled` — the stored state under the same name
 
 ```sh
-curl -s -u admin:change-me localhost:8080/api/counts
-curl -s -u admin:change-me 'localhost:8080/api/jobs?display_state=available&limit=20'
-curl -s -u admin:change-me -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/queues/default/pause
-curl -s -u admin:change-me -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/jobs/42/retry
-curl -s -u admin:change-me -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/jobs/42/cancel
+curl -s -u "admin:${PASSWORD}" localhost:8080/api/counts
+curl -s -u "admin:${PASSWORD}" 'localhost:8080/api/jobs?display_state=available&limit=20'
+curl -s -u "admin:${PASSWORD}" -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/queues/default/pause
+curl -s -u "admin:${PASSWORD}" -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/jobs/42/retry
+curl -s -u "admin:${PASSWORD}" -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/jobs/42/cancel
 ```
 
 ## Developing

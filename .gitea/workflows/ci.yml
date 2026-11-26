@@ -14,6 +14,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -22,6 +25,9 @@ env:
   # Cap Go package parallelism to reduce peak RAM on the Pi during -race tests.
   GOFLAGS: -p=2
   GOLANGCI_LINT_VERSION: v2.15.0
+  # Official sha256 from https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-checksums.txt
+  GOLANGCI_LINT_SHA256_LINUX_AMD64: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+  GOLANGCI_LINT_SHA256_LINUX_ARM64: b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
   GOVULNCHECK_VERSION: v1.9.0
   # Pin the exact patch toolchain so setup-go / a newer local Go cannot float past go1.27.4.
   GOTOOLCHAIN: go1.27.4
@@ -32,21 +38,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Hash go.sum
         id: gosum
         run: echo "hash=$(sha256sum go.sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
 
       - name: Cache golangci-lint
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/golangci-lint
           key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ env.GOLANGCI_LINT_VERSION }}-${{ steps.gosum.outputs.hash }}
@@ -68,9 +74,26 @@ jobs:
             aarch64|arm64) asset_arch=arm64 ;;
             *) echo "unsupported arch: $arch"; exit 1 ;;
           esac
+          case "$asset_arch" in
+            amd64) want_sha="${GOLANGCI_LINT_SHA256_LINUX_AMD64}" ;;
+            arm64) want_sha="${GOLANGCI_LINT_SHA256_LINUX_ARM64}" ;;
+          esac
+          if [ -z "$want_sha" ]; then
+            echo "missing pinned sha256 for linux-${asset_arch}" >&2
+            exit 1
+          fi
           ver="${GOLANGCI_LINT_VERSION#v}"
-          url="https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}/golangci-lint-${ver}-linux-${asset_arch}.tar.gz"
-          curl -sSfL "$url" | tar -xz -C /tmp
+          asset="golangci-lint-${ver}-linux-${asset_arch}.tar.gz"
+          url="https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}/${asset}"
+          curl -sSfL -o "/tmp/${asset}" "$url"
+          got_sha="$(sha256sum "/tmp/${asset}" | awk '{print $1}')"
+          if [ "$got_sha" != "$want_sha" ]; then
+            echo "golangci-lint checksum mismatch for ${asset}" >&2
+            echo "expected: ${want_sha}" >&2
+            echo "got:      ${got_sha}" >&2
+            exit 1
+          fi
+          tar -xz -C /tmp -f "/tmp/${asset}"
           mkdir -p "$HOME/bin"
           install -m 755 "/tmp/golangci-lint-${ver}-linux-${asset_arch}/golangci-lint" "$HOME/bin/golangci-lint"
           echo "$HOME/bin" >> "$GITHUB_PATH"
@@ -110,10 +133,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: true
@@ -131,7 +154,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 

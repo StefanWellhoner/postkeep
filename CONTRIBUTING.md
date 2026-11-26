@@ -82,6 +82,8 @@ Install helpers:
 ```sh
 # golangci-lint (pick the asset for your OS/arch)
 # https://github.com/golangci/golangci-lint/releases/tag/v2.15.0
+# CI verifies the linux tarball sha256 against that release's checksums.txt
+# before extracting (see .gitea/workflows/ci.yml).
 go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
 ```
 

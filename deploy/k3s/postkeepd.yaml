@@ -3,8 +3,10 @@
 #
 # auth.username / auth.password below are placeholders. The Deployment
 # sets POSTKEEP_AUTH_USERNAME and POSTKEEP_AUTH_PASSWORD from the
-# postkeep-auth Secret, and those win. The webhook secret cannot come
-# from the environment: replace "change-me" before anything outside the
+# postkeep-auth Secret, and those win (the Secret must not use
+# change-me / changeme / replace-me; postkeepd will refuse to start).
+# The webhook secret cannot come from the environment: replace
+# "change-me" before the pod can start, and before anything outside the
 # cluster can reach /in/github.
 listen: ":8080"
 db: /data/postkeep.db

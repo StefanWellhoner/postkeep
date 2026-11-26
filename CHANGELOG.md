@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- CI pins third-party Actions to full commit SHAs, verifies the golangci-lint v2.15.0 tarball sha256 against the official release checksums before extracting, and declares `permissions: contents: read` on every workflow (PK-82).
+- postkeepd refuses to start when a configured secret is a placeholder (`change-me`, `changeme`, `replace-me`, `replaceme`, case-insensitive, including a `Bearer` / `Basic` / `Token` prefix) or, where a secret is required (`auth.password` unless `auth.disabled` is set), empty after trim. The error names the config key and never the value. Webhook endpoint secrets and HTTP target header values are also checked; an empty webhook secret is still allowed (open endpoint). [`postkeepd.example.yaml`](postkeepd.example.yaml) and [`deploy/k3s/postkeepd.yaml`](deploy/k3s/postkeepd.yaml) still ship placeholders and must be replaced before use (PK-82).
+
 ### Security
 
 - The HTTP target dial guard now decodes the IPv4 address embedded in NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`) and Teredo (`2001::/32`, server and client) addresses and re-checks it against the IPv4 blocklist, so `64:ff9b::a00:1` (10.0.0.1) is refused while a public embedded address still passes. Those prefixes are not blocked as a whole. The discard prefix `100::/64` is blocked outright (PK-81).

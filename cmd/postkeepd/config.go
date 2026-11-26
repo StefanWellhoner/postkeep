@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -111,6 +112,32 @@ type EndpointConfig struct {
 // errNoEndpoints is returned when the config has no webhook endpoints.
 var errNoEndpoints = errors.New("postkeepd: no webhook endpoints configured (webhook.endpoints)")
 
+// errPlaceholderSecret is wrapped with the config key (never the value) when
+// a configured secret is a well-known placeholder (PK-82).
+var errPlaceholderSecret = errors.New("is a placeholder and must be replaced with a real secret")
+
+func placeholderSecretError(key string) error {
+	return fmt.Errorf("postkeepd: %s: %w", key, errPlaceholderSecret)
+}
+
+// isPlaceholderSecret reports whether s is a well-known placeholder after
+// trim, ignoring case. A leading Bearer, Basic, or Token scheme is stripped
+// so values like "Bearer change-me" are also rejected.
+func isPlaceholderSecret(s string) bool {
+	v := strings.ToLower(strings.TrimSpace(s))
+	if typ, rest, ok := strings.Cut(v, " "); ok {
+		switch typ {
+		case "bearer", "basic", "token":
+			v = strings.TrimSpace(rest)
+		}
+	}
+	switch v {
+	case "change-me", "changeme", "replace-me", "replaceme":
+		return true
+	}
+	return false
+}
+
 // loadConfig reads the config file at path (required) and applies
 // defaults and environment overrides.
 func loadConfig(path string) (Config, error) {
@@ -194,6 +221,47 @@ func (c Config) validate() error {
 		}
 		if name, ok := strings.CutPrefix(r.Kind, forward.KindPrefix); ok && !targets[name] {
 			return fmt.Errorf("postkeepd: routing rule %s: kind %s names no configured target %q", id, r.Kind, name)
+		}
+	}
+	if err := c.rejectPlaceholderSecrets(); err != nil {
+		return err
+	}
+	return c.Auth.validate()
+}
+
+// rejectPlaceholderSecrets refuses well-known placeholders in configured
+// secrets. The error names the config key and never includes the value.
+func (c Config) rejectPlaceholderSecrets() error {
+	if !c.Auth.Disabled && isPlaceholderSecret(c.Auth.Password) {
+		return placeholderSecretError("auth.password")
+	}
+	for i, e := range c.Webhook.Endpoints {
+		secret := strings.TrimSpace(e.Secret)
+		if secret == "" {
+			continue // empty = open endpoint
+		}
+		if isPlaceholderSecret(secret) {
+			key := fmt.Sprintf("webhook.endpoints[%s].secret", e.Name)
+			if e.Name == "" {
+				key = fmt.Sprintf("webhook.endpoints[%d].secret", i)
+			}
+			return placeholderSecretError(key)
+		}
+	}
+	for i, t := range c.Targets {
+		name := t.Name
+		if name == "" {
+			name = fmt.Sprintf("%d", i)
+		}
+		keys := make([]string, 0, len(t.Headers))
+		for header := range t.Headers {
+			keys = append(keys, header)
+		}
+		sort.Strings(keys)
+		for _, header := range keys {
+			if isPlaceholderSecret(t.Headers[header]) {
+				return placeholderSecretError(fmt.Sprintf("targets[%s].headers.%s", name, header))
+			}
 		}
 	}
 	return nil
