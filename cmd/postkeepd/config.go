@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -252,8 +253,13 @@ func (c Config) rejectPlaceholderSecrets() error {
 		if name == "" {
 			name = fmt.Sprintf("%d", i)
 		}
-		for header, value := range t.Headers {
-			if isPlaceholderSecret(value) {
+		keys := make([]string, 0, len(t.Headers))
+		for header := range t.Headers {
+			keys = append(keys, header)
+		}
+		sort.Strings(keys)
+		for _, header := range keys {
+			if isPlaceholderSecret(t.Headers[header]) {
 				return placeholderSecretError(fmt.Sprintf("targets[%s].headers.%s", name, header))
 			}
 		}

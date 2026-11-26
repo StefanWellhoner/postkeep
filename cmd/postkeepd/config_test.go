@@ -349,3 +349,26 @@ func TestRejectsPlaceholderSecrets(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectsPlaceholderTargetHeadersReportsSortedKey(t *testing.T) {
+	body := "auth:\n  username: admin\n  password: real-auth-secret\n" +
+		"listen: :8080\ndb: x.db\nwebhook:\n  endpoints:\n    - name: a\n      secret: real-webhook-secret\n" +
+		"targets:\n  - name: ci-hook\n    url: https://ci.example.com/hooks/postkeep\n    headers:\n      zzz: change-me\n      aaa: change-me\n"
+	_, err := loadConfig(writeConfig(t, "c.yaml", body))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	want := "targets[ci-hook].headers.aaa"
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want key %q", err, want)
+	}
+	if strings.Contains(err.Error(), "headers.zzz") {
+		t.Fatalf("err named a later key: %v", err)
+	}
+	if !errors.Is(err, errPlaceholderSecret) {
+		t.Fatalf("err = %v, want errPlaceholderSecret", err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "change-me") {
+		t.Fatalf("error leaked the secret value: %v", err)
+	}
+}
