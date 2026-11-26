@@ -9,6 +9,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// webhookSecretDir is where deployment.yaml mounts the
+// postkeepd-webhook-secrets Secret (PK-95).
+const webhookSecretDir = "/etc/postkeepd/secrets"
+
 func TestK3sManifests(t *testing.T) {
 	kust := loadYAML(t, "kustomization.yaml")
 	resources := stringList(t, kust["resources"])
@@ -146,6 +150,15 @@ func TestK3sManifests(t *testing.T) {
 	if mounts["data"] != "/data" || mounts["config"] != "/etc/postkeepd/postkeepd.yaml" {
 		t.Errorf("mounts = %#v", mounts)
 	}
+	if mounts["webhook-secrets"] != webhookSecretDir {
+		t.Errorf("webhook-secrets mount = %q, want %s", mounts["webhook-secrets"], webhookSecretDir)
+	}
+	for _, item := range slice(t, ctr["volumeMounts"]) {
+		m := object(t, item)
+		if str(t, m["name"]) == "webhook-secrets" && m["readOnly"] != true {
+			t.Errorf("webhook-secrets mount is not readOnly: %#v", m)
+		}
+	}
 
 	volumes := map[string]map[string]any{}
 	for _, item := range slice(t, tmpl["volumes"]) {
@@ -159,6 +172,13 @@ func TestK3sManifests(t *testing.T) {
 	cfg := object(t, volumes["config"]["configMap"])
 	if str(t, cfg["name"]) != "postkeep-config" {
 		t.Errorf("config volume = %#v", cfg)
+	}
+	whSecret := object(t, volumes["webhook-secrets"]["secret"])
+	if str(t, whSecret["secretName"]) != "postkeepd-webhook-secrets" {
+		t.Errorf("webhook-secrets volume = %#v", whSecret)
+	}
+	if mode := integer(t, whSecret["defaultMode"]); mode&0o007 != 0 {
+		t.Errorf("webhook-secrets defaultMode %#o is world-accessible", mode)
 	}
 
 	anns := object(t, object(t, object(t, spec["template"])["metadata"])["annotations"])
@@ -207,6 +227,38 @@ func TestK3sManifests(t *testing.T) {
 	endpoints := slice(t, object(t, cfgFile["webhook"])["endpoints"])
 	if len(endpoints) == 0 {
 		t.Error("config has no webhook endpoint; postkeepd would refuse to start")
+	}
+	// PK-95: no secret in the ConfigMap. Every endpoint reads its HMAC
+	// secret from the mounted postkeepd-webhook-secrets Secret.
+	for _, item := range endpoints {
+		ep := object(t, item)
+		name := str(t, ep["name"])
+		if _, ok := ep["secret"]; ok {
+			t.Errorf("endpoint %s has an inline secret; use secret_file", name)
+		}
+		if got, want := str(t, ep["secret_file"]), webhookSecretDir+"/"+name; got != want {
+			t.Errorf("endpoint %s secret_file = %q, want %q", name, got, want)
+		}
+	}
+	if auth, ok := cfgFile["auth"].(map[string]any); ok {
+		if _, ok := auth["password"]; ok {
+			t.Error("postkeepd.yaml sets auth.password; it comes from the postkeep-auth Secret")
+		}
+	}
+	rawCfg, err := os.ReadFile("postkeepd.yaml")
+	if err != nil {
+		t.Fatalf("read postkeepd.yaml: %v", err)
+	}
+	for _, line := range strings.Split(string(rawCfg), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		low := strings.ToLower(line)
+		for _, p := range []string{"change-me", "changeme", "replace-me", "replaceme"} {
+			if strings.Contains(low, p) {
+				t.Errorf("postkeepd.yaml ships placeholder %q: %s", p, line)
+			}
+		}
 	}
 
 	ingress := loadYAML(t, "optional/ingress.yaml")

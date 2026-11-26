@@ -28,6 +28,11 @@ webhook:
     - name: github
       # Postkeep-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "t." + raw body>.
       secret: "change-me"  # placeholder: must be replaced; omit or leave empty for an open endpoint
+      # Or read the secret from a file instead (for example a mounted k8s
+      # Secret). Set secret or secret_file, not both. The file is read once
+      # at startup, one trailing newline is stripped, and an empty, missing,
+      # or placeholder file stops postkeepd from starting.
+      # secret_file: "/etc/postkeepd/secrets/github"
       # Optional: request header whose value becomes the event's dedupe key.
       dedupe_header: "X-GitHub-Delivery"
     - name: open-demo
