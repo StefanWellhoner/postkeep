@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- The HTTP target dial guard now decodes the IPv4 address embedded in NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`) and Teredo (`2001::/32`, server and client) addresses and re-checks it against the IPv4 blocklist, so `64:ff9b::a00:1` (10.0.0.1) is refused while a public embedded address still passes. Those prefixes are not blocked as a whole. The discard prefix `100::/64` is blocked outright (PK-81).
+
 ## [0.1.0] - 2026-11-22
 
 ### Breaking
