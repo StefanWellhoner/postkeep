@@ -1,0 +1,23 @@
+# Embedding Postkeep in a Go app
+
+The root `postkeep` package is the embeddable API: build a `Client` over a store driver (SQLite today), register typed workers, add routing rules, and `Start` it. Logging uses [zerolog](https://github.com/rs/zerolog) and metrics use an OTel `MeterProvider` you pass in; the library never starts an HTTP server or exporter. See [`examples/embed`](../examples/embed) (`go run ./examples/embed`) and the package godoc examples.
+
+`Client.Timeline` (and `LoadTimeline`) assembles the history of one retained event: what arrived (time, headers and body), which current rules match it, the jobs it created (including jobs from `Replay`), and every attempt with status, error and output, in chronological order. Attempt output is already capped at 64 KiB when stored; the timeline also bounds how many jobs and attempts it keeps, and how much output it holds in memory.
+
+Events (`store.Event` / `store.NewEvent`, passed to `Client.Ingest`) carry an optional `DedupeKey`, such as a sender's delivery ID. It is stored and indexed per source and endpoint, but duplicates are not suppressed yet; that comes later.
+
+Inputs implement `source.Source` (package [`source`](../source)). The rule is ack after commit: a Source calls `Client.Ingest` (or the `source.Deliver` helper) and acks its sender only when that returns nil. If the commit fails it does not ack, so the sender retries. Sink (outbound delivery) comes later with outbound targets.
+
+To run an input inside the library, register it before `Start` with `Client.RegisterSource(src)`. `Start` runs each registered Source with the Client as its `source.Ingester`, so every input goes through the same `Ingest` and routing rules; `Stop` cancels and waits for them. A new input needs no core changes, only a `source.Source` implementation.
+
+The built-in HTTP input is [`source/webhook`](../source/webhook). Configure named endpoints and senders POST to `/in/{name}` (other methods return 405); each request is stored as it arrived (method, path, headers, raw body) and answered `202` only after the commit. An endpoint with a `Secret` requires a `Postkeep-Signature` header of the form `t=<unix seconds>,v1=<hex>`, where `v1` is the lowercase hex HMAC-SHA256 of `t + "." + raw body`, keyed with the secret. Multiple `v1` values are allowed (secret rotation); unknown keys are ignored. The request is rejected if `|now - t|` is greater than 5 minutes (`Config.SignatureTolerance` / `webhook.signature_tolerance`, default 5m). Without a secret the endpoint is open. `DedupeHeader` names the request header that supplies the event's dedupe key.
+
+```go
+src, err := webhook.New(webhook.Config{
+	Addr:      ":8080",
+	Endpoints: []webhook.Endpoint{{Name: "orders", Secret: secret, DedupeHeader: "Delivery-Id"}},
+})
+// handle err
+err = client.RegisterSource(src)
+```
+
