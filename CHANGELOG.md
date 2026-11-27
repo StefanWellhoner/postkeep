@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- The README is now a short overview with a Quickstart; the config and API reference, container, k3s/Flux deploy, embedding, and development/CI detail moved to [`docs/`](docs) and are linked from the README. No behaviour changes (PK-96).
+
 ## [0.1.0] - 2026-11-27
 
 ### Breaking
