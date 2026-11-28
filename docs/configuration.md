@@ -7,7 +7,7 @@ make build
 ./bin/postkeepd -config postkeepd.yaml   # or POSTKEEP_CONFIG=postkeepd.yaml
 ```
 
-Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_WEBHOOK_SIGNATURE_TOLERANCE`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`). One HTTP server serves the embedded web UI at `/` (unknown non-`/api` paths fall back to `index.html`), webhooks at `/in/{name}`, `GET /healthz`, `GET /readyz`, `GET /metrics`, `GET /api/events/{id}/timeline`, and the list APIs under `/api`; SIGINT/SIGTERM stops it gracefully. Hashed assets under `/assets/` are served with `Cache-Control: private, max-age=31536000, immutable` and gzip (precomputed) when the client accepts it; `index.html`, `/theme.js`, favicons, and the SPA fallback send `Cache-Control: private, no-cache`. Every postkeepd response includes `X-Content-Type-Options: nosniff`. UI responses also include a Content-Security-Policy with `frame-ancestors 'none'`. The UI is behind the same Basic auth as `/api` (see [Authentication](#authentication)). `/in/{name}`, `/healthz`, `/readyz` and `/metrics` stay unauthenticated.
+Scalar keys can be overridden by env (`POSTKEEP_LISTEN`, `POSTKEEP_DB`, `POSTKEEP_LOG_LEVEL`, `POSTKEEP_SHUTDOWN_TIMEOUT`, `POSTKEEP_WEBHOOK_MAX_BODY_BYTES`, `POSTKEEP_WEBHOOK_SIGNATURE_TOLERANCE`, `POSTKEEP_AUTH_USERNAME`, `POSTKEEP_AUTH_PASSWORD`, `POSTKEEP_AUTH_DISABLED`, `POSTKEEP_REDACT_HEADERS`). One HTTP server serves the embedded web UI at `/` (unknown non-`/api` paths fall back to `index.html`), webhooks at `/in/{name}`, `GET /healthz`, `GET /readyz`, `GET /metrics`, `GET /api/events/{id}/timeline`, and the list APIs under `/api`; SIGINT/SIGTERM stops it gracefully. Hashed assets under `/assets/` are served with `Cache-Control: private, max-age=31536000, immutable` and gzip (precomputed) when the client accepts it; `index.html`, `/theme.js`, favicons, and the SPA fallback send `Cache-Control: private, no-cache`. Every postkeepd response includes `X-Content-Type-Options: nosniff`. UI responses also include a Content-Security-Policy with `frame-ancestors 'none'`. The UI is behind the same Basic auth as `/api` (see [Authentication](#authentication)). `/in/{name}`, `/healthz`, `/readyz` and `/metrics` stay unauthenticated.
 
 ```sh
 body='{"hello":"world"}'
@@ -62,11 +62,43 @@ HTTP forwarding targets come from config under `targets` (see the example). Each
 
 The same server also serves `GET /api/events/{id}/timeline`, which returns one retained event's history as JSON for the UI. `{id}` is the `event_id` from the webhook's `202` body. A missing or non-positive id returns `400`; an unknown event returns `404`. Both errors are `{"error":"..."}`. The payload uses the same caps as `Client.Timeline` (64 jobs, 32 attempts per job, 256 KiB of output in memory). Like every `/api/*` and UI route it requires HTTP Basic auth (see [Authentication](#authentication)).
 
-Secret inbound header values (`Authorization`, `Proxy-Authorization`, `Cookie`, and `Postkeep-Signature`, matched case-insensitively) are replaced with `[redacted]` in API responses. `X-Hub-Signature` and any `X-Hub-Signature-*` header keep a visible algorithm prefix and replace the rest (`sha256=****`). Header names stay visible, including on the top-level `event` and on the arrival entry. Redaction happens only when encoding the HTTP response; stored events and `Client.Timeline` still hold the original values.
+Secret inbound header values are replaced with `[redacted]` in API responses; see [Redacted headers](#redacted-headers).
 
 ```sh
 curl -s localhost:8080/api/events/1/timeline
 ```
+
+### Redacted headers
+
+The event list (`GET /api/events`) and the timeline (`GET /api/events/{id}/timeline`) replace the values of secret inbound headers. Header names stay visible, and the same masking applies to the top-level `event`, the arrival entry, and the headers of each routing rule under `matches` and in the match entries (a rule that matches on `X-Gitlab-Token` would otherwise show the expected token). Matching is case-insensitive.
+
+These headers are always redacted. They cannot be removed or overridden:
+
+| Header | Shown as |
+| --- | --- |
+| `Authorization` | `[redacted]` |
+| `Proxy-Authorization` | `[redacted]` |
+| `Cookie` | `[redacted]` |
+| `Set-Cookie` | `[redacted]` |
+| `Postkeep-Signature` | `[redacted]` |
+| `X-Api-Key` | `[redacted]` |
+| `X-Gitlab-Token` | `[redacted]` |
+| `Stripe-Signature` | `[redacted]` |
+| `X-Hub-Signature-256` | `sha256=****` |
+
+`X-Hub-Signature` and every other `X-Hub-Signature-*` header keep a visible algorithm prefix and mask the rest, the same way.
+
+To redact more headers, add their names with `redact_headers` in the config file or with `POSTKEEP_REDACT_HEADERS`, a comma-separated list. The environment variable replaces the file list when both are set. The setting is add-only: an empty or unset list, or repeating a default, changes nothing, and a name that is not a valid HTTP header name stops startup.
+
+```yaml
+redact_headers: [X-Internal-Token, X-Partner-Secret]
+```
+
+```sh
+POSTKEEP_REDACT_HEADERS="X-Internal-Token,X-Partner-Secret" ./bin/postkeepd -config postkeepd.yaml
+```
+
+Redaction happens only when `postkeepd` encodes an HTTP response; stored events and `Client.Timeline` still hold the original values. The embeddable library never serves HTTP, so it has no redaction option of its own.
 
 The JSON object has:
 
