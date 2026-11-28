@@ -16,7 +16,6 @@ import (
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
-	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
 )
 
 // GreetArgs is the job payload; it is stored as JSON.
@@ -41,7 +40,7 @@ func run() error {
 	}
 	defer os.RemoveAll(dir)
 
-	db, err := sqlite.OpenDB(ctx, filepath.Join(dir, "postkeep.db"), sqlite.Options{})
+	db, err := postkeep.NewSQLite(ctx, filepath.Join(dir, "postkeep.db"))
 	if err != nil {
 		return err
 	}

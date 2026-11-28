@@ -5,14 +5,39 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
-	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
 )
 
 type GreetArgs struct {
 	Name string `json:"name"`
+}
+
+// Open a SQLite-backed store from the root package. The caller owns the
+// handle and closes it; options are optional.
+func ExampleNewSQLite() {
+	ctx := context.Background()
+	dir, _ := os.MkdirTemp("", "postkeep-example-")
+	defer os.RemoveAll(dir)
+
+	db, err := postkeep.NewSQLite(ctx, filepath.Join(dir, "postkeep.db"),
+		postkeep.WithMaxBodyBytes(256<<10), // reject event bodies over 256 KiB
+	)
+	if err != nil {
+		panic(err)
+	}
+	defer db.Close()
+
+	client, err := postkeep.New(db, postkeep.Options{})
+	if err != nil {
+		panic(err)
+	}
+	n, _ := client.Store().CountEvents(ctx, time.Time{})
+	fmt.Println("events:", n)
+	// Output:
+	// events: 0
 }
 
 // Embed Postkeep with SQLite, register a typed worker, enqueue a job and run it.
@@ -21,7 +46,7 @@ func ExampleClient() {
 	dir, _ := os.MkdirTemp("", "postkeep-example-")
 	defer os.RemoveAll(dir)
 
-	db, err := sqlite.OpenDB(ctx, filepath.Join(dir, "postkeep.db"), sqlite.Options{})
+	db, err := postkeep.NewSQLite(ctx, filepath.Join(dir, "postkeep.db"))
 	if err != nil {
 		panic(err)
 	}
@@ -57,7 +82,7 @@ func ExampleClient_Ingest() {
 	ctx := context.Background()
 	dir, _ := os.MkdirTemp("", "postkeep-example-")
 	defer os.RemoveAll(dir)
-	db, _ := sqlite.OpenDB(ctx, filepath.Join(dir, "postkeep.db"), sqlite.Options{})
+	db, _ := postkeep.NewSQLite(ctx, filepath.Join(dir, "postkeep.db"))
 	defer db.Close()
 
 	client, _ := postkeep.New(db, postkeep.Options{})
@@ -91,7 +116,7 @@ func ExampleClient_Timeline() {
 	ctx := context.Background()
 	dir, _ := os.MkdirTemp("", "postkeep-example-")
 	defer os.RemoveAll(dir)
-	db, _ := sqlite.OpenDB(ctx, filepath.Join(dir, "postkeep.db"), sqlite.Options{})
+	db, _ := postkeep.NewSQLite(ctx, filepath.Join(dir, "postkeep.db"))
 	defer db.Close()
 
 	client, _ := postkeep.New(db, postkeep.Options{})
