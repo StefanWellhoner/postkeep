@@ -134,6 +134,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	srv.log = log
 	srv.ready = db.Ready
 	srv.metrics = metrics.handler
+	srv.redact = cfg.redactor()
+	if len(cfg.RedactHeaders) > 0 {
+		// Header names only, never values.
+		log.Info().Strs("headers", cfg.RedactHeaders).Msg("extra redacted headers configured (defaults always apply)")
+	}
 	srv.extras = apiExtras{
 		WebhookEndpoints: len(cfg.Webhook.Endpoints),
 		RoutingRules:     len(cfg.Routing.Rules),

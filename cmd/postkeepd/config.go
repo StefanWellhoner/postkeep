@@ -12,6 +12,7 @@ import (
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/forward"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/redact"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 )
 
@@ -22,15 +23,22 @@ const envPrefix = "POSTKEEP"
 // Viper. Scalar keys can be overridden from the environment
 // (POSTKEEP_LISTEN, POSTKEEP_DB, POSTKEEP_LOG_LEVEL,
 // POSTKEEP_SHUTDOWN_TIMEOUT, POSTKEEP_WEBHOOK_MAX_BODY_BYTES).
+// POSTKEEP_REDACT_HEADERS is a comma-separated list that overrides
+// redact_headers.
 type Config struct {
-	Listen          string         `mapstructure:"listen"`
-	DB              string         `mapstructure:"db"`
-	LogLevel        string         `mapstructure:"log_level"`
-	ShutdownTimeout time.Duration  `mapstructure:"shutdown_timeout"`
-	Webhook         WebhookConfig  `mapstructure:"webhook"`
-	Routing         RoutingConfig  `mapstructure:"routing"`
-	Targets         []TargetConfig `mapstructure:"targets"`
-	Auth            AuthConfig     `mapstructure:"auth"`
+	Listen          string        `mapstructure:"listen"`
+	DB              string        `mapstructure:"db"`
+	LogLevel        string        `mapstructure:"log_level"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
+	// RedactHeaders adds header names whose values the API redacts, on top
+	// of the built-in defaults (PK-74). It can only add: the defaults are
+	// always redacted. Names match case-insensitively. Loaded from
+	// redact_headers (a list) or POSTKEEP_REDACT_HEADERS (comma-separated).
+	RedactHeaders []string       `mapstructure:"redact_headers"`
+	Webhook       WebhookConfig  `mapstructure:"webhook"`
+	Routing       RoutingConfig  `mapstructure:"routing"`
+	Targets       []TargetConfig `mapstructure:"targets"`
+	Auth          AuthConfig     `mapstructure:"auth"`
 }
 
 // TargetConfig is one HTTP forwarding target (PK-34). postkeepd registers a
@@ -165,6 +173,50 @@ func (c *Config) loadSecretFiles() error {
 	return nil
 }
 
+// normalizeRedactHeaders trims redact_headers entries and drops empty ones
+// (a trailing comma in POSTKEEP_REDACT_HEADERS is harmless), then rejects any
+// name that is not a valid HTTP header name. Errors name the key and the
+// offending name, which is a header name and never a secret value.
+func (c *Config) normalizeRedactHeaders() error {
+	names := make([]string, 0, len(c.RedactHeaders))
+	for _, n := range c.RedactHeaders {
+		n = strings.TrimSpace(n)
+		if n == "" {
+			continue
+		}
+		if !validHeaderName(n) {
+			return fmt.Errorf("postkeepd: redact_headers: %q is not a valid HTTP header name", n)
+		}
+		names = append(names, n)
+	}
+	c.RedactHeaders = names
+	return nil
+}
+
+// validHeaderName reports whether name is an RFC 9110 token, the grammar of
+// an HTTP header field name.
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		switch {
+		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
+		case strings.IndexByte("!#$%&'*+-.^_`|~", b) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// redactor returns the header Redactor for this config: the built-in
+// defaults plus RedactHeaders.
+func (c Config) redactor() *redact.Redactor {
+	return redact.New(redact.WithHeaders(c.RedactHeaders...))
+}
+
 // errNoEndpoints is returned when the config has no webhook endpoints.
 var errNoEndpoints = errors.New("postkeepd: no webhook endpoints configured (webhook.endpoints)")
 
@@ -202,6 +254,7 @@ func loadConfig(path string) (Config, error) {
 	v.SetDefault("db", "postkeep.db")
 	v.SetDefault("log_level", "info")
 	v.SetDefault("shutdown_timeout", 10*time.Second)
+	v.SetDefault("redact_headers", []string{}) // registers the key so POSTKEEP_REDACT_HEADERS applies
 	v.SetDefault("webhook.max_body_bytes", 0)
 	v.SetDefault("webhook.signature_tolerance", time.Duration(0))
 	v.SetDefault("auth.disabled", false)
@@ -223,6 +276,9 @@ func loadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("postkeepd: parse config: %w", err)
 	}
 	if err := cfg.loadSecretFiles(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.normalizeRedactHeaders(); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.validate(); err != nil {

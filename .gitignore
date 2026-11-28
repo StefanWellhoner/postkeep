@@ -6,6 +6,10 @@
 *.dylib
 /bin/
 /dist/
+# Local go build outputs (make build writes under /bin/; go build ./cmd/postkeepd
+# or go build . in cmd/postkeepd writes these next to the sources)
+/cmd/postkeepd/postkeepd
+/postkeepd
 
 # Test binaries and coverage
 *.test

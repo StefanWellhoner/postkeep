@@ -11,6 +11,13 @@ db: "postkeep.db"        # SQLite file (created if missing)
 log_level: "info"        # zerolog level: debug, info, warn, error
 shutdown_timeout: "10s"  # graceful stop on SIGINT/SIGTERM
 
+# Extra header names whose values the API redacts (event list and timeline).
+# Add-only: Authorization, Proxy-Authorization, Cookie, Postkeep-Signature,
+# Set-Cookie, X-Api-Key, X-Hub-Signature-256, X-Gitlab-Token and
+# Stripe-Signature are always redacted and cannot be removed. Names match
+# case-insensitively. POSTKEEP_REDACT_HEADERS (comma-separated) replaces this list.
+# redact_headers: [X-Internal-Token, X-Partner-Secret]
+
 # HTTP Basic auth for /api/* and the UI. /in/{name}, /healthz, /readyz and /metrics
 # stay open. Required: postkeepd refuses to start without credentials unless you set
 # disabled: true (it then logs a warning). Prefer env for the password:
