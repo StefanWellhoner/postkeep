@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/redact"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
 )
@@ -634,7 +635,7 @@ func TestTimelineAPIRedactsSecretHeaders(t *testing.T) {
 	}
 	check = append(check, got.Entries[0].Event.Headers)
 	for i, hdrs := range check {
-		if hdrs["AUTHORIZATION"] != redactedHeaderValue || hdrs["proxy-authorization"] != redactedHeaderValue || hdrs["cookie"] != redactedHeaderValue || hdrs["Postkeep-Signature"] != redactedHeaderValue {
+		if hdrs["AUTHORIZATION"] != redact.HeaderValue || hdrs["proxy-authorization"] != redact.HeaderValue || hdrs["cookie"] != redact.HeaderValue || hdrs["Postkeep-Signature"] != redact.HeaderValue {
 			t.Fatalf("headers %d = %#v, want secret values redacted", i, hdrs)
 		}
 		if hdrs["X-Hub-Signature"] != "sha256=****" || hdrs["x-hub-signature-256"] != "sha256=****" {
