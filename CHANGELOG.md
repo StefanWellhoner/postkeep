@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- `postkeep.NewSQLite(ctx, path, opts...)` (PK-97) opens a SQLite-backed store from the root package, so embedders no longer import `store/sqlite`. It returns an opaque `*postkeep.SQLite` that implements `store.Store`, has `Close` and `IncrementalVacuum`, and is passed to `postkeep.New`; the caller closes it. Options: `WithMaxBodyBytes`, `WithMaxHeaderBytes`, `WithSQLiteBusyTimeout`, `WithSQLiteReadConns`. It always migrates on open and rejects in-memory paths, like `sqlite.OpenDB`, which is unchanged and still used by `postkeepd`. The design is recorded in [ADR-0005](docs/adr/0005-expose-a-top-level-sqlite-store-constructor.md).
+- `postkeep.NewSQLite(ctx, path, opts...)` (PK-97) opens a SQLite-backed store from the root package, so embedders no longer import `store/sqlite`. It returns an opaque `*postkeep.SQLite` that implements `store.Store`, has `Close` and `IncrementalVacuum`, and is passed to `postkeep.New`; the caller closes it. Options: `WithSQLiteMaxBodyBytes`, `WithSQLiteMaxHeaderBytes`, `WithSQLiteBusyTimeout`, `WithSQLiteReadConns`. It always migrates on open and rejects in-memory paths, like `sqlite.OpenDB`, which is unchanged and still used by `postkeepd`. The design is recorded in [ADR-0005](docs/adr/0005-expose-a-top-level-sqlite-store-constructor.md).
 
 ### Changed
 

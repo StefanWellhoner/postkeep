@@ -18,8 +18,8 @@ func TestSQLiteOptionsMapping(t *testing.T) {
 		{
 			name: "all options",
 			opts: []SQLiteOption{
-				WithMaxBodyBytes(2048),
-				WithMaxHeaderBytes(512),
+				WithSQLiteMaxBodyBytes(2048),
+				WithSQLiteMaxHeaderBytes(512),
 				WithSQLiteBusyTimeout(3 * time.Second),
 				WithSQLiteReadConns(7),
 			},
@@ -27,7 +27,7 @@ func TestSQLiteOptionsMapping(t *testing.T) {
 		},
 		{
 			name: "negative caps disable",
-			opts: []SQLiteOption{WithMaxBodyBytes(-1), WithMaxHeaderBytes(-1)},
+			opts: []SQLiteOption{WithSQLiteMaxBodyBytes(-1), WithSQLiteMaxHeaderBytes(-1)},
 			want: sqlite.Options{MaxBodyBytes: -1, MaxHeaderBytes: -1},
 		},
 		{
@@ -38,13 +38,7 @@ func TestSQLiteOptionsMapping(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var cfg sqliteConfig
-			for _, opt := range tc.opts {
-				if opt != nil {
-					opt(&cfg)
-				}
-			}
-			got := cfg.options()
+			got := applySQLiteOptions(tc.opts).options()
 			if got.Now != nil {
 				t.Fatalf("Now must stay unset, got non-nil")
 			}

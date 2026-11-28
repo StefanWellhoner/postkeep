@@ -117,24 +117,24 @@ func TestNewSQLiteOptionsTakeEffect(t *testing.T) {
 		},
 		{
 			name:    "body cap rejects a larger body",
-			opts:    []postkeep.SQLiteOption{postkeep.WithMaxBodyBytes(1024)},
+			opts:    []postkeep.SQLiteOption{postkeep.WithSQLiteMaxBodyBytes(1024)},
 			event:   store.NewEvent{Source: "t", Body: []byte(big)},
 			wantErr: store.ErrBodyTooLarge,
 		},
 		{
 			name:  "body cap accepts a body within it",
-			opts:  []postkeep.SQLiteOption{postkeep.WithMaxBodyBytes(8192)},
+			opts:  []postkeep.SQLiteOption{postkeep.WithSQLiteMaxBodyBytes(8192)},
 			event: store.NewEvent{Source: "t", Body: []byte(big)},
 		},
 		{
 			name:    "header cap rejects larger headers",
-			opts:    []postkeep.SQLiteOption{postkeep.WithMaxHeaderBytes(64)},
+			opts:    []postkeep.SQLiteOption{postkeep.WithSQLiteMaxHeaderBytes(64)},
 			event:   store.NewEvent{Source: "t", Headers: map[string]string{"x-big": big}},
 			wantErr: store.ErrHeadersTooLarge,
 		},
 		{
 			name:  "negative body cap disables it",
-			opts:  []postkeep.SQLiteOption{postkeep.WithMaxBodyBytes(-1)},
+			opts:  []postkeep.SQLiteOption{postkeep.WithSQLiteMaxBodyBytes(-1)},
 			event: store.NewEvent{Source: "t", Body: []byte(strings.Repeat("y", 2<<20))},
 		},
 		{
@@ -180,7 +180,7 @@ func TestSQLiteClose(t *testing.T) {
 func TestSQLiteIncrementalVacuum(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "pk.db")
-	db, err := postkeep.NewSQLite(ctx, path, postkeep.WithMaxBodyBytes(-1))
+	db, err := postkeep.NewSQLite(ctx, path, postkeep.WithSQLiteMaxBodyBytes(-1))
 	if err != nil {
 		t.Fatal(err)
 	}

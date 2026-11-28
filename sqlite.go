@@ -15,6 +15,9 @@ type storeBackend = store.Store
 // SQLite is an opaque handle to a SQLite-backed store. Pass it to New. The
 // caller owns it and must Close it after Stop: Client never closes a store.
 // It exports no store/sqlite or sqlc types.
+//
+// The zero value is not usable: always get a handle from NewSQLite. Calling a
+// method on a zero SQLite panics.
 type SQLite struct {
 	storeBackend
 	db *sqlite.DB
@@ -32,13 +35,7 @@ var _ store.Store = (*SQLite)(nil)
 // Omitted options keep the sqlite.OpenDB defaults: a 1 MiB body cap, a 64 KiB
 // header cap, a 5 s busy timeout and 4 read connections.
 func NewSQLite(ctx context.Context, path string, opts ...SQLiteOption) (*SQLite, error) {
-	var cfg sqliteConfig
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-	db, err := sqlite.OpenDB(ctx, path, cfg.options())
+	db, err := sqlite.OpenDB(ctx, path, applySQLiteOptions(opts).options())
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +67,18 @@ type sqliteConfig struct {
 	readConns      int
 }
 
+// applySQLiteOptions applies opts in order (later options win) and skips nil
+// ones.
+func applySQLiteOptions(opts []SQLiteOption) sqliteConfig {
+	var cfg sqliteConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
+
 func (c sqliteConfig) options() sqlite.Options {
 	return sqlite.Options{
 		MaxBodyBytes:   c.maxBodyBytes,
@@ -79,17 +88,17 @@ func (c sqliteConfig) options() sqlite.Options {
 	}
 }
 
-// WithMaxBodyBytes caps the size of a stored event body; larger inserts fail
+// WithSQLiteMaxBodyBytes caps the size of a stored event body; larger inserts fail
 // with store.ErrBodyTooLarge. Zero keeps the default (1 MiB); a negative
 // value disables the cap.
-func WithMaxBodyBytes(n int64) SQLiteOption {
+func WithSQLiteMaxBodyBytes(n int64) SQLiteOption {
 	return func(c *sqliteConfig) { c.maxBodyBytes = n }
 }
 
-// WithMaxHeaderBytes caps the encoded JSON size of a stored event's headers;
+// WithSQLiteMaxHeaderBytes caps the encoded JSON size of a stored event's headers;
 // larger inserts fail with store.ErrHeadersTooLarge. Zero keeps the default
 // (64 KiB); a negative value disables the cap.
-func WithMaxHeaderBytes(n int64) SQLiteOption {
+func WithSQLiteMaxHeaderBytes(n int64) SQLiteOption {
 	return func(c *sqliteConfig) { c.maxHeaderBytes = n }
 }
 

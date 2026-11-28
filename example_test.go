@@ -23,7 +23,7 @@ func ExampleNewSQLite() {
 	defer os.RemoveAll(dir)
 
 	db, err := postkeep.NewSQLite(ctx, filepath.Join(dir, "postkeep.db"),
-		postkeep.WithMaxBodyBytes(256<<10), // reject event bodies over 256 KiB
+		postkeep.WithSQLiteMaxBodyBytes(256<<10), // reject event bodies over 256 KiB
 	)
 	if err != nil {
 		panic(err)
