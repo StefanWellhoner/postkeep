@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `postkeep.NewSQLite(ctx, path, opts...)` (PK-97) opens a SQLite-backed store from the root package, so embedders no longer import `store/sqlite`. It returns an opaque `*postkeep.SQLite` that implements `store.Store`, has `Close` and `IncrementalVacuum`, and is passed to `postkeep.New`; the caller closes it. Options: `WithMaxBodyBytes`, `WithMaxHeaderBytes`, `WithSQLiteBusyTimeout`, `WithSQLiteReadConns`. It always migrates on open and rejects in-memory paths, like `sqlite.OpenDB`, which is unchanged and still used by `postkeepd`. The design is recorded in [ADR-0005](docs/adr/0005-expose-a-top-level-sqlite-store-constructor.md).
+
 ### Changed
 
 - The README is now a short overview with a Quickstart; the config and API reference, container, k3s/Flux deploy, embedding, and development/CI detail moved to [`docs/`](docs) and are linked from the README. No behaviour changes (PK-96).

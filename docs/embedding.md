@@ -2,6 +2,18 @@
 
 The root `postkeep` package is the embeddable API: build a `Client` over a store driver (SQLite today), register typed workers, add routing rules, and `Start` it. Logging uses [zerolog](https://github.com/rs/zerolog) and metrics use an OTel `MeterProvider` you pass in; the library never starts an HTTP server or exporter. See [`examples/embed`](../examples/embed) (`go run ./examples/embed`) and the package godoc examples.
 
+`postkeep.NewSQLite(ctx, path, opts...)` opens (creating if needed) the SQLite database, applies pending migrations and returns an opaque `*postkeep.SQLite` that you pass to `postkeep.New`. You close it yourself, after `Stop`. The path must be a file path: in-memory databases are rejected, and so is a path containing `?`. Options: `WithMaxBodyBytes`, `WithMaxHeaderBytes`, `WithSQLiteBusyTimeout` and `WithSQLiteReadConns`; omitted ones keep the driver defaults (1 MiB body cap, 64 KiB header cap, 5 s busy timeout, 4 read connections). `(*SQLite).IncrementalVacuum` returns freed pages to the disk after a retention purge; the Client's retention loop already calls it. See [ADR-0005](adr/0005-expose-a-top-level-sqlite-store-constructor.md). Importing `store/sqlite` and calling `sqlite.OpenDB` still works, and `postkeepd` keeps using it for its `Ready` hook.
+
+```go
+db, err := postkeep.NewSQLite(ctx, "postkeep.db") // creates the file, applies migrations
+if err != nil {
+	return err
+}
+defer db.Close() // you own the handle; Client.Stop does not close it
+
+client, err := postkeep.New(db, postkeep.Options{Logger: log})
+```
+
 `Client.Timeline` (and `LoadTimeline`) assembles the history of one retained event: what arrived (time, headers and body), which current rules match it, the jobs it created (including jobs from `Replay`), and every attempt with status, error and output, in chronological order. Attempt output is already capped at 64 KiB when stored; the timeline also bounds how many jobs and attempts it keeps, and how much output it holds in memory.
 
 Events (`store.Event` / `store.NewEvent`, passed to `Client.Ingest`) carry an optional `DedupeKey`, such as a sender's delivery ID. It is stored and indexed per source and endpoint, but duplicates are not suppressed yet; that comes later.
