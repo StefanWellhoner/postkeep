@@ -1,13 +1,14 @@
 // Package postkeep is the embeddable library core for the Postkeep event inbox
 // and job runner.
 //
-// A Client wraps any store.Store driver (for example store/sqlite). It lets
+// A Client wraps any store.Store driver; NewSQLite opens the SQLite one. It lets
 // you register typed workers, add routing rules that turn ingested events
 // into jobs, enqueue jobs directly, replay stored events, load an event's
 // timeline (arrival, matching rules, jobs, and every attempt), and run an
 // in-process claim loop plus the 7-day retention purge:
 //
-//	db, _ := sqlite.OpenDB(ctx, "postkeep.db", sqlite.Options{})
+//	db, _ := postkeep.NewSQLite(ctx, "postkeep.db")
+//	defer db.Close()
 //	c, _ := postkeep.New(db, postkeep.Options{Logger: zerolog.New(os.Stderr)})
 //	_ = postkeep.Register(c, "email.send", func(ctx context.Context, a EmailArgs) error { ... })
 //	_ = c.Start(ctx)

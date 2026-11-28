@@ -80,6 +80,20 @@ curl -i -H 'Content-Type: application/json' -d '{"hello":"world"}' localhost:808
 
 Stop the demo with `kill %1 %2`. To run it as a container instead, see [Container image](docs/container.md).
 
+## Use it as a library
+
+To embed Postkeep in your own Go program instead, open the store from the root package and pass it to `postkeep.New` (see [Embedding in a Go app](docs/embedding.md) and [`examples/embed`](examples/embed)):
+
+```go
+db, err := postkeep.NewSQLite(ctx, "postkeep.db") // creates the file, applies migrations
+if err != nil {
+	return err
+}
+defer db.Close() // you own the handle; Client.Stop does not close it
+
+client, err := postkeep.New(db, postkeep.Options{Logger: log})
+```
+
 ## Documentation
 
 - [Configuration and API reference](docs/configuration.md): config file, environment overrides, webhook signatures, authentication, health and metrics, HTTP API. Start from [`postkeepd.example.yaml`](postkeepd.example.yaml).
