@@ -73,8 +73,10 @@ func (s *SQLite) IncrementalVacuum(ctx context.Context, pages int) error
 // DefaultMaxHeaderBytes 64 KiB, DefaultBusyTimeout 5s, DefaultReadConns 4).
 type SQLiteOption func(*sqliteConfig) // sqliteConfig is unexported
 
-func WithMaxBodyBytes(n int64) SQLiteOption
-func WithMaxHeaderBytes(n int64) SQLiteOption
+// All options carry the WithSQLite prefix. There are no shared options
+// until a second backend exists (see Resolved).
+func WithSQLiteMaxBodyBytes(n int64) SQLiteOption
+func WithSQLiteMaxHeaderBytes(n int64) SQLiteOption
 func WithSQLiteBusyTimeout(d time.Duration) SQLiteOption
 func WithSQLiteReadConns(n int) SQLiteOption
 ```
@@ -91,7 +93,7 @@ defer db.Close()
 client, err := postkeep.New(db, postkeep.Options{Logger: log})
 ```
 
-A later Postgres constructor should follow the same pattern: `NewPostgres(ctx, dsn string, opts ...PostgresOption) (*Postgres, error)`, with `*Postgres` also implementing `store.Store` and `Close`.
+A later Postgres constructor should follow the same pattern: `NewPostgres(ctx, dsn string, opts ...PostgresOption) (*Postgres, error)`, with `*Postgres` also implementing `store.Store` and `Close`. It gets its own `PostgresOption` type and `WithPostgres…` options. Shared options (one option value accepted by both constructors) are deferred until a second backend exists; see "Option names" under Resolved.
 
 We do not introduce a root `postkeep.Store` interface in this change. It would collide with `Client.Store()` and with `store.Store`, and would either duplicate the storage contract or embed `store.Store` (which would still put a `store` type on the root surface). An opaque handle plus the existing `postkeep.New(store.Store, …)` parameter is enough.
 
@@ -105,7 +107,7 @@ Path validation, migration-on-open, and the rejection of in-memory URLs stay ide
 * Good, because `ctx` and functional options are in the signature now, so `NewPostgres` can match without a break
 * Good, because `postkeep.New`, `sqlite.OpenDB`, and current callers keep compiling
 * Neutral, because domain types such as `store.NewEvent` / `store.Job` remain in package `store`; this decision only covers opening the driver
-* Bad, because the root package gains a small set of SQLite-specific options (`WithSQLiteBusyTimeout`, `WithSQLiteReadConns`) that do not apply to a future Postgres constructor
+* Bad, because the root package gains four SQLite-prefixed options (`WithSQLiteMaxBodyBytes`, `WithSQLiteMaxHeaderBytes`, `WithSQLiteBusyTimeout`, `WithSQLiteReadConns`); a future Postgres constructor will need its own prefixed set, so the body and header caps are repeated rather than shared
 * Neutral, because `IncrementalVacuum` is on the handle as a thin pass-through (disk reclaim after retention purges matters to embedders), while `Ready` stays on `*sqlite.DB`
 * Bad, because two ways to open SQLite exist (`NewSQLite` and `sqlite.OpenDB`); the examples and `doc.go` now prefer `NewSQLite`
 
@@ -139,7 +141,7 @@ Add `postkeep.NewSQLite(ctx, path, opts...)` returning `*SQLite` (Close plus the
 
 * Good, because the common path is one import and a `postkeep`-owned type
 * Good, because `Close` is explicit and the caller keeps ownership, matching `Client` today
-* Good, because functional options and `ctx` give `NewPostgres` the same shape
+* Good, because functional options and `ctx` give `NewPostgres` the same shape (with its own option type)
 * Neutral, because `store` remains the dialect-neutral contract used by `New` and by domain types
 * Bad, because SQLite-only options and `IncrementalVacuum` appear on the root package, and `Ready` stays on the driver unless we later promote it
 
@@ -152,7 +154,7 @@ Stefan asked for a top-level constructor along the lines of `NewSQLite` as a pro
 * Close ownership: the caller closes the handle (`defer db.Close()`), after `Stop`. `Client` never takes ownership, as today.
 * Migrations: `NewSQLite` always migrates on open with no opt-out, the same as `sqlite.OpenDB`.
 * SQLite-only maintenance: `*SQLite` exposes `IncrementalVacuum(ctx, pages)` as a thin pass-through, because reclaiming disk after retention purges matters to embedders. `Ready` stays off the handle.
-* Option names: shared names for store-level options (`WithMaxBodyBytes`, `WithMaxHeaderBytes`) and an SQLite prefix for driver-only ones (`WithSQLiteBusyTimeout`, `WithSQLiteReadConns`), so a later `NewPostgres` does not collide. There is no `WithNow`; the clock override is test-only.
+* Option names: all four options carry the `WithSQLite` prefix (`WithSQLiteMaxBodyBytes`, `WithSQLiteMaxHeaderBytes`, `WithSQLiteBusyTimeout`, `WithSQLiteReadConns`) and return `SQLiteOption`. Unprefixed "shared" names were considered and dropped in review: Go has no overloading, so an option returning `SQLiteOption` cannot be passed to `NewPostgres(..., ...PostgresOption)`. Shared options are deferred until a second backend exists. They can then be added without breaking callers, for example as a `StoreOption` interface that both `SQLiteOption` and `PostgresOption` embed, with unexported apply methods. There is no `WithNow`; the clock override is test-only.
 * In-memory databases: still rejected, as in `sqlite.OpenDB`, with no test helper in this change.
 * postkeepd: keeps `sqlite.OpenDB` because of `db.Ready`.
 
