@@ -224,9 +224,9 @@ func encodeTimelineRules(rd *redact.Redactor, rules []postkeep.Rule) []timelineR
 	return out
 }
 
-func encodeTimelineRule(_ *redact.Redactor, r postkeep.Rule) timelineRuleJSON {
+func encodeTimelineRule(rd *redact.Redactor, r postkeep.Rule) timelineRuleJSON {
 	return timelineRuleJSON{
-		Name: r.Name, Source: r.Source, Endpoint: r.Endpoint, Headers: r.Headers,
+		Name: r.Name, Source: r.Source, Endpoint: r.Endpoint, Headers: rd.OptionalHeaders(r.Headers),
 		Kind: r.Kind, Queue: r.Queue, MaxAttempts: r.MaxAttempts,
 	}
 }
