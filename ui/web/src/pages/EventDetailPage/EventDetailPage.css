@@ -13,8 +13,8 @@
 
 .event-detail__meta {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 16px 20px;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
+  gap: 16px 24px;
   margin: 0;
   padding: 16px 20px;
   background: var(--color-surface);
@@ -33,10 +33,13 @@
 
 .event-detail__meta dd {
   margin: 0;
+  white-space: nowrap;
+}
+
+.event-detail__truncate {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @media (max-width: 1100px) {

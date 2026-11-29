@@ -136,7 +136,7 @@ function QueuesPage() {
           </Banner>
         ))}
 
-        {isLoading ? (
+        {isLoading && !loadError ? (
           <div className="list-page__loading" aria-busy="true">
             <Skeleton label="Loading queues" width="100%" height={36} />
             {Array.from({ length: 4 }, (_, index) => (

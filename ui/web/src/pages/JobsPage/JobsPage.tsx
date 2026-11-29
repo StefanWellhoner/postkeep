@@ -174,7 +174,7 @@ function JobsPage() {
           </Banner>
         ) : null}
 
-        {isLoading ? (
+        {isLoading && !loadError ? (
           <div className="list-page__loading" aria-busy="true">
             <Skeleton label="Loading jobs" width="100%" height={36} />
             {Array.from({ length: 8 }, (_, index) => (

@@ -160,7 +160,7 @@ function EventDetailPage() {
           </Banner>
         ) : null}
 
-        {isLoading ? (
+        {isLoading && !loadError ? (
           <div className="event-detail__loading" aria-busy="true">
             <Skeleton label="Loading event" width="100%" height={88} />
             <Skeleton width="100%" height={240} />
@@ -192,7 +192,7 @@ function EventDetailPage() {
               <div>
                 <dt>Dedupe key</dt>
                 <dd
-                  className="event-detail__mono"
+                  className="event-detail__mono event-detail__truncate"
                   title={event.dedupe_key || undefined}
                 >
                   {event.dedupe_key || "—"}
