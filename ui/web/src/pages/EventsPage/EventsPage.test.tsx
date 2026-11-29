@@ -209,11 +209,9 @@ describe("EventsPage", () => {
       "value",
       "24h",
     );
-    expect(
-      screen
-        .getByRole("button", { name: "Has failed jobs" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
+    const chip = screen.getByRole("button", { name: "Has failed jobs" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.className).toContain("list-page__chip--active");
     expect(
       screen.getByText("1 event in the last 24 hours · kept 7 days"),
     ).toBeTruthy();
