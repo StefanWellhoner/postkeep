@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `store.EventStore` (and therefore `store.Store`) gained `CountEventsMatching` and `ListEventEndpoints` (PK-84). Out-of-tree implementations need to add both methods. See [Configuration](docs/configuration.md).
 - Retention purge now deletes eligible events in batches of 500, each in its own write transaction, and the Client's incremental vacuum is capped at 1000 pages (PK-80). Events with pending or running jobs are still skipped, so a paused queue cannot lose work; leftover free pages are vacuumed on later runs. Direct `IncrementalVacuum` calls can still pass 0 (or a negative count) to free the whole freelist. See [Embedding](docs/embedding.md).
 - The README is now a short overview with a Quickstart; the config and API reference, container, k3s/Flux deploy, embedding, and development/CI detail moved to [`docs/`](docs) and are linked from the README. No behaviour changes (PK-96).
 
