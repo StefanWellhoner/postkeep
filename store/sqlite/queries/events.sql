@@ -7,17 +7,40 @@ RETURNING *;
 SELECT * FROM events WHERE id = ?;
 
 -- name: ListEvents :many
-SELECT id, created_at, source, endpoint, content_type, headers, dedupe_key
+-- Empty input / zero time bounds / empty has_failed_jobs match everything.
+SELECT events.id, events.created_at, events.source, events.endpoint,
+       events.content_type, events.headers, events.dedupe_key
 FROM events
-ORDER BY created_at DESC, id DESC
+WHERE (CAST(sqlc.arg(input) AS TEXT) = '' OR events.endpoint = sqlc.arg(input))
+  AND (sqlc.arg(received_after) = 0 OR events.created_at >= sqlc.arg(received_after))
+  AND (sqlc.arg(received_before) = 0 OR events.created_at < sqlc.arg(received_before))
+  AND (
+        CAST(sqlc.arg(has_failed_jobs) AS TEXT) = ''
+        OR EXISTS (
+            SELECT 1 FROM jobs
+            WHERE jobs.event_id = events.id AND jobs.state = 'failed'
+        )
+      )
+ORDER BY events.created_at DESC, events.id DESC
 LIMIT sqlc.arg(limit);
 
 -- name: ListEventsBefore :many
-SELECT id, created_at, source, endpoint, content_type, headers, dedupe_key
+SELECT events.id, events.created_at, events.source, events.endpoint,
+       events.content_type, events.headers, events.dedupe_key
 FROM events
-WHERE created_at < sqlc.arg(cursor_created_at)
-   OR (created_at = sqlc.arg(cursor_created_at) AND id < sqlc.arg(cursor_id))
-ORDER BY created_at DESC, id DESC
+WHERE (CAST(sqlc.arg(input) AS TEXT) = '' OR events.endpoint = sqlc.arg(input))
+  AND (sqlc.arg(received_after) = 0 OR events.created_at >= sqlc.arg(received_after))
+  AND (sqlc.arg(received_before) = 0 OR events.created_at < sqlc.arg(received_before))
+  AND (
+        CAST(sqlc.arg(has_failed_jobs) AS TEXT) = ''
+        OR EXISTS (
+            SELECT 1 FROM jobs
+            WHERE jobs.event_id = events.id AND jobs.state = 'failed'
+        )
+      )
+  AND (events.created_at < sqlc.arg(cursor_created_at)
+       OR (events.created_at = sqlc.arg(cursor_created_at) AND events.id < sqlc.arg(cursor_id)))
+ORDER BY events.created_at DESC, events.id DESC
 LIMIT sqlc.arg(limit);
 
 -- name: PurgeEventsOlderThan :execrows
@@ -43,3 +66,21 @@ SELECT COUNT(*) FROM events;
 
 -- name: CountEventsSince :one
 SELECT COUNT(*) FROM events WHERE created_at >= sqlc.arg(since);
+
+-- name: CountEventsMatching :one
+SELECT COUNT(*) FROM events
+WHERE (CAST(sqlc.arg(input) AS TEXT) = '' OR events.endpoint = sqlc.arg(input))
+  AND (sqlc.arg(received_after) = 0 OR events.created_at >= sqlc.arg(received_after))
+  AND (sqlc.arg(received_before) = 0 OR events.created_at < sqlc.arg(received_before))
+  AND (
+        CAST(sqlc.arg(has_failed_jobs) AS TEXT) = ''
+        OR EXISTS (
+            SELECT 1 FROM jobs
+            WHERE jobs.event_id = events.id AND jobs.state = 'failed'
+        )
+      );
+
+-- name: ListEventEndpoints :many
+SELECT DISTINCT endpoint FROM events
+WHERE endpoint != ''
+ORDER BY endpoint;

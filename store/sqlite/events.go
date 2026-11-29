@@ -59,8 +59,13 @@ func (s *session) GetEvent(ctx context.Context, id int64) (store.Event, error) {
 // Listed rows omit Body; callers that need the payload should use GetEvent.
 func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]store.Event, error) {
 	limit := listLimit(opts.Limit)
+	input, after, before, hasFailed := eventListFilter(opts)
 	if c := opts.Before; c != nil {
 		rs, err := s.read().ListEventsBefore(ctx, ListEventsBeforeParams{
+			Input:           input,
+			ReceivedAfter:   after,
+			ReceivedBefore:  before,
+			HasFailedJobs:   hasFailed,
 			CursorCreatedAt: toNanos(c.CreatedAt),
 			CursorID:        c.ID,
 			Limit:           limit,
@@ -78,7 +83,13 @@ func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]
 		}
 		return out, nil
 	}
-	rs, err := s.read().ListEvents(ctx, limit)
+	rs, err := s.read().ListEvents(ctx, ListEventsParams{
+		Input:          input,
+		ReceivedAfter:  after,
+		ReceivedBefore: before,
+		HasFailedJobs:  hasFailed,
+		Limit:          limit,
+	})
 	if err != nil {
 		return nil, mapErr("list events", err)
 	}
@@ -163,4 +174,45 @@ func (s *session) CountEvents(ctx context.Context, since time.Time) (int64, erro
 		return 0, mapErr("count events", err)
 	}
 	return n, nil
+}
+
+func eventListFilter(opts store.ListEventsOpts) (input string, after, before int64, hasFailed string) {
+	input = opts.Input
+	if !opts.ReceivedAfter.IsZero() {
+		after = toNanos(opts.ReceivedAfter)
+	}
+	if !opts.ReceivedBefore.IsZero() {
+		before = toNanos(opts.ReceivedBefore)
+	}
+	if opts.HasFailedJobs {
+		hasFailed = "1"
+	}
+	return
+}
+
+// CountEventsMatching implements store.EventStore. Limit and Before are ignored.
+func (s *session) CountEventsMatching(ctx context.Context, opts store.ListEventsOpts) (int64, error) {
+	input, after, before, hasFailed := eventListFilter(opts)
+	n, err := s.read().CountEventsMatching(ctx, CountEventsMatchingParams{
+		Input:          input,
+		ReceivedAfter:  after,
+		ReceivedBefore: before,
+		HasFailedJobs:  hasFailed,
+	})
+	if err != nil {
+		return 0, mapErr("count events matching", err)
+	}
+	return n, nil
+}
+
+// ListEventEndpoints implements store.EventStore.
+func (s *session) ListEventEndpoints(ctx context.Context) ([]string, error) {
+	names, err := s.read().ListEventEndpoints(ctx)
+	if err != nil {
+		return nil, mapErr("list event endpoints", err)
+	}
+	if names == nil {
+		return []string{}, nil
+	}
+	return names, nil
 }
