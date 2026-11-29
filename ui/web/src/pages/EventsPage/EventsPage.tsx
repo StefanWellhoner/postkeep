@@ -135,7 +135,7 @@ function EventsPage() {
     : eventsQuery.data;
   const { items, hasNext } = paginate(displayed?.events ?? []);
   const newCount = isFirstPage
-    ? countNewerEvents(pin.headId, eventsQuery.data?.events ?? [])
+    ? countNewerEvents(activePin.headId, eventsQuery.data?.events ?? [])
     : 0;
   const total =
     displayed?.total ?? (!hasFilters ? counts.data?.events : undefined);
