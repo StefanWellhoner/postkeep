@@ -712,6 +712,46 @@ func TestPurgeOlderThan(t *testing.T) {
 	}
 }
 
+func TestPurgeOlderThanRunsInBatchesAndSkipsPending(t *testing.T) {
+	ctx := context.Background()
+	db, c := newTestDB(t)
+	t.Cleanup(sqlite.SetPurgeBatchSizeForTest(3))
+
+	var batches []int64
+	t.Cleanup(sqlite.SetAfterPurgeBatchForTest(func(n int64) {
+		batches = append(batches, n)
+	}))
+
+	insert := func() store.Event {
+		return must(db.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "e"})).get(t)
+	}
+	const nOld = 8
+	old := make([]store.Event, nOld)
+	for i := range old {
+		old[i] = insert()
+	}
+	pending := insert()
+	must(db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", EventID: &pending.ID})).get(t)
+
+	c.Advance(time.Hour)
+	fresh := insert()
+
+	n := must(db.PurgeOlderThan(ctx, c.Now().Add(-time.Minute))).get(t)
+	if n != nOld {
+		t.Fatalf("purged %d, want %d", n, nOld)
+	}
+	if want := []int64{3, 3, 2}; !slices.Equal(batches, want) {
+		t.Fatalf("batches = %v, want %v (purge should run in several short transactions)", batches, want)
+	}
+	for _, e := range old {
+		if _, err := db.GetEvent(ctx, e.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("old event %d still present: %v", e.ID, err)
+		}
+	}
+	must(db.GetEvent(ctx, pending.ID)).get(t) // skipped: still has a pending job
+	must(db.GetEvent(ctx, fresh.ID)).get(t)
+}
+
 func TestWithTx(t *testing.T) {
 	ctx := context.Background()
 	db, _ := newTestDB(t)

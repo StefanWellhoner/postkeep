@@ -49,7 +49,8 @@ func (s *SQLite) Close() error { return s.db.Close() }
 // IncrementalVacuum returns up to pages free pages to the filesystem
 // (PRAGMA incremental_vacuum); pages <= 0 frees the whole freelist. It is
 // SQLite-specific and pairs with retention purges: the Client's retention loop
-// calls it after each purge, and you can call it yourself after your own
+// calls it after each purge with a bounded page count
+// (retention.DefaultVacuumPages), and you can call it yourself after your own
 // PurgeOlderThan.
 func (s *SQLite) IncrementalVacuum(ctx context.Context, pages int) error {
 	return s.db.IncrementalVacuum(ctx, pages)

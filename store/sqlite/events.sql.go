@@ -197,18 +197,30 @@ func (q *Queries) ListEventsBefore(ctx context.Context, arg ListEventsBeforePara
 
 const purgeEventsOlderThan = `-- name: PurgeEventsOlderThan :execrows
 DELETE FROM events
-WHERE events.created_at < ?1
-  AND NOT EXISTS (
-      SELECT 1 FROM jobs
-      WHERE jobs.event_id = events.id
-        AND jobs.state IN ('pending', 'running')
-  )
+WHERE id IN (
+    SELECT events.id FROM events
+    WHERE events.created_at < ?1
+      AND NOT EXISTS (
+          SELECT 1 FROM jobs
+          WHERE jobs.event_id = events.id
+            AND jobs.state IN ('pending', 'running')
+      )
+    ORDER BY events.id
+    LIMIT ?2
+)
 `
+
+type PurgeEventsOlderThanParams struct {
+	Cutoff    int64
+	BatchSize int64
+}
 
 // Events with unfinished (pending/running) jobs are kept so live work is never
 // deleted; finished jobs and their attempts cascade with the event.
-func (q *Queries) PurgeEventsOlderThan(ctx context.Context, cutoff int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, purgeEventsOlderThan, cutoff)
+// Batched (PK-80) so a large purge does not hold the single writer lock for
+// one huge DELETE; the Go loop repeats this until a short batch remains.
+func (q *Queries) PurgeEventsOlderThan(ctx context.Context, arg PurgeEventsOlderThanParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, purgeEventsOlderThan, arg.Cutoff, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}
