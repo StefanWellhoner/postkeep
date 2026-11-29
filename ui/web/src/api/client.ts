@@ -106,10 +106,29 @@ function parse<T>(schema: z.ZodType<T>, data: unknown, path: string): T {
 
 export const defaultListLimit = 20;
 
+export const receivedPresets = ["1h", "24h", "7d"] as const;
+export type ReceivedPreset = (typeof receivedPresets)[number];
+
 export type EventsQuery = {
   limit?: number;
   before?: string;
+  input?: string;
+  received?: ReceivedPreset;
+  hasFailedJobs?: boolean;
 };
+
+const receivedMs: Record<ReceivedPreset, number> = {
+  "1h": 60 * 60 * 1000,
+  "24h": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+};
+
+export function receivedAfterISO(
+  preset: ReceivedPreset,
+  now = Date.now(),
+): string {
+  return new Date(now - receivedMs[preset]).toISOString();
+}
 
 export type JobsQuery = {
   limit?: number;
@@ -144,6 +163,11 @@ export async function fetchEvents(
   const path = withParams("/api/events", {
     limit: String(query.limit ?? defaultListLimit),
     before: query.before,
+    input: query.input,
+    received_after: query.received
+      ? receivedAfterISO(query.received)
+      : undefined,
+    has_failed_jobs: query.hasFailedJobs ? "true" : undefined,
   });
   return parse(eventsListSchema, await request(path), path);
 }
