@@ -46,6 +46,8 @@ export const eventItemSchema = z.object({
 
 export const eventsListSchema = z.object({
   events: z.array(eventItemSchema),
+  total: z.number().int().nonnegative().optional(),
+  inputs: z.array(z.string()).optional(),
 });
 
 export const jobItemSchema = z.object({

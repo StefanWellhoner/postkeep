@@ -18,6 +18,7 @@ var eventCases = []testCase{
 	{"ListKeysetCursor", testEventListCursor},
 	{"CountEvents", testEventCounts},
 	{"ListOmitsBody", testEventListOmitsBody},
+	{"ListAndCountFilters", testEventListFilters},
 }
 
 func testEventsEmpty(t *testing.T, s store.Store) {
@@ -215,5 +216,120 @@ func testEventListOmitsBody(t *testing.T, s store.Store) {
 	loaded := must(s.GetEvent(ctx(t), got.ID)).get(t)
 	if !sameBytes(loaded.Body, in.Body) {
 		t.Fatalf("GetEvent body = %q, want %q", loaded.Body, in.Body)
+	}
+}
+
+func testEventListFilters(t *testing.T, s store.Store) {
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	insertAt := func(endpoint string, at time.Time) store.Event {
+		t.Helper()
+		in := newEvent(endpoint)
+		in.CreatedAt = at
+		return must(s.InsertEvent(ctx(t), in)).get(t)
+	}
+	failFor := func(eventID int64) {
+		t.Helper()
+		j := must(s.EnqueueJob(ctx(t), store.NewJob{
+			Queue: "q", Kind: "k", EventID: &eventID, MaxAttempts: 1,
+		})).get(t)
+		c := claimOne(t, s, "q", "w-fail", time.Minute)
+		if c.ID != j.ID {
+			t.Fatalf("claimed %d, want %d", c.ID, j.ID)
+		}
+		must(s.FailJob(ctx(t), failMax(c, "boom", base.Add(24*time.Hour)))).get(t)
+	}
+	completeFor := func(eventID int64) {
+		t.Helper()
+		j := must(s.EnqueueJob(ctx(t), store.NewJob{
+			Queue: "q", Kind: "k", EventID: &eventID, MaxAttempts: 1,
+		})).get(t)
+		c := claimOne(t, s, "q", "w-ok", time.Minute)
+		if c.ID != j.ID {
+			t.Fatalf("claimed %d, want %d", c.ID, j.ID)
+		}
+		must(s.CompleteJob(ctx(t), heldComplete(c, store.AttemptMeta{}))).get(t)
+	}
+
+	githubOld := insertAt("github", base)
+	stripe := insertAt("stripe", base.Add(time.Hour))
+	githubFailed := insertAt("github", base.Add(2*time.Hour))
+	shop := insertAt("shop-orders", base.Add(3*time.Hour))
+	completeFor(stripe.ID)
+	failFor(githubFailed.ID)
+	failFor(shop.ID)
+
+	ids := func(opts store.ListEventsOpts) []int64 {
+		t.Helper()
+		return eventIDs(must(s.ListEvents(ctx(t), opts)).get(t))
+	}
+	count := func(opts store.ListEventsOpts) int64 {
+		t.Helper()
+		return must(s.CountEventsMatching(ctx(t), opts)).get(t)
+	}
+
+	if got, want := ids(store.ListEventsOpts{Input: "github"}), []int64{githubFailed.ID, githubOld.ID}; !slices.Equal(got, want) {
+		t.Fatalf("input=github = %v, want %v", got, want)
+	}
+	if n := count(store.ListEventsOpts{Input: "github"}); n != 2 {
+		t.Fatalf("CountEventsMatching(input=github) = %d, want 2", n)
+	}
+
+	after := store.ListEventsOpts{ReceivedAfter: base.Add(90 * time.Minute)}
+	if got, want := ids(after), []int64{shop.ID, githubFailed.ID}; !slices.Equal(got, want) {
+		t.Fatalf("received_after = %v, want %v", got, want)
+	}
+
+	before := store.ListEventsOpts{ReceivedBefore: base.Add(90 * time.Minute)}
+	if got, want := ids(before), []int64{stripe.ID, githubOld.ID}; !slices.Equal(got, want) {
+		t.Fatalf("received_before = %v, want %v", got, want)
+	}
+
+	window := store.ListEventsOpts{
+		ReceivedAfter:  base.Add(30 * time.Minute),
+		ReceivedBefore: base.Add(2*time.Hour + 30*time.Minute),
+	}
+	if got, want := ids(window), []int64{githubFailed.ID, stripe.ID}; !slices.Equal(got, want) {
+		t.Fatalf("received window = %v, want %v", got, want)
+	}
+
+	failed := store.ListEventsOpts{HasFailedJobs: true}
+	if got, want := ids(failed), []int64{shop.ID, githubFailed.ID}; !slices.Equal(got, want) {
+		t.Fatalf("has_failed_jobs = %v, want %v", got, want)
+	}
+	if n := count(failed); n != 2 {
+		t.Fatalf("CountEventsMatching(has_failed_jobs) = %d, want 2", n)
+	}
+
+	combined := store.ListEventsOpts{
+		Input:         "github",
+		ReceivedAfter: base.Add(time.Hour),
+		HasFailedJobs: true,
+	}
+	if got, want := ids(combined), []int64{githubFailed.ID}; !slices.Equal(got, want) {
+		t.Fatalf("combined filters = %v, want %v", got, want)
+	}
+	if n := count(combined); n != 1 {
+		t.Fatalf("CountEventsMatching(combined) = %d, want 1", n)
+	}
+
+	page1 := must(s.ListEvents(ctx(t), store.ListEventsOpts{Input: "github", Limit: 1})).get(t)
+	if len(page1) != 1 || page1[0].ID != githubFailed.ID {
+		t.Fatalf("filtered page 1 = %v, want [%d]", eventIDs(page1), githubFailed.ID)
+	}
+	page2 := must(s.ListEvents(ctx(t), store.ListEventsOpts{
+		Input:  "github",
+		Limit:  1,
+		Before: &store.EventCursor{CreatedAt: page1[0].CreatedAt, ID: page1[0].ID},
+	})).get(t)
+	if len(page2) != 1 || page2[0].ID != githubOld.ID {
+		t.Fatalf("filtered page 2 = %v, want [%d]", eventIDs(page2), githubOld.ID)
+	}
+
+	if n := must(s.CountEvents(ctx(t), time.Time{})).get(t); n != 4 {
+		t.Fatalf("CountEvents(all) = %d, want 4 (signature must stay unfiltered)", n)
+	}
+	names := must(s.ListEventEndpoints(ctx(t))).get(t)
+	if want := []string{"github", "shop-orders", "stripe"}; !slices.Equal(names, want) {
+		t.Fatalf("ListEventEndpoints = %v, want %v", names, want)
 	}
 }

@@ -198,6 +198,121 @@ func TestAPIEventsShapeLimitAndRedaction(t *testing.T) {
 	}
 }
 
+func TestAPIEventsFilters(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	insert := func(endpoint string, at time.Time) store.Event {
+		t.Helper()
+		ev, err := s.InsertEvent(ctx, store.NewEvent{
+			Source: "webhook", Endpoint: endpoint, ContentType: "application/json",
+			Body: []byte(`{}`), CreatedAt: at,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	failFor := func(id int64) {
+		t.Helper()
+		j, err := s.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", EventID: &id, MaxAttempts: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := s.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "w", Lease: time.Minute, Limit: 1})
+		if err != nil || len(claimed) != 1 || claimed[0].ID != j.ID {
+			t.Fatalf("claim: %v %+v", err, claimed)
+		}
+		if _, err := s.FailJob(ctx, store.FailOpts{
+			JobID: claimed[0].ID, WorkerID: claimed[0].LeaseOwner,
+			Attempt: claimed[0].Attempt, Error: "boom", MaxAttempt: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	githubOld := insert("github", now.Add(-3*time.Hour))
+	stripe := insert("stripe", now.Add(-2*time.Hour))
+	githubFailed := insert("github", now.Add(-30*time.Minute))
+	shop := insert("shop-orders", now.Add(-10*time.Minute))
+	failFor(githubFailed.ID)
+	failFor(shop.ID)
+
+	h := apiMux(s, func() time.Time { return now }, zerolog.Nop(), apiExtras{})
+	get := func(path string) eventsListJSON {
+		t.Helper()
+		rr := doAPI(h, http.MethodGet, path)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d: %s", path, rr.Code, rr.Body.Bytes())
+		}
+		var got eventsListJSON
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	idsOf := func(got eventsListJSON) []int64 {
+		out := make([]int64, len(got.Events))
+		for i, ev := range got.Events {
+			out[i] = ev.ID
+		}
+		return out
+	}
+
+	got := get("/api/events?input=github")
+	if want := []int64{githubFailed.ID, githubOld.ID}; !slices.Equal(idsOf(got), want) || got.Total != 2 {
+		t.Fatalf("input=github: ids=%v total=%d, want %v / 2", idsOf(got), got.Total, want)
+	}
+	if want := []string{"github", "shop-orders", "stripe"}; !slices.Equal(got.Inputs, want) {
+		t.Fatalf("inputs = %v, want %v", got.Inputs, want)
+	}
+
+	after := now.Add(-90 * time.Minute).Format(time.RFC3339)
+	got = get("/api/events?received_after=" + after)
+	if want := []int64{shop.ID, githubFailed.ID}; !slices.Equal(idsOf(got), want) || got.Total != 2 {
+		t.Fatalf("received_after: ids=%v total=%d, want %v / 2", idsOf(got), got.Total, want)
+	}
+
+	before := now.Add(-90 * time.Minute).Format(time.RFC3339)
+	got = get("/api/events?received_before=" + before)
+	if want := []int64{stripe.ID, githubOld.ID}; !slices.Equal(idsOf(got), want) || got.Total != 2 {
+		t.Fatalf("received_before: ids=%v total=%d, want %v / 2", idsOf(got), got.Total, want)
+	}
+
+	got = get("/api/events?has_failed_jobs=true")
+	if want := []int64{shop.ID, githubFailed.ID}; !slices.Equal(idsOf(got), want) || got.Total != 2 {
+		t.Fatalf("has_failed_jobs: ids=%v total=%d, want %v / 2", idsOf(got), got.Total, want)
+	}
+
+	got = get("/api/events?input=github&has_failed_jobs=1&received_after=" + after + "&limit=1")
+	if want := []int64{githubFailed.ID}; !slices.Equal(idsOf(got), want) || got.Total != 1 {
+		t.Fatalf("combined page 1: ids=%v total=%d, want %v / 1", idsOf(got), got.Total, want)
+	}
+	got = get("/api/events?input=github&has_failed_jobs=1&received_after=" + after + "&limit=1&before=" + itoa(githubFailed.ID))
+	if len(got.Events) != 0 || got.Total != 1 {
+		t.Fatalf("combined page 2 should be empty, got ids=%v total=%d", idsOf(got), got.Total)
+	}
+
+	rr := doAPI(h, http.MethodGet, "/api/events?received_after=yesterday")
+	if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid received_after" {
+		t.Fatalf("bad received_after: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	rr = doAPI(h, http.MethodGet, "/api/events?received_before=nope")
+	if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid received_before" {
+		t.Fatalf("bad received_before: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	rr = doAPI(h, http.MethodGet, "/api/events?has_failed_jobs=maybe")
+	if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid has_failed_jobs" {
+		t.Fatalf("bad has_failed_jobs: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	start := now.Add(-time.Hour).Format(time.RFC3339)
+	end := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	rr = doAPI(h, http.MethodGet, "/api/events?received_after="+start+"&received_before="+end)
+	if rr.Code != http.StatusBadRequest || decodeError(t, rr) != "invalid received range" {
+		t.Fatalf("bad range: %d %s", rr.Code, rr.Body.Bytes())
+	}
+}
+
 func TestAPIJobsDisplayStateAndLimit(t *testing.T) {
 	ctx := context.Background()
 	s := openTestDB(t)
@@ -487,6 +602,12 @@ func (s stubAPIError) GetEvent(context.Context, int64) (store.Event, error) {
 	return store.Event{}, s.err
 }
 func (s stubAPIError) CountEvents(context.Context, time.Time) (int64, error) { return 0, s.err }
+func (s stubAPIError) CountEventsMatching(context.Context, store.ListEventsOpts) (int64, error) {
+	return 0, s.err
+}
+func (s stubAPIError) ListEventEndpoints(context.Context) ([]string, error) {
+	return nil, s.err
+}
 func (s stubAPIError) ListJobs(context.Context, store.ListJobsOpts) ([]store.Job, error) {
 	return nil, s.err
 }

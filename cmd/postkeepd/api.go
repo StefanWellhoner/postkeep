@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -38,6 +39,8 @@ type apiStore interface {
 	ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]store.Event, error)
 	GetEvent(ctx context.Context, id int64) (store.Event, error)
 	CountEvents(ctx context.Context, since time.Time) (int64, error)
+	CountEventsMatching(ctx context.Context, opts store.ListEventsOpts) (int64, error)
+	ListEventEndpoints(ctx context.Context) ([]string, error)
 	ListJobs(ctx context.Context, opts store.ListJobsOpts) ([]store.Job, error)
 	GetJob(ctx context.Context, id int64) (store.Job, error)
 	CountJobs(ctx context.Context, now time.Time) (store.JobCounts, error)
@@ -123,6 +126,10 @@ func (h apiHandler) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := store.ListEventsOpts{Limit: limit}
+	if msg := parseEventListFilters(r.URL.Query(), &opts); msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
 	var beforeID int64
 	if raw := r.URL.Query().Get("before"); raw != "" {
 		beforeID, err = parseCursorID(raw)
@@ -134,6 +141,8 @@ func (h apiHandler) serveEvents(w http.ResponseWriter, r *http.Request) {
 	var (
 		events  []store.Event
 		tallies []store.EventJobCounts
+		total   int64
+		inputs  []string
 	)
 	err = h.withReadTx(r.Context(), func(s apiStore) error {
 		if beforeID != 0 {
@@ -145,6 +154,14 @@ func (h apiHandler) serveEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		var err error
 		events, err = s.ListEvents(r.Context(), opts)
+		if err != nil {
+			return err
+		}
+		total, err = s.CountEventsMatching(r.Context(), opts)
+		if err != nil {
+			return err
+		}
+		inputs, err = s.ListEventEndpoints(r.Context())
 		if err != nil {
 			return err
 		}
@@ -173,7 +190,10 @@ func (h apiHandler) serveEvents(w http.ResponseWriter, r *http.Request) {
 		c := byID[ev.ID]
 		out = append(out, encodeEventListItem(h.redact, ev, c))
 	}
-	writeJSON(w, http.StatusOK, eventsListJSON{Events: out})
+	if inputs == nil {
+		inputs = []string{}
+	}
+	writeJSON(w, http.StatusOK, eventsListJSON{Events: out, Total: total, Inputs: inputs})
 }
 
 func (h apiHandler) serveJobs(w http.ResponseWriter, r *http.Request) {
@@ -407,6 +427,35 @@ func (h apiHandler) mutateJob(w http.ResponseWriter, r *http.Request, failOp, co
 	writeJSON(w, http.StatusOK, encodeJobListItem(j, h.clock()))
 }
 
+func parseEventListFilters(q url.Values, opts *store.ListEventsOpts) string {
+	opts.Input = q.Get("input")
+	if raw := q.Get("received_after"); raw != "" {
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return "invalid received_after"
+		}
+		opts.ReceivedAfter = t.UTC()
+	}
+	if raw := q.Get("received_before"); raw != "" {
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return "invalid received_before"
+		}
+		opts.ReceivedBefore = t.UTC()
+	}
+	if raw := q.Get("has_failed_jobs"); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return "invalid has_failed_jobs"
+		}
+		opts.HasFailedJobs = v
+	}
+	if !opts.ReceivedAfter.IsZero() && !opts.ReceivedBefore.IsZero() && !opts.ReceivedAfter.Before(opts.ReceivedBefore) {
+		return "invalid received range"
+	}
+	return ""
+}
+
 func parseLimit(raw string) (int, error) {
 	if raw == "" {
 		return defaultAPILimit, nil
@@ -459,6 +508,8 @@ var (
 
 type eventsListJSON struct {
 	Events []eventListItemJSON `json:"events"`
+	Total  int64               `json:"total"`
+	Inputs []string            `json:"inputs"`
 }
 
 type eventListItemJSON struct {

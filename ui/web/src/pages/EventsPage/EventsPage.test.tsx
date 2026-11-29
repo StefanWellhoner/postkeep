@@ -8,8 +8,8 @@ describe("EventsPage", () => {
   it("renders recent events from the API", async () => {
     stubApi();
     renderWithProviders(<EventsPage />, { route: "/events" });
-    expect(await screen.findByText("github")).toBeTruthy();
-    expect(screen.getByText("stripe")).toBeTruthy();
+    expect(await screen.findByRole("cell", { name: "github" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "stripe" })).toBeTruthy();
     expect(screen.getByText("Jobs pending")).toBeTruthy();
     expect(screen.getByText("All succeeded")).toBeTruthy();
     expect(screen.getByText("/in/github")).toBeTruthy();
@@ -57,7 +57,7 @@ describe("EventsPage", () => {
       });
     });
     await queryClient.invalidateQueries();
-    expect(await screen.findByText("github")).toBeTruthy();
+    expect(await screen.findByRole("cell", { name: "github" })).toBeTruthy();
     expect(screen.queryByText("No events yet")).toBeNull();
   });
 
@@ -123,5 +123,151 @@ describe("EventsPage", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     expect(String(writeText.mock.calls[0]?.[0])).toContain("/in/NAME");
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  it("filters the list and puts the selection in the URL", async () => {
+    const fetchMock = stubApi({
+      events: {
+        events: [
+          eventFixture(21),
+          eventFixture(20, {
+            endpoint: "stripe",
+            outcome: "all_succeeded",
+            job_count: 1,
+            headers: { ":method": "POST", ":path": "/in/stripe" },
+          }),
+        ],
+        total: 2,
+        inputs: ["github", "stripe"],
+      },
+    });
+    renderWithProviders(<EventsPage />, { route: "/events" });
+    expect(await screen.findByRole("cell", { name: "stripe" })).toBeTruthy();
+
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/events")) {
+        expect(url).toContain("input=github");
+        expect(url).not.toContain("has_failed_jobs=");
+        return jsonResponse({
+          events: [eventFixture(21)],
+          total: 1,
+          inputs: ["github", "stripe"],
+        });
+      }
+      return jsonResponse({
+        events: 8912,
+        events_24h: 1284,
+        jobs: {
+          scheduled: 0,
+          available: 0,
+          running: 0,
+          retrying: 0,
+          completed: 0,
+          failed: 0,
+          cancelled: 0,
+          total: 0,
+        },
+        queues: 0,
+        queues_paused: 0,
+        webhook_endpoints: 0,
+        routing_rules: 0,
+        http_targets: 0,
+      });
+    });
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Input" }), {
+      target: { value: "github" },
+    });
+    expect(await screen.findByText("21")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("cell", { name: "stripe" })).toBeNull();
+    });
+    expect(screen.getByRole("combobox", { name: "Input" })).toHaveProperty(
+      "value",
+      "github",
+    );
+  });
+
+  it("restores filters from the URL on reload", async () => {
+    const fetchMock = stubApi({
+      events: {
+        events: [eventFixture(21)],
+        total: 1,
+        inputs: ["github", "stripe"],
+      },
+    });
+    renderWithProviders(<EventsPage />, {
+      route: "/events?input=github&received=24h&has_failed_jobs=1",
+    });
+    expect(await screen.findByRole("cell", { name: "github" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Input" })).toHaveProperty(
+      "value",
+      "github",
+    );
+    expect(screen.getByRole("combobox", { name: "Received" })).toHaveProperty(
+      "value",
+      "24h",
+    );
+    const chip = screen.getByRole("button", { name: "Has failed jobs" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.className).toContain("list-page__chip--active");
+    expect(
+      screen.getByText("1 event in the last 24 hours · kept 7 days"),
+    ).toBeTruthy();
+    const eventCalls = fetchMock.mock.calls
+      .map((call) => String(call[0]))
+      .filter((url) => url.startsWith("/api/events"));
+    expect(eventCalls.length).toBeGreaterThan(0);
+    expect(eventCalls[0]).toContain("input=github");
+    expect(eventCalls[0]).toContain("has_failed_jobs=true");
+    expect(eventCalls[0]).toContain("received_after=");
+  });
+
+  it("shows a filtered empty state and can clear the filters", async () => {
+    const fetchMock = stubApi({
+      events: { events: [], total: 0, inputs: ["github"] },
+    });
+    renderWithProviders(<EventsPage />, {
+      route: "/events?input=github",
+    });
+    expect(
+      await screen.findByText("No events match these filters"),
+    ).toBeTruthy();
+    expect(screen.queryByText("No events yet")).toBeNull();
+
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/events")) {
+        expect(url).not.toContain("input=");
+        return jsonResponse({
+          events: [eventFixture(21)],
+          total: 1,
+          inputs: ["github"],
+        });
+      }
+      return jsonResponse({
+        events: 1,
+        events_24h: 1,
+        jobs: {
+          scheduled: 0,
+          available: 0,
+          running: 0,
+          retrying: 0,
+          completed: 0,
+          failed: 0,
+          cancelled: 0,
+          total: 0,
+        },
+        queues: 0,
+        queues_paused: 0,
+        webhook_endpoints: 0,
+        routing_rules: 0,
+        http_targets: 0,
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByRole("cell", { name: "github" })).toBeTruthy();
+    expect(screen.queryByText("No events match these filters")).toBeNull();
   });
 });

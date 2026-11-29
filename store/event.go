@@ -23,6 +23,14 @@ type EventStore interface {
 	// only events with CreatedAt >= since are counted.
 	CountEvents(ctx context.Context, since time.Time) (int64, error)
 
+	// CountEventsMatching returns how many events match opts. Limit and Before
+	// are ignored; the other fields use the same rules as ListEvents.
+	CountEventsMatching(ctx context.Context, opts ListEventsOpts) (int64, error)
+
+	// ListEventEndpoints returns the distinct non-empty Endpoint values,
+	// sorted, across every stored event (filters are not applied).
+	ListEventEndpoints(ctx context.Context) ([]string, error)
+
 	// PurgeOlderThan deletes events (and their finished job/attempt history per
 	// driver rules) with CreatedAt strictly before cutoff. Returns how many
 	// events were removed.

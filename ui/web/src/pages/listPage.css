@@ -246,3 +246,48 @@
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
+
+.list-page__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.list-page__chip:hover {
+  background: var(--color-surface-hover);
+}
+
+.list-page__chip:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.list-page__chip:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.list-page__chip--active {
+  border-color: var(--color-primary);
+  background: var(--color-surface-active);
+  color: var(--color-primary);
+  padding-inline-end: 8px;
+}
+
+.list-page__chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+  line-height: 1;
+}
