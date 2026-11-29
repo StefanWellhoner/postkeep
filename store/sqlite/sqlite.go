@@ -178,7 +178,8 @@ func (db *DB) Close() error {
 // IncrementalVacuum returns up to pages free pages to the filesystem
 // (PRAGMA incremental_vacuum). pages <= 0 frees the whole freelist. It is a
 // SQLite-only maintenance hook meant to be called periodically by the caller,
-// e.g. after PurgeOlderThan.
+// e.g. after PurgeOlderThan. The retention loop passes a bounded page count
+// (retention.DefaultVacuumPages) so a large freelist cannot stall the writer.
 func (db *DB) IncrementalVacuum(ctx context.Context, pages int) error {
 	q := "PRAGMA incremental_vacuum"
 	if pages > 0 {

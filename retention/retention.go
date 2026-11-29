@@ -24,6 +24,13 @@ const Retention = 7 * 24 * time.Hour
 // DefaultInterval is how often Run purges when Options.Interval is zero.
 const DefaultInterval = time.Hour
 
+// DefaultVacuumPages is the page cap passed to IncrementalVacuum after each
+// purge. 1000 is the bound from the PK-80 security-review fix, so a large
+// freelist cannot stall the writer for one unbounded vacuum. Leftover free
+// pages are picked up on later runs. IncrementalVacuum itself still accepts
+// pages <= 0 to free the whole freelist when called directly.
+const DefaultVacuumPages = 1000
+
 // MetricEventsPurged is the OTel counter incremented by events removed.
 const MetricEventsPurged = "postkeep_events_purged"
 
@@ -72,7 +79,8 @@ func New(s store.Store, opts Options) (*Runner, error) {
 
 // RunOnce purges events created before now-Retention, vacuums if the store
 // supports it, records the metric and logs one line. It returns the number
-// of events purged.
+// of events purged. The SQLite driver purges in batches; the vacuum, when
+// supported, is capped at DefaultVacuumPages.
 func (r *Runner) RunOnce(ctx context.Context) (int64, error) {
 	start := r.now()
 	cutoff := start.Add(-Retention)
@@ -80,7 +88,7 @@ func (r *Runner) RunOnce(ctx context.Context) (int64, error) {
 	vacuumed := false
 	if err == nil {
 		if v, ok := r.store.(Vacuumer); ok {
-			err = v.IncrementalVacuum(ctx, 0)
+			err = v.IncrementalVacuum(ctx, DefaultVacuumPages)
 			vacuumed = err == nil
 		}
 	}

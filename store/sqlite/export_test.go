@@ -19,3 +19,19 @@ func EncodeHeadersForTest(h map[string]string) (string, error) { return encodeHe
 
 // OptionsForTest returns the options applied by OpenDB (after defaults).
 func (db *DB) OptionsForTest() Options { return db.c.opts }
+
+// SetPurgeBatchSizeForTest overrides the purge batch size and returns a
+// restore function.
+func SetPurgeBatchSizeForTest(n int) func() {
+	old := purgeBatchSize
+	purgeBatchSize = n
+	return func() { purgeBatchSize = old }
+}
+
+// SetAfterPurgeBatchForTest sets a hook invoked after each purge batch and
+// returns a restore function.
+func SetAfterPurgeBatchForTest(fn func(int64)) func() {
+	old := afterPurgeBatch
+	afterPurgeBatch = fn
+	return func() { afterPurgeBatch = old }
+}

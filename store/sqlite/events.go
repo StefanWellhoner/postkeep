@@ -93,18 +93,59 @@ func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]
 	return out, nil
 }
 
+// DefaultPurgeBatchSize is how many eligible events one PurgeOlderThan
+// transaction deletes. The method loops until a short batch remains, so a
+// large backlog is cleared without holding the single writer lock for one
+// huge DELETE. 500 is the bound from the PK-80 security-review fix, chosen
+// to keep a purge batch inside the 5s busy_timeout on the Pi.
+const DefaultPurgeBatchSize = 500
+
+// purgeBatchSize is DefaultPurgeBatchSize, overridable in tests.
+var purgeBatchSize = DefaultPurgeBatchSize
+
+// afterPurgeBatch, if set, is called with the number of events deleted in
+// each batch. Tests use it to assert that a purge ran in more than one
+// transaction.
+var afterPurgeBatch func(int64)
+
 // PurgeOlderThan implements store.EventStore. Events created before cutoff
 // are deleted together with their finished jobs and those jobs' attempts (ON
 // DELETE CASCADE). Events that still have pending or running jobs are kept
 // until that work finishes, so retention never deletes live work.
+//
+// Deletion runs in batches of DefaultPurgeBatchSize, each in its own write
+// transaction, so ingest can proceed between batches.
 func (s *session) PurgeOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
-	var n int64
-	err := s.write(ctx, func(q *Queries, _ *bool) error {
-		var err error
-		n, err = q.PurgeEventsOlderThan(ctx, toNanos(cutoff))
-		return mapErr("purge events", err)
-	})
-	return n, err
+	cutoffNs := toNanos(cutoff)
+	limit := int64(purgeBatchSize)
+	if limit <= 0 {
+		limit = DefaultPurgeBatchSize
+	}
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		var n int64
+		err := s.write(ctx, func(q *Queries, _ *bool) error {
+			var err error
+			n, err = q.PurgeEventsOlderThan(ctx, PurgeEventsOlderThanParams{
+				Cutoff:    cutoffNs,
+				BatchSize: limit,
+			})
+			return mapErr("purge events", err)
+		})
+		if err != nil {
+			return total, err
+		}
+		total += n
+		if hook := afterPurgeBatch; hook != nil {
+			hook(n)
+		}
+		if n < limit {
+			return total, nil
+		}
+	}
 }
 
 // CountEvents implements store.EventStore. A zero since counts every event.

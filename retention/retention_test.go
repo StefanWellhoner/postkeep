@@ -112,8 +112,8 @@ func TestRunOnceVacuumsWhenSupported(t *testing.T) {
 	if _, err := newRunner(t, vs, &buf, nil).RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(vs.pages) != 1 || vs.pages[0] != 0 {
-		t.Fatalf("vacuum calls = %v, want [0]", vs.pages)
+	if len(vs.pages) != 1 || vs.pages[0] != retention.DefaultVacuumPages {
+		t.Fatalf("vacuum calls = %v, want [%d]", vs.pages, retention.DefaultVacuumPages)
 	}
 	if !strings.Contains(buf.String(), `"vacuumed":true`) {
 		t.Fatalf("log = %s", buf.String())

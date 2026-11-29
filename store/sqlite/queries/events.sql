@@ -23,13 +23,20 @@ LIMIT sqlc.arg(limit);
 -- name: PurgeEventsOlderThan :execrows
 -- Events with unfinished (pending/running) jobs are kept so live work is never
 -- deleted; finished jobs and their attempts cascade with the event.
+-- Batched (PK-80) so a large purge does not hold the single writer lock for
+-- one huge DELETE; the Go loop repeats this until a short batch remains.
 DELETE FROM events
-WHERE events.created_at < sqlc.arg(cutoff)
-  AND NOT EXISTS (
-      SELECT 1 FROM jobs
-      WHERE jobs.event_id = events.id
-        AND jobs.state IN ('pending', 'running')
-  );
+WHERE id IN (
+    SELECT events.id FROM events
+    WHERE events.created_at < sqlc.arg(cutoff)
+      AND NOT EXISTS (
+          SELECT 1 FROM jobs
+          WHERE jobs.event_id = events.id
+            AND jobs.state IN ('pending', 'running')
+      )
+    ORDER BY events.id
+    LIMIT sqlc.arg(batch_size)
+);
 
 -- name: CountEvents :one
 SELECT COUNT(*) FROM events;
