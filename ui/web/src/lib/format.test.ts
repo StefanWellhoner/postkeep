@@ -78,10 +78,9 @@ describe("format helpers", () => {
       formatAbsoluteTimestamp("2026-11-18T12:02:11.204Z", {
         milliseconds: true,
         timeZoneName: true,
+        timeZone: "Africa/Johannesburg",
       }),
-    ).toMatch(
-      /11\.204.*\b(SAST|GMT|UTC|EST|EDT|PST|PDT|CET|CEST|[A-Z]{2,5}|GMT[+-]\d+)\b/,
-    );
+    ).toMatch(/11\.204.*\b(SAST|GMT\+2)\b/);
   });
 });
 

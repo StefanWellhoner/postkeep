@@ -95,7 +95,11 @@ export function isZeroTime(value: string): boolean {
 
 export function formatAbsoluteTimestamp(
   value: string,
-  options: { milliseconds?: boolean; timeZoneName?: boolean } = {},
+  options: {
+    milliseconds?: boolean;
+    timeZoneName?: boolean;
+    timeZone?: string;
+  } = {},
 ): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
@@ -115,6 +119,9 @@ export function formatAbsoluteTimestamp(
   }
   if (options.timeZoneName) {
     format.timeZoneName = "short";
+  }
+  if (options.timeZone) {
+    format.timeZone = options.timeZone;
   }
   return new Intl.DateTimeFormat(undefined, format).format(date);
 }

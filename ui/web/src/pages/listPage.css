@@ -35,33 +35,6 @@
   white-space: nowrap;
 }
 
-.list-page__filter-toggle {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.list-page__filter-toggle:hover {
-  color: var(--color-text);
-}
-
-.list-page__filter-toggle:focus:not(:focus-visible) {
-  outline: none;
-}
-
-.list-page__filter-toggle:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
 .list-page__pagination {
   justify-content: space-between;
 }
@@ -314,6 +287,16 @@
   background: var(--color-surface-active);
   color: var(--color-primary);
   padding-inline-end: 8px;
+}
+
+.list-page__chip--add {
+  border-style: dashed;
+  color: var(--color-text-muted);
+}
+
+.list-page__chip-add {
+  font-weight: 600;
+  line-height: 1;
 }
 
 .list-page__chip-remove {

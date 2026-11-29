@@ -3,11 +3,12 @@ export function formatAttemptOutput(
   text: string,
   alreadyTruncated: boolean,
 ): string {
+  const chars = Array.from(text);
   const limit = 40;
   let shown = text;
   let clipped = false;
-  if (text.length > limit) {
-    shown = `${text.slice(0, 20)}…${text.slice(-12)}`;
+  if (chars.length > limit) {
+    shown = `${chars.slice(0, 20).join("")}…${chars.slice(-12).join("")}`;
     clipped = true;
   }
   const suffix = alreadyTruncated || clipped ? " (truncated)" : "";

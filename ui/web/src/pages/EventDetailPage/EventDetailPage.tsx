@@ -41,6 +41,12 @@ import { formatAttemptOutput } from "./attemptOutput";
 import ReplayEventAction from "./ReplayEventAction";
 import "./EventDetailPage.css";
 
+function isMissingEventError(error: unknown): boolean {
+  return (
+    error instanceof APIError && (error.status === 404 || error.status === 400)
+  );
+}
+
 function EventDetailPage() {
   const { eventId } = useParams();
   const navigate = useNavigate();
@@ -48,8 +54,8 @@ function EventDetailPage() {
   const query = useEventTimelineQuery(id);
   const notFound =
     id === undefined ||
-    (query.error instanceof APIError &&
-      (query.error.status === 404 || query.error.status === 400));
+    isMissingEventError(query.error) ||
+    isMissingEventError(query.failureReason);
   const isLoading = id !== undefined && query.isPending && !query.data;
   const loadError = isPollFailing(query) && !query.data && !notFound;
   const staleError = isPollFailing(query) && Boolean(query.data);
@@ -261,9 +267,7 @@ function EventDetailPage() {
                         <dt className="event-detail__header-name">
                           {row.name}
                         </dt>
-                        <dd className="event-detail__mono" title={row.value}>
-                          {row.value}
-                        </dd>
+                        <dd className="event-detail__mono">{row.value}</dd>
                       </div>
                     ))}
                   </dl>
@@ -275,16 +279,11 @@ function EventDetailPage() {
                 >
                   <div className="event-detail__panel-head">
                     <h2 id="event-detail-body-heading">Body</h2>
-                    <div
-                      className="event-detail__body-toggle"
-                      role="radiogroup"
-                      aria-label="Body format"
-                    >
+                    <div className="event-detail__body-toggle">
                       <button
                         type="button"
-                        role="radio"
                         className="event-detail__body-toggle-option"
-                        aria-checked={canPretty && bodyMode === "pretty"}
+                        aria-pressed={canPretty && bodyMode === "pretty"}
                         disabled={!canPretty}
                         onClick={() => setBodyMode("pretty")}
                       >
@@ -298,9 +297,8 @@ function EventDetailPage() {
                       </span>
                       <button
                         type="button"
-                        role="radio"
                         className="event-detail__body-toggle-option"
-                        aria-checked={!canPretty || bodyMode === "raw"}
+                        aria-pressed={!canPretty || bodyMode === "raw"}
                         onClick={() => setBodyMode("raw")}
                       >
                         Raw
@@ -392,7 +390,9 @@ function TimelineItem({
       <div className="event-detail__item-body">
         <p className="event-detail__item-title">{rowTitle(row)}</p>
         {rowDetail(row) ? (
-          <p className="event-detail__item-detail">{rowDetail(row)}</p>
+          <p className="event-detail__item-detail" title={rowDetailTitle(row)}>
+            {rowDetail(row)}
+          </p>
         ) : null}
         {showRetry ? (
           <JobRetryAction jobId={row.job.id} onRefresh={onRefresh} />
@@ -667,6 +667,17 @@ function finalTitle(job: TimelineJobInfo): string {
     return `Cancelled · ${of}`;
   }
   return `Job ${job.id} · ${of}`;
+}
+
+function rowDetailTitle(row: TimelineRow): string | undefined {
+  if (row.type !== "attempt" || row.attempt.output_omitted) {
+    return undefined;
+  }
+  const text = bytesToUtf8(decodeBase64Bytes(row.attempt.output));
+  if (!text) {
+    return undefined;
+  }
+  return row.attempt.output_truncated ? `${text} (truncated)` : text;
 }
 
 function rowDetail(row: TimelineRow): string {

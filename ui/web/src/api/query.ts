@@ -17,12 +17,24 @@ import {
   retryJob,
   type EventsQuery,
   type JobsQuery,
+  APIError,
   type QueuesQuery,
 } from "./client";
 import type { EventItem } from "./schemas";
 
 export const POLL_INTERVAL_MS = 5000;
 export const QUEUE_CATALOG_STALE_TIME_MS = 30 * 60 * 1000;
+
+/** Retry once, like the default, but not for 4xx client errors (PK-91). */
+export function retryUnlessClientError(
+  failureCount: number,
+  error: Error,
+): boolean {
+  if (error instanceof APIError && error.status >= 400 && error.status < 500) {
+    return false;
+  }
+  return failureCount < 1;
+}
 
 export function pollInterval(): number | false {
   return import.meta.env.MODE === "test" ? false : POLL_INTERVAL_MS;
@@ -80,6 +92,7 @@ export function useEventTimelineQuery(id: number | undefined) {
       return fetchEventTimeline(id);
     },
     enabled: id !== undefined,
+    retry: retryUnlessClientError,
     ...listQueryOptions,
   });
 }

@@ -13,4 +13,14 @@ describe("formatAttemptOutput", () => {
       formatAttemptOutput("<html>a long document of failure text</html>", true),
     ).toBe('output: "<html>a long documen… text</html>" (truncated)');
   });
+
+  it("does not split a surrogate pair at the cut", () => {
+    const text = `${"x".repeat(19)}👍${"y".repeat(21)}`;
+    const formatted = formatAttemptOutput(text, false);
+    expect(formatted).toContain("👍");
+    expect(formatted).not.toMatch(/\uD83D(?!\uDC4D)/);
+    expect(formatted).toBe(
+      `output: "${"x".repeat(19)}👍…${"y".repeat(12)}" (truncated)`,
+    );
+  });
 });

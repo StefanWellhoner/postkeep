@@ -223,28 +223,28 @@ function EventsPage() {
               { value: "7d", label: "Last 7 days" },
             ]}
           />
-          {hasFailedJobs ? (
-            <button
-              type="button"
-              className="list-page__chip list-page__chip--active"
-              aria-pressed="true"
-              onClick={() => updateFilter({ hasFailedJobs: false })}
-            >
-              Has failed jobs
+          <button
+            type="button"
+            className={
+              hasFailedJobs
+                ? "list-page__chip list-page__chip--active"
+                : "list-page__chip list-page__chip--add"
+            }
+            aria-pressed={hasFailedJobs}
+            onClick={() => updateFilter({ hasFailedJobs: !hasFailedJobs })}
+          >
+            {hasFailedJobs ? null : (
+              <span className="list-page__chip-add" aria-hidden="true">
+                +
+              </span>
+            )}
+            Has failed jobs
+            {hasFailedJobs ? (
               <span className="list-page__chip-remove" aria-hidden="true">
                 ×
               </span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="list-page__filter-toggle"
-              aria-pressed="false"
-              onClick={() => updateFilter({ hasFailedJobs: true })}
-            >
-              Has failed jobs
-            </button>
-          )}
+            ) : null}
+          </button>
           {metaReady ? (
             <p className="list-page__filters-count">
               {eventsMetaLine(metaCount ?? 0, hasFilters)}

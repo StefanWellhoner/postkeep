@@ -355,9 +355,8 @@
 .event-detail__header-row dd {
   margin: 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .event-detail__body-toggle {
@@ -378,7 +377,7 @@
   cursor: pointer;
 }
 
-.event-detail__body-toggle-option[aria-checked="true"] {
+.event-detail__body-toggle-option[aria-pressed="true"] {
   color: var(--color-primary);
 }
 
