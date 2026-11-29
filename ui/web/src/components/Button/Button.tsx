@@ -2,12 +2,17 @@ import { classNames } from "../../lib/classNames";
 import "./Button.css";
 import type { ButtonProps } from "./Button.types";
 
+function isAriaDisabled(value: ButtonProps["aria-disabled"]): boolean {
+  return value === true || value === "true";
+}
+
 function Button({
   variant = "primary",
   size = "medium",
   className,
   type = "button",
   children,
+  onClick,
   ...props
 }: ButtonProps) {
   const classes = classNames(
@@ -16,6 +21,7 @@ function Button({
     `button--size-${size}`,
     className,
   );
+  const inert = isAriaDisabled(props["aria-disabled"]);
 
   if (
     import.meta.env.DEV &&
@@ -25,7 +31,18 @@ function Button({
   }
 
   return (
-    <button {...props} type={type} className={classes}>
+    <button
+      {...props}
+      type={type}
+      className={classes}
+      onClick={(event) => {
+        if (inert) {
+          event.preventDefault();
+          return;
+        }
+        onClick?.(event);
+      }}
+    >
       {children}
     </button>
   );

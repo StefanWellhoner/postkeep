@@ -23,6 +23,9 @@ describe("EventsPage", () => {
       screen.getByText("8,912 events retained · kept 7 days"),
     ).toBeTruthy();
     expect(screen.queryByText(/events in the last 24 hours/)).toBeNull();
+    const failedJobs = screen.getByRole("button", { name: "Has failed jobs" });
+    expect(failedJobs.className).toContain("list-page__filter-toggle");
+    expect(failedJobs.className).not.toContain("list-page__chip");
   });
 
   it("shows a new event after a refetch when the list was empty", async () => {
@@ -212,9 +215,7 @@ describe("EventsPage", () => {
     const chip = screen.getByRole("button", { name: "Has failed jobs" });
     expect(chip.getAttribute("aria-pressed")).toBe("true");
     expect(chip.className).toContain("list-page__chip--active");
-    expect(
-      screen.getByText("1 event in the last 24 hours · kept 7 days"),
-    ).toBeTruthy();
+    expect(screen.getByText("1 matching event · kept 7 days")).toBeTruthy();
     const eventCalls = fetchMock.mock.calls
       .map((call) => String(call[0]))
       .filter((url) => url.startsWith("/api/events"));

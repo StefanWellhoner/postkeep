@@ -12,6 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from "../../components";
+import { isPollFailing } from "../../components/LiveIndicator";
 import { Page } from "../../containers";
 import { APIError } from "../../api/client";
 import {
@@ -48,8 +49,8 @@ function QueuesPage() {
   const start = items.length === 0 ? 0 : pages.pageIndex * PAGE_SIZE + 1;
   const end = pages.pageIndex * PAGE_SIZE + items.length;
   const isLoading = queuesQuery.isPending && !queuesQuery.data;
-  const loadError = queuesQuery.isError && !queuesQuery.data;
-  const staleError = queuesQuery.isError && Boolean(queuesQuery.data);
+  const loadError = isPollFailing(queuesQuery) && !queuesQuery.data;
+  const staleError = isPollFailing(queuesQuery) && Boolean(queuesQuery.data);
   const paused = items.filter((queue) => queue.paused);
   const pending = pause.isPending || resume.isPending;
   const actionError = confirm?.type === "pause" ? pause.error : resume.error;
@@ -81,6 +82,7 @@ function QueuesPage() {
   return (
     <Page
       title="Queues"
+      liveQueries={[queuesQuery]}
       breadcrumb={[
         { label: "Postkeep", href: "/" },
         { label: "Queues", href: "/queues" },

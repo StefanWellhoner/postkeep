@@ -338,6 +338,7 @@ describe("EventDetailPage", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Event not found" }),
     ).toBeTruthy();
+    expect(screen.getByText("evt_?")).toBeTruthy();
     expect(screen.getByText(/kept for 7 days/)).toBeTruthy();
     expect(screen.getByText("99")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Back to events" })).toBeTruthy();
@@ -521,7 +522,8 @@ describe("EventDetailPage", () => {
       const replay = await screen.findByRole("button", {
         name: "Replay event",
       });
-      expect(replay.hasAttribute("disabled")).toBe(true);
+      expect(replay.hasAttribute("disabled")).toBe(false);
+      expect(replay.getAttribute("aria-disabled")).toBe("true");
       const describedBy = replay.getAttribute("aria-describedby");
       expect(describedBy).toBeTruthy();
       const note = document.getElementById(describedBy ?? "");

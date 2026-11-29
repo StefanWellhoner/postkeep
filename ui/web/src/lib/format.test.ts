@@ -74,6 +74,14 @@ describe("format helpers", () => {
       "2026-11-18T12:02:11.204Z",
     );
     expect(formatAbsoluteTimestamp("2026-11-18T12:02:11.204Z")).toMatch(/18/);
+    expect(
+      formatAbsoluteTimestamp("2026-11-18T12:02:11.204Z", {
+        milliseconds: true,
+        timeZoneName: true,
+      }),
+    ).toMatch(
+      /11\.204.*\b(SAST|GMT|UTC|EST|EDT|PST|PDT|CET|CEST|[A-Z]{2,5}|GMT[+-]\d+)\b/,
+    );
   });
 });
 
