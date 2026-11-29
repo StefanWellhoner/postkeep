@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/redact"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
@@ -47,6 +48,9 @@ type timelineHandler struct {
 	load timelineLoader
 	opts postkeep.TimelineOpts
 	log  zerolog.Logger
+	// redact masks secret header values in the response; nil means the
+	// built-in defaults only.
+	redact *redact.Redactor
 }
 
 func (h timelineHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +74,7 @@ func (h timelineHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "timeline failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, newTimelineResponse(tl))
+	writeJSON(w, http.StatusOK, newTimelineResponse(h.redact, tl))
 }
 
 // logAPIError records a 500: the error and route only, never headers or bodies.
@@ -182,7 +186,7 @@ type timelineEntryJSON struct {
 	Attempt *timelineAttemptJSON  `json:"attempt,omitempty"`
 }
 
-func newTimelineResponse(tl postkeep.Timeline) timelineResponseJSON {
+func newTimelineResponse(rd *redact.Redactor, tl postkeep.Timeline) timelineResponseJSON {
 	omitted := omittedAttempts(tl)
 	jobs := make([]timelineJobJSON, 0, len(tl.Jobs))
 	for _, j := range tl.Jobs {
@@ -190,39 +194,39 @@ func newTimelineResponse(tl postkeep.Timeline) timelineResponseJSON {
 	}
 	entries := make([]timelineEntryJSON, 0, len(tl.Entries))
 	for _, e := range tl.Entries {
-		entries = append(entries, encodeTimelineEntry(e, omitted))
+		entries = append(entries, encodeTimelineEntry(rd, e, omitted))
 	}
 	return timelineResponseJSON{
-		Event:     encodeTimelineEvent(tl.Event),
-		Matches:   encodeTimelineRules(tl.Matches),
+		Event:     encodeTimelineEvent(rd, tl.Event),
+		Matches:   encodeTimelineRules(rd, tl.Matches),
 		Jobs:      jobs,
 		Entries:   entries,
 		Truncated: tl.Truncated,
 	}
 }
 
-func encodeTimelineEvent(ev store.Event) timelineEventJSON {
+func encodeTimelineEvent(rd *redact.Redactor, ev store.Event) timelineEventJSON {
 	body := ev.Body
 	if body == nil {
 		body = []byte{}
 	}
 	return timelineEventJSON{
 		ID: ev.ID, CreatedAt: ev.CreatedAt, Source: ev.Source, Endpoint: ev.Endpoint,
-		ContentType: ev.ContentType, Headers: redactHeaders(ev.Headers), Body: body, DedupeKey: ev.DedupeKey,
+		ContentType: ev.ContentType, Headers: rd.Headers(ev.Headers), Body: body, DedupeKey: ev.DedupeKey,
 	}
 }
 
-func encodeTimelineRules(rules []postkeep.Rule) []timelineRuleJSON {
+func encodeTimelineRules(rd *redact.Redactor, rules []postkeep.Rule) []timelineRuleJSON {
 	out := make([]timelineRuleJSON, 0, len(rules))
 	for _, r := range rules {
-		out = append(out, encodeTimelineRule(r))
+		out = append(out, encodeTimelineRule(rd, r))
 	}
 	return out
 }
 
-func encodeTimelineRule(r postkeep.Rule) timelineRuleJSON {
+func encodeTimelineRule(rd *redact.Redactor, r postkeep.Rule) timelineRuleJSON {
 	return timelineRuleJSON{
-		Name: r.Name, Source: r.Source, Endpoint: r.Endpoint, Headers: r.Headers,
+		Name: r.Name, Source: r.Source, Endpoint: r.Endpoint, Headers: rd.OptionalHeaders(r.Headers),
 		Kind: r.Kind, Queue: r.Queue, MaxAttempts: r.MaxAttempts,
 	}
 }
@@ -261,17 +265,17 @@ func encodeTimelineAttempt(a store.Attempt, outputOmitted bool) timelineAttemptJ
 	}
 }
 
-func encodeTimelineEntry(e postkeep.TimelineEntry, omitted map[attemptRef]bool) timelineEntryJSON {
+func encodeTimelineEntry(rd *redact.Redactor, e postkeep.TimelineEntry, omitted map[attemptRef]bool) timelineEntryJSON {
 	out := timelineEntryJSON{Kind: e.Kind, At: e.At}
 	switch e.Kind {
 	case postkeep.TimelineKindArrival:
 		if e.Event != nil {
-			ev := encodeTimelineEvent(*e.Event)
+			ev := encodeTimelineEvent(rd, *e.Event)
 			out.Event = &ev
 		}
 	case postkeep.TimelineKindMatch:
 		if e.Match != nil {
-			out.Match = &timelineMatchJSON{Rule: encodeTimelineRule(e.Match.Rule), JobID: e.Match.JobID}
+			out.Match = &timelineMatchJSON{Rule: encodeTimelineRule(rd, e.Match.Rule), JobID: e.Match.JobID}
 		}
 	case postkeep.TimelineKindJob:
 		if e.Job != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/redact"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
@@ -169,7 +170,7 @@ func TestAPIEventsShapeLimitAndRedaction(t *testing.T) {
 	if first.ID != ids[4] || first.Endpoint != "github" || first.JobCount != 2 || first.Outcome != store.EventOutcomeSomeFailed {
 		t.Fatalf("first = %+v", first)
 	}
-	if first.Headers["Authorization"] != redactedHeaderValue || first.Headers["X-Request-Id"] != "r1" || first.Headers["X-Hub-Signature-256"] != "sha256=****" {
+	if first.Headers["Authorization"] != redact.HeaderValue || first.Headers["X-Request-Id"] != "r1" || first.Headers["X-Hub-Signature-256"] != "sha256=****" {
 		t.Fatalf("headers = %+v", first.Headers)
 	}
 	if strings.Contains(rr.Body.String(), "list-hub-secret") {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/redact"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
@@ -70,6 +71,9 @@ type apiHandler struct {
 	log    zerolog.Logger
 	now    func() time.Time
 	extras apiExtras
+	// redact masks secret header values in event list items; nil means
+	// the built-in defaults only.
+	redact *redact.Redactor
 }
 
 func (h apiHandler) clock() time.Time {
@@ -167,7 +171,7 @@ func (h apiHandler) serveEvents(w http.ResponseWriter, r *http.Request) {
 	out := make([]eventListItemJSON, 0, len(events))
 	for _, ev := range events {
 		c := byID[ev.ID]
-		out = append(out, encodeEventListItem(ev, c))
+		out = append(out, encodeEventListItem(h.redact, ev, c))
 	}
 	writeJSON(w, http.StatusOK, eventsListJSON{Events: out})
 }
@@ -537,10 +541,10 @@ type jobCountsJSON struct {
 	Total     int64 `json:"total"`
 }
 
-func encodeEventListItem(ev store.Event, c store.EventJobCounts) eventListItemJSON {
+func encodeEventListItem(rd *redact.Redactor, ev store.Event, c store.EventJobCounts) eventListItemJSON {
 	return eventListItemJSON{
 		ID: ev.ID, CreatedAt: ev.CreatedAt, Source: ev.Source, Endpoint: ev.Endpoint,
-		ContentType: ev.ContentType, Headers: redactHeaders(ev.Headers), DedupeKey: ev.DedupeKey,
+		ContentType: ev.ContentType, Headers: rd.Headers(ev.Headers), DedupeKey: ev.DedupeKey,
 		JobCount: c.Total, Outcome: store.OutcomeForEventJobs(c),
 	}
 }

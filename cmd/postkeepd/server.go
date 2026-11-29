@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/redact"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/ui"
@@ -34,6 +35,7 @@ type httpSource struct {
 	auth    func(http.Handler) http.Handler
 	ready   func(context.Context) error
 	metrics http.Handler
+	redact  *redact.Redactor // nil means the built-in redacted headers only
 }
 
 var _ source.Source = (*httpSource)(nil)
@@ -101,9 +103,9 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		})
 	}
-	mux.Handle(timelinePattern, withETag(timelineHandler{load: s.tl, log: s.log}))
+	mux.Handle(timelinePattern, withETag(timelineHandler{load: s.tl, log: s.log, redact: s.redact}))
 	mux.Handle(replayPattern, replayHandler{replay: s.replay, log: s.log, now: s.now})
-	apiHandler{store: s.store, jobs: s.jobs, log: s.log, now: s.now, extras: s.extras}.register(mux)
+	apiHandler{store: s.store, jobs: s.jobs, log: s.log, now: s.now, extras: s.extras, redact: s.redact}.register(mux)
 	uih, err := ui.Handler()
 	if err != nil {
 		// The UI is go:embed'd at compile time; a failure here is a broken binary.

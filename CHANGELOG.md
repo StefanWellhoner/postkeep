@@ -6,11 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Redacted API headers are configurable and the defaults are wider (PK-74). `postkeepd` accepts extra header names in `redact_headers` or the comma-separated `POSTKEEP_REDACT_HEADERS` (the env var replaces the file list). The setting is add-only: the built-in headers can never be removed, and names match case-insensitively. The defaults now also cover `Set-Cookie`, `X-Api-Key`, `X-Gitlab-Token` and `Stripe-Signature`, on top of `Authorization`, `Proxy-Authorization`, `Cookie`, `Postkeep-Signature` and `X-Hub-Signature-256`. The redactor is the internal `internal/redact` package, so there is no new public API. See [Redacted headers](docs/configuration.md#redacted-headers).
 - `postkeep.NewSQLite(ctx, path, opts...)` (PK-97) opens a SQLite-backed store from the root package, so embedders no longer import `store/sqlite`. It returns an opaque `*postkeep.SQLite` that implements `store.Store`, has `Close` and `IncrementalVacuum`, and is passed to `postkeep.New`; the caller closes it. Options: `WithSQLiteMaxBodyBytes`, `WithSQLiteMaxHeaderBytes`, `WithSQLiteBusyTimeout`, `WithSQLiteReadConns`. It always migrates on open and rejects in-memory paths, like `sqlite.OpenDB`, which is unchanged and still used by `postkeepd`. The design is recorded in [ADR-0005](docs/adr/0005-expose-a-top-level-sqlite-store-constructor.md).
 
 ### Changed
 
 - The README is now a short overview with a Quickstart; the config and API reference, container, k3s/Flux deploy, embedding, and development/CI detail moved to [`docs/`](docs) and are linked from the README. No behaviour changes (PK-96).
+
+### Fixed
+
+- The timeline API no longer returns a routing rule's header match values in clear text in `matches` and in the match entries; secret header values in a rule are redacted like event headers (PK-74).
 
 ## [0.1.0] - 2026-11-27
 
