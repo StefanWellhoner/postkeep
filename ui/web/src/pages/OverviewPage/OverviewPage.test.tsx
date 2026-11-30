@@ -81,6 +81,32 @@ describe("Overview and 404 polish", () => {
     expect(screen.getAllByText("—").length).toBeGreaterThan(0);
   });
 
+  it("shows the stale banner and Stale chip when some queries have data", async () => {
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("/api/events")) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderWithProviders(<OverviewPage />);
+    expect(await screen.findByText("Can't reach the API")).toBeTruthy();
+    expect(
+      screen.getByText("Retrying every few seconds; lists may be stale."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Couldn't load overview data")).toBeNull();
+    expect(liveChip().className).toContain("live-indicator--stale");
+    expect(liveChip().textContent).toContain("Stale · retrying");
+    expect(await screen.findByText("1,284")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh now" })).toBeTruthy();
+  });
+
   it("clears the banner and returns the chip to Live after a later poll succeeds", async () => {
     let down = true;
     const ok = stubApi() as (

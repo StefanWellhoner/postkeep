@@ -34,11 +34,12 @@ function OverviewPage() {
   const failed = useJobsQuery({ displayState: "failed", limit: 5 });
   const data = counts.data;
   const queries = [counts, events, failed];
-  const loadError = queries.some(
-    (query) => isPollFailing(query) && !query.data,
-  );
-  const staleError =
-    !loadError && queries.some((query) => isPollFailing(query) && query.data);
+  const failing = queries.some(isPollFailing);
+  const hasData = queries.some((query) => query.data !== undefined);
+  // First-load copy only when no Overview query has data (PK-99 / Dana).
+  // If any query has data, use the stale banner so it matches Stale · retrying.
+  const loadError = failing && !hasData;
+  const staleError = failing && hasData;
   const loadErrorDetail = loadErrorMessage(queries);
 
   return (
