@@ -9,6 +9,7 @@ function Select({
   placeholder,
   options,
   size = "medium",
+  layout = "stacked",
   className,
   id,
   children,
@@ -20,7 +21,12 @@ function Select({
   const generatedId = useId();
   const selectId = id ?? generatedId;
   const messageId = error ? `${selectId}-message` : undefined;
-  const classes = classNames("select", `select--size-${size}`, className);
+  const classes = classNames(
+    "select",
+    `select--size-${size}`,
+    layout === "inline" && "select--inline",
+    className,
+  );
   const describedBy =
     [props["aria-describedby"], messageId].filter(Boolean).join(" ") ||
     undefined;

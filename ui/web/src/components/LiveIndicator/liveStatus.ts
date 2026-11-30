@@ -47,5 +47,52 @@ export function liveStatusFromQuery(query: {
     return failing ? "stale" : "live";
   }
   if (failing) return "offline";
-  return query.isSuccess ? "live" : "loading";
+  // PK-91: stay Live on first load (no "Connecting…"). The PK-40 loading
+  // export keeps the Live chip while the page skeleton is on screen.
+  return "live";
+}
+
+export type LiveQueryLike = {
+  data?: unknown;
+  isError: boolean;
+  failureCount: number;
+  isSuccess: boolean;
+};
+
+export function isPollFailing(query: {
+  isError: boolean;
+  failureCount: number;
+}): boolean {
+  return query.isError || query.failureCount > 0;
+}
+
+/** Combine the active page's queries with any other failed polled query. */
+export function liveStatusFromQueries(queries: LiveQueryLike[]): LiveStatus {
+  if (queries.length === 0) return "live";
+  const failing = queries.some(isPollFailing);
+  const hasData = queries.some((query) => query.data !== undefined);
+  if (failing) return hasData ? "stale" : "offline";
+  return "live";
+}
+
+/**
+ * Page-query failures win for the first-load error case: hide the chip while
+ * the error banner shows (no cached data). With cached data, the chip reads
+ * Stale · retrying in sync with the stale banner. Counts (or any other
+ * failed poll) can still flip the chip to Stale / Offline when the page
+ * query itself is healthy.
+ */
+export function resolvePageLive(
+  pageQueries: LiveQueryLike[],
+  counts: LiveQueryLike,
+): { status: LiveStatus; hideChip: boolean } {
+  const pageFailing = pageQueries.some(isPollFailing);
+  const pageHasData = pageQueries.some((query) => query.data !== undefined);
+  if (pageQueries.length > 0 && pageFailing && !pageHasData) {
+    return { status: "offline", hideChip: true };
+  }
+  const status = liveStatusFromQueries(
+    pageQueries.length > 0 ? [...pageQueries, counts] : [counts],
+  );
+  return { status, hideChip: status === "offline" };
 }

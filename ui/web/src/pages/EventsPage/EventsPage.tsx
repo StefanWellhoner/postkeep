@@ -13,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "../../components";
+import { isPollFailing } from "../../components/LiveIndicator";
 import { Page } from "../../containers";
 import {
   APIError,
@@ -49,17 +50,13 @@ function hasFailedFromParam(value: string | null): boolean {
   return value === "1" || value === "true";
 }
 
-function receivedPhrase(preset: ReceivedPreset | ""): string {
-  switch (preset) {
-    case "1h":
-      return "in the last hour";
-    case "24h":
-      return "in the last 24 hours";
-    case "7d":
-      return "in the last 7 days";
-    default:
-      return "retained";
+function eventsMetaLine(count: number, hasFilters: boolean): string {
+  const noun = count === 1 ? "event" : "events";
+  const n = formatCount(count);
+  if (hasFilters) {
+    return `${n} matching ${noun} · kept 7 days`;
   }
+  return `${n} ${noun} retained · kept 7 days`;
 }
 
 function uniqueInputs(
@@ -142,8 +139,8 @@ function EventsPage() {
   const start = items.length === 0 ? 0 : pages.pageIndex * PAGE_SIZE + 1;
   const end = pages.pageIndex * PAGE_SIZE + items.length;
   const isLoading = eventsQuery.isPending && !displayed;
-  const loadError = eventsQuery.isError && !displayed;
-  const staleError = eventsQuery.isError && Boolean(displayed);
+  const loadError = isPollFailing(eventsQuery) && !displayed;
+  const staleError = isPollFailing(eventsQuery) && Boolean(displayed);
   const inputOptions = uniqueInputs(displayed?.inputs, input, items);
 
   function updateFilter(next: {
@@ -194,22 +191,18 @@ function EventsPage() {
   return (
     <Page
       title="Events"
+      liveQueries={[eventsQuery]}
       breadcrumb={[
         { label: "Postkeep", href: "/" },
         { label: "Events", href: "/events" },
       ]}
     >
       <div className="list-page">
-        {metaReady ? (
-          <p className="list-page__meta">
-            {`${formatCount(metaCount ?? 0)} ${(metaCount ?? 0) === 1 ? "event" : "events"} ${receivedPhrase(received)} · kept 7 days`}
-          </p>
-        ) : null}
-
         <div className="list-page__filters">
           <Select
             label="Input"
             size="small"
+            layout="inline"
             value={input}
             onChange={(event) => updateFilter({ input: event.target.value })}
             options={[
@@ -220,6 +213,7 @@ function EventsPage() {
           <Select
             label="Received"
             size="small"
+            layout="inline"
             value={received}
             onChange={(event) => updateFilter({ received: event.target.value })}
             options={[
@@ -234,11 +228,16 @@ function EventsPage() {
             className={
               hasFailedJobs
                 ? "list-page__chip list-page__chip--active"
-                : "list-page__chip"
+                : "list-page__chip list-page__chip--add"
             }
             aria-pressed={hasFailedJobs}
             onClick={() => updateFilter({ hasFailedJobs: !hasFailedJobs })}
           >
+            {hasFailedJobs ? null : (
+              <span className="list-page__chip-add" aria-hidden="true">
+                +
+              </span>
+            )}
             Has failed jobs
             {hasFailedJobs ? (
               <span className="list-page__chip-remove" aria-hidden="true">
@@ -246,6 +245,11 @@ function EventsPage() {
               </span>
             ) : null}
           </button>
+          {metaReady ? (
+            <p className="list-page__filters-count">
+              {eventsMetaLine(metaCount ?? 0, hasFilters)}
+            </p>
+          ) : null}
         </div>
 
         {staleError || loadError ? (
@@ -270,7 +274,7 @@ function EventsPage() {
           </Banner>
         ) : null}
 
-        {isLoading ? (
+        {isLoading && !loadError ? (
           <div className="list-page__loading" aria-busy="true">
             <Skeleton label="Loading events" width="100%" height={36} />
             {Array.from({ length: 8 }, (_, index) => (
