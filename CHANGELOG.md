@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Overview shows the same first-load error banner as the other pages when its queries fail, and the Live chip stays visible in its Offline state until a later poll succeeds (PK-99). Widgets keep their current empty or placeholder look under the banner.
 - The timeline API no longer returns a routing rule's header match values in clear text in `matches` and in the match entries; secret header values in a rule are redacted like event headers (PK-74).
 
 ## [0.1.0] - 2026-11-27
