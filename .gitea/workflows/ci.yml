@@ -43,7 +43,7 @@ jobs:
       # PK-94: scripts/ci-time.sh logs each run step's wall time; the last step
       # prints a summary. Step durations also show in the Gitea run UI.
       - name: Start step timing
-        run: scripts/ci-time.sh start
+        run: bash scripts/ci-time.sh start
 
       - name: Hash go.sum
         id: gosum
@@ -65,14 +65,14 @@ jobs:
             golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ env.GOLANGCI_LINT_VERSION }}-
 
       - name: gofmt
-        run: scripts/ci-time.sh run gofmt make fmt-check
+        run: bash scripts/ci-time.sh run gofmt make fmt-check
 
       - name: go vet
-        run: scripts/ci-time.sh run go-vet make vet
+        run: bash scripts/ci-time.sh run go-vet make vet
 
       - name: Install golangci-lint
         run: |
-          scripts/ci-time.sh run install-golangci-lint bash -c "$(cat <<'SCRIPT'
+          bash scripts/ci-time.sh run install-golangci-lint bash -c "$(cat <<'SCRIPT'
           set -euo pipefail
           arch="$(uname -m)"
           case "$arch" in
@@ -108,7 +108,7 @@ jobs:
           )"
 
       - name: golangci-lint
-        run: scripts/ci-time.sh run golangci-lint make lint
+        run: bash scripts/ci-time.sh run golangci-lint make lint
 
       - name: go test
         env:
@@ -116,7 +116,7 @@ jobs:
           # on pushes to main; v* releases run the same test in publish.yml.
           POSTKEEP_STATIC_BINARY_TEST: ${{ github.event_name == 'push' && '1' || '' }}
         run: |
-          scripts/ci-time.sh run go-test bash -c "$(cat <<'SCRIPT'
+          bash scripts/ci-time.sh run go-test bash -c "$(cat <<'SCRIPT'
           set -euo pipefail
           # Race (TSAN) needs 48-bit VMA. The Pi act_runner Docker jobs often
           # report 47-bit and abort with "unsupported VMA range". Probe first.
@@ -131,17 +131,17 @@ jobs:
           )"
 
       - name: Install govulncheck
-        run: scripts/ci-time.sh run install-govulncheck go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+        run: bash scripts/ci-time.sh run install-govulncheck go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
 
       - name: govulncheck
-        run: scripts/ci-time.sh run govulncheck make vuln
+        run: bash scripts/ci-time.sh run govulncheck make vuln
 
       - name: sqlc generate drift
-        run: scripts/ci-time.sh run sqlc-generate-check make generate-check
+        run: bash scripts/ci-time.sh run sqlc-generate-check make generate-check
 
       - name: Timing summary
         if: always()
-        run: scripts/ci-time.sh summary
+        run: bash scripts/ci-time.sh summary
 
   image:
     name: Image build
