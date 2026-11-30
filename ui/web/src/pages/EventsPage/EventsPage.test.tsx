@@ -23,6 +23,10 @@ describe("EventsPage", () => {
       screen.getByText("8,912 events retained · kept 7 days"),
     ).toBeTruthy();
     expect(screen.queryByText(/events in the last 24 hours/)).toBeNull();
+    const failedJobs = screen.getByRole("button", { name: "Has failed jobs" });
+    expect(failedJobs.className).toContain("list-page__chip--add");
+    expect(failedJobs.className).not.toContain("list-page__chip--active");
+    expect(failedJobs.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("shows a new event after a refetch when the list was empty", async () => {
@@ -212,9 +216,7 @@ describe("EventsPage", () => {
     const chip = screen.getByRole("button", { name: "Has failed jobs" });
     expect(chip.getAttribute("aria-pressed")).toBe("true");
     expect(chip.className).toContain("list-page__chip--active");
-    expect(
-      screen.getByText("1 event in the last 24 hours · kept 7 days"),
-    ).toBeTruthy();
+    expect(screen.getByText("1 matching event · kept 7 days")).toBeTruthy();
     const eventCalls = fetchMock.mock.calls
       .map((call) => String(call[0]))
       .filter((url) => url.startsWith("/api/events"));
@@ -269,5 +271,23 @@ describe("EventsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(await screen.findByRole("cell", { name: "github" })).toBeTruthy();
     expect(screen.queryByText("No events match these filters")).toBeNull();
+  });
+
+  it("keeps focus on the Has failed jobs chip when it is toggled", async () => {
+    stubApi();
+    renderWithProviders(<EventsPage />, { route: "/events" });
+    const chip = await screen.findByRole("button", { name: "Has failed jobs" });
+    chip.focus();
+    expect(document.activeElement).toBe(chip);
+    fireEvent.click(chip);
+    const on = screen.getByRole("button", { name: "Has failed jobs" });
+    expect(on.getAttribute("aria-pressed")).toBe("true");
+    expect(on.className).toContain("list-page__chip--active");
+    expect(document.activeElement).toBe(on);
+    fireEvent.click(on);
+    const off = screen.getByRole("button", { name: "Has failed jobs" });
+    expect(off.getAttribute("aria-pressed")).toBe("false");
+    expect(off.className).toContain("list-page__chip--add");
+    expect(document.activeElement).toBe(off);
   });
 });

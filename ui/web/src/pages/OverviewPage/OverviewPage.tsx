@@ -31,7 +31,11 @@ function OverviewPage() {
   const data = counts.data;
 
   return (
-    <Page title="Overview" breadcrumb={[{ label: "Postkeep", href: "/" }]}>
+    <Page
+      title="Overview"
+      liveQueries={[events, failed]}
+      breadcrumb={[{ label: "Postkeep", href: "/" }]}
+    >
       <div className="overview-page">
         <p className="overview-page__intro">
           Live counts across the retained event log. Events are kept for 7 days

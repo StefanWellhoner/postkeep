@@ -6,6 +6,8 @@ export type SelectOption = {
 
 export type SelectSize = "small" | "medium" | "large";
 
+export type SelectLayout = "stacked" | "inline";
+
 export type SelectProps = Omit<
   React.ComponentPropsWithRef<"select">,
   "size" | "multiple"
@@ -14,5 +16,6 @@ export type SelectProps = Omit<
   error?: string;
   placeholder?: string;
   size?: SelectSize;
+  layout?: SelectLayout;
   options?: SelectOption[];
 };

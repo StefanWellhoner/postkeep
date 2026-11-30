@@ -1,4 +1,6 @@
 import { LiveIndicator, PageHeader } from "../../components";
+import { resolvePageLive } from "../../components/LiveIndicator";
+import { useCountsQuery } from "../../api/query";
 import { classNames } from "../../lib/classNames";
 import "./Page.css";
 import type { PageProps } from "./Page.types";
@@ -8,8 +10,12 @@ function Page({
   breadcrumb,
   aside,
   centerContent = false,
+  liveQueries,
   children,
 }: PageProps) {
+  const counts = useCountsQuery();
+  const { status, hideChip } = resolvePageLive(liveQueries ?? [], counts);
+
   return (
     <div className="page">
       <PageHeader
@@ -18,7 +24,7 @@ function Page({
         aside={
           <div className="page__aside">
             {aside}
-            <LiveIndicator />
+            {hideChip ? null : <LiveIndicator status={status} />}
           </div>
         }
       />

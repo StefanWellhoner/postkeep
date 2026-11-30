@@ -24,8 +24,15 @@
 
 .list-page__filters .select {
   width: auto;
-  min-width: 12rem;
-  max-width: 16rem;
+  min-width: 0;
+}
+
+.list-page__filters-count {
+  margin: 0;
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .list-page__pagination {
@@ -280,6 +287,16 @@
   background: var(--color-surface-active);
   color: var(--color-primary);
   padding-inline-end: 8px;
+}
+
+.list-page__chip--add {
+  border-style: dashed;
+  color: var(--color-text-muted);
+}
+
+.list-page__chip-add {
+  font-weight: 600;
+  line-height: 1;
 }
 
 .list-page__chip-remove {

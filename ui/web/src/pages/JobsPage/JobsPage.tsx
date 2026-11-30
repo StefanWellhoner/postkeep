@@ -13,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "../../components";
+import { isPollFailing } from "../../components/LiveIndicator";
 import { Page } from "../../containers";
 import { APIError } from "../../api/client";
 import {
@@ -70,8 +71,8 @@ function JobsPage() {
   const filteredTotal =
     queue || kind ? undefined : filterTotal(counts.data?.jobs, displayState);
   const isLoading = jobsQuery.isPending && !jobsQuery.data;
-  const loadError = jobsQuery.isError && !jobsQuery.data;
-  const staleError = jobsQuery.isError && Boolean(jobsQuery.data);
+  const loadError = isPollFailing(jobsQuery) && !jobsQuery.data;
+  const staleError = isPollFailing(jobsQuery) && Boolean(jobsQuery.data);
   const kindOptions = uniqueKinds(items, kind);
 
   function updateFilter(next: {
@@ -95,6 +96,7 @@ function JobsPage() {
   return (
     <Page
       title="Jobs"
+      liveQueries={[jobsQuery]}
       breadcrumb={[
         { label: "Postkeep", href: "/" },
         { label: "Jobs", href: "/jobs" },
@@ -172,7 +174,7 @@ function JobsPage() {
           </Banner>
         ) : null}
 
-        {isLoading ? (
+        {isLoading && !loadError ? (
           <div className="list-page__loading" aria-busy="true">
             <Skeleton label="Loading jobs" width="100%" height={36} />
             {Array.from({ length: 8 }, (_, index) => (

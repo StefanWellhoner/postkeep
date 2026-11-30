@@ -1,15 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import LiveIndicator from "./LiveIndicator";
-import { liveLabel, liveSpokenLabel, liveStatusFromQuery } from "./liveStatus";
+import {
+  liveLabel,
+  liveSpokenLabel,
+  liveStatusFromQuery,
+  resolvePageLive,
+} from "./liveStatus";
 import { countsFixture } from "../../test/fixtures";
 import { jsonResponse, renderWithProviders } from "../../test/render";
 
 describe("liveStatusFromQuery", () => {
   const base = { isError: false, failureCount: 0, isSuccess: false };
 
-  it("is loading before the first response", () => {
-    expect(liveStatusFromQuery(base)).toBe("loading");
+  it("stays live before the first response", () => {
+    expect(liveStatusFromQuery(base)).toBe("live");
   });
 
   it("is live after a successful poll", () => {
@@ -41,6 +46,33 @@ describe("liveStatusFromQuery", () => {
   it("is offline when the first load fails", () => {
     expect(liveStatusFromQuery({ ...base, failureCount: 1 })).toBe("offline");
     expect(liveStatusFromQuery({ ...base, isError: true })).toBe("offline");
+  });
+});
+
+describe("resolvePageLive", () => {
+  const idle = { isError: false, failureCount: 0, isSuccess: true, data: {} };
+  const firstFail = { isError: false, failureCount: 1, isSuccess: false };
+  const stale = { isError: false, failureCount: 1, isSuccess: true, data: {} };
+
+  it("hides the chip on a first-load page error even if counts are live", () => {
+    expect(resolvePageLive([firstFail], idle)).toEqual({
+      status: "offline",
+      hideChip: true,
+    });
+  });
+
+  it("shows Stale in sync when the page poll fails with cached data", () => {
+    expect(resolvePageLive([stale], idle)).toEqual({
+      status: "stale",
+      hideChip: false,
+    });
+  });
+
+  it("goes stale if a counts poll fails while the page is live", () => {
+    expect(resolvePageLive([idle], stale)).toEqual({
+      status: "stale",
+      hideChip: false,
+    });
   });
 });
 

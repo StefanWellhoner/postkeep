@@ -16,14 +16,15 @@ import {
   retriedPendingTimeline,
   timelineFixture,
 } from "../../test/fixtures";
+import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders, stubApi } from "../../test/render";
 
-function renderDetail(route: string) {
+function renderDetail(route: string, queryClient?: QueryClient) {
   return renderWithProviders(
     <Routes>
       <Route path="/events/:eventId" element={<EventDetailPage />} />
     </Routes>,
-    { route },
+    { route, queryClient },
   );
 }
 
@@ -85,8 +86,8 @@ describe("EventDetailPage", () => {
     expect(screen.getByText(/"hello": "world"/)).toBeTruthy();
     expect(
       screen
-        .getByRole("radio", { name: "Pretty" })
-        .getAttribute("aria-checked"),
+        .getByRole("button", { name: "Pretty" })
+        .getAttribute("aria-pressed"),
     ).toBe("true");
 
     expect(screen.getByText("Event arrived")).toBeTruthy();
@@ -102,7 +103,7 @@ describe("EventDetailPage", () => {
     stubApi();
     renderDetail("/events/21");
     expect(await screen.findByText(/"hello": "world"/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "Raw" }));
+    fireEvent.click(screen.getByRole("button", { name: "Raw" }));
     expect(
       screen.getByText('{"hello":"world","ref":"refs/heads/main"}'),
     ).toBeTruthy();
@@ -338,10 +339,33 @@ describe("EventDetailPage", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Event not found" }),
     ).toBeTruthy();
+    expect(screen.getByText("evt_?")).toBeTruthy();
     expect(screen.getByText(/kept for 7 days/)).toBeTruthy();
     expect(screen.getByText("99")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Back to events" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Replay event" })).toBeNull();
+  });
+
+  it("does not flash an error banner on the way to not found", async () => {
+    const fetchMock = stubApi({
+      timeline: { error: "event not found" },
+      timelineStatus: 404,
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: 1, retryDelay: 50, refetchOnWindowFocus: false },
+      },
+    });
+    renderDetail("/events/99", queryClient);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Event not found" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Couldn't load event")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const timelineCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes("/timeline"),
+    );
+    expect(timelineCalls).toHaveLength(1);
   });
 
   it("shows not found for a non-numeric id without calling the API", async () => {
@@ -521,7 +545,8 @@ describe("EventDetailPage", () => {
       const replay = await screen.findByRole("button", {
         name: "Replay event",
       });
-      expect(replay.hasAttribute("disabled")).toBe(true);
+      expect(replay.hasAttribute("disabled")).toBe(false);
+      expect(replay.getAttribute("aria-disabled")).toBe("true");
       const describedBy = replay.getAttribute("aria-describedby");
       expect(describedBy).toBeTruthy();
       const note = document.getElementById(describedBy ?? "");

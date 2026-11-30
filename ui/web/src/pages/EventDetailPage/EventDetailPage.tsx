@@ -1,18 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import {
-  Banner,
-  Button,
-  SegmentedControl,
-  Skeleton,
-  StatusBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "../../components";
+import { Banner, Button, Skeleton, StatusBadge } from "../../components";
+import { isPollFailing } from "../../components/LiveIndicator";
 import { Page } from "../../containers";
 import { APIError } from "../../api/client";
 import { useEventTimelineQuery, useRetryJobMutation } from "../../api/query";
@@ -48,8 +37,15 @@ import {
   type TimelineGroup,
   type TimelineRow,
 } from "./timelineRows";
+import { formatAttemptOutput } from "./attemptOutput";
 import ReplayEventAction from "./ReplayEventAction";
 import "./EventDetailPage.css";
+
+function isMissingEventError(error: unknown): boolean {
+  return (
+    error instanceof APIError && (error.status === 404 || error.status === 400)
+  );
+}
 
 function EventDetailPage() {
   const { eventId } = useParams();
@@ -58,11 +54,11 @@ function EventDetailPage() {
   const query = useEventTimelineQuery(id);
   const notFound =
     id === undefined ||
-    (query.error instanceof APIError &&
-      (query.error.status === 404 || query.error.status === 400));
+    isMissingEventError(query.error) ||
+    isMissingEventError(query.failureReason);
   const isLoading = id !== undefined && query.isPending && !query.data;
-  const loadError = query.isError && !query.data && !notFound;
-  const staleError = query.isError && Boolean(query.data);
+  const loadError = isPollFailing(query) && !query.data && !notFound;
+  const staleError = isPollFailing(query) && Boolean(query.data);
 
   const [bodyMode, setBodyMode] = useState<"pretty" | "raw">("pretty");
   const [copied, setCopied] = useState(false);
@@ -91,7 +87,7 @@ function EventDetailPage() {
       >
         <div className="event-detail-missing">
           <p className="event-detail-missing__mark" aria-hidden="true">
-            ?
+            evt_?
           </p>
           <p className="event-detail-missing__chip">Retention: 7 days</p>
           <h2 className="event-detail-missing__title">Event not found</h2>
@@ -127,6 +123,7 @@ function EventDetailPage() {
   return (
     <Page
       title={id}
+      liveQueries={[query]}
       breadcrumb={[
         { label: "Postkeep", href: "/" },
         { label: "Events", href: "/events" },
@@ -169,7 +166,7 @@ function EventDetailPage() {
           </Banner>
         ) : null}
 
-        {isLoading ? (
+        {isLoading && !loadError ? (
           <div className="event-detail__loading" aria-busy="true">
             <Skeleton label="Loading event" width="100%" height={88} />
             <Skeleton width="100%" height={240} />
@@ -188,6 +185,7 @@ function EventDetailPage() {
                 <dd className="event-detail__mono">
                   {formatAbsoluteTimestamp(event.created_at, {
                     milliseconds: true,
+                    timeZoneName: true,
                   })}
                 </dd>
               </div>
@@ -199,7 +197,10 @@ function EventDetailPage() {
               </div>
               <div>
                 <dt>Dedupe key</dt>
-                <dd className="event-detail__mono">
+                <dd
+                  className="event-detail__mono event-detail__truncate"
+                  title={event.dedupe_key || undefined}
+                >
                   {event.dedupe_key || "—"}
                 </dd>
               </div>
@@ -260,30 +261,16 @@ function EventDetailPage() {
                       {headerRows.length === 1 ? "" : "s"}
                     </p>
                   </div>
-                  <Table
-                    caption="Event headers"
-                    size="small"
-                    className="event-detail__headers"
-                  >
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Name</TableHead>
-                        <TableHead>Value</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {headerRows.map((row) => (
-                        <TableRow key={row.name}>
-                          <TableCell className="event-detail__header-name">
-                            {row.name}
-                          </TableCell>
-                          <TableCell className="event-detail__mono">
-                            {row.value}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                  <dl className="event-detail__header-list">
+                    {headerRows.map((row) => (
+                      <div key={row.name} className="event-detail__header-row">
+                        <dt className="event-detail__header-name">
+                          {row.name}
+                        </dt>
+                        <dd className="event-detail__mono">{row.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
                 </section>
 
                 <section
@@ -292,21 +279,31 @@ function EventDetailPage() {
                 >
                   <div className="event-detail__panel-head">
                     <h2 id="event-detail-body-heading">Body</h2>
-                    <SegmentedControl
-                      aria-label="Body format"
-                      value={canPretty ? bodyMode : "raw"}
-                      onValueChange={(value) =>
-                        setBodyMode(value === "pretty" ? "pretty" : "raw")
-                      }
-                      options={[
-                        {
-                          value: "pretty",
-                          label: "Pretty",
-                          disabled: !canPretty,
-                        },
-                        { value: "raw", label: "Raw" },
-                      ]}
-                    />
+                    <div className="event-detail__body-toggle">
+                      <button
+                        type="button"
+                        className="event-detail__body-toggle-option"
+                        aria-pressed={canPretty && bodyMode === "pretty"}
+                        disabled={!canPretty}
+                        onClick={() => setBodyMode("pretty")}
+                      >
+                        Pretty
+                      </button>
+                      <span
+                        className="event-detail__body-toggle-sep"
+                        aria-hidden="true"
+                      >
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        className="event-detail__body-toggle-option"
+                        aria-pressed={!canPretty || bodyMode === "raw"}
+                        onClick={() => setBodyMode("raw")}
+                      >
+                        Raw
+                      </button>
+                    </div>
                   </div>
                   {shownBody !== undefined ? (
                     <pre className="event-detail__body">{shownBody}</pre>
@@ -393,7 +390,9 @@ function TimelineItem({
       <div className="event-detail__item-body">
         <p className="event-detail__item-title">{rowTitle(row)}</p>
         {rowDetail(row) ? (
-          <p className="event-detail__item-detail">{rowDetail(row)}</p>
+          <p className="event-detail__item-detail" title={rowDetailTitle(row)}>
+            {rowDetail(row)}
+          </p>
         ) : null}
         {showRetry ? (
           <JobRetryAction jobId={row.job.id} onRefresh={onRefresh} />
@@ -670,6 +669,17 @@ function finalTitle(job: TimelineJobInfo): string {
   return `Job ${job.id} · ${of}`;
 }
 
+function rowDetailTitle(row: TimelineRow): string | undefined {
+  if (row.type !== "attempt" || row.attempt.output_omitted) {
+    return undefined;
+  }
+  const text = bytesToUtf8(decodeBase64Bytes(row.attempt.output));
+  if (!text) {
+    return undefined;
+  }
+  return row.attempt.output_truncated ? `${text} (truncated)` : text;
+}
+
 function rowDetail(row: TimelineRow): string {
   if (row.type === "arrival") {
     const bytes = decodeBase64Bytes(row.event.body).length;
@@ -715,12 +725,10 @@ function attemptDetail(attempt: TimelineAttempt): string {
   } else {
     const text = bytesToUtf8(decodeBase64Bytes(attempt.output));
     if (text && text.length > 0) {
-      const clipped = text.length > 160 ? `${text.slice(0, 160)}…` : text;
-      parts.push(`output: ${clipped}`);
+      parts.push(formatAttemptOutput(text, Boolean(attempt.output_truncated)));
+    } else if (attempt.output_truncated) {
+      parts.push("output omitted (truncated)");
     }
-  }
-  if (attempt.output_truncated) {
-    parts.push("(truncated)");
   }
   return parts.join(" · ");
 }

@@ -91,13 +91,18 @@ function ReplayEventAction({
       )}
       <Button
         ref={triggerRef}
-        disabled={!replayable || pending}
+        disabled={pending || undefined}
+        aria-disabled={!replayable || pending || undefined}
         aria-busy={pending || undefined}
         aria-describedby={
           replayable ? undefined : `replay-retention-${eventId}`
         }
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          if (!replayable || pending) return;
+          setOpen(true);
+        }}
       >
+        <ReplayIcon />
         {replayCopy.button}
       </Button>
       <Dialog
@@ -142,6 +147,21 @@ function ReplayEventAction({
         ) : null}
       </Dialog>
     </>
+  );
+}
+
+function ReplayIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M3.2 7.2a4.8 4.8 0 1 0 1.5-3.5M3.2 2.8v3.2h3.2"
+      />
+    </svg>
   );
 }
 
