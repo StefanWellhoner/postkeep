@@ -72,8 +72,8 @@ func TestMigrateAttemptMetadataFromV1(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5}) {
-		t.Fatalf("schema versions = %v, want [1 2 3 4 5]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6]", versions)
 	}
 
 	job := must(db.GetJob(ctx, 1)).get(t)
@@ -193,8 +193,8 @@ func TestMigrateOriginalMaxAttemptsFromV3(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5}) {
-		t.Fatalf("schema versions = %v, want [1 2 3 4 5]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6]", versions)
 	}
 
 	job := must(db.GetJob(ctx, 1)).get(t)
@@ -299,5 +299,69 @@ func TestMigrateOriginalMaxAttemptsCheckFromV4(t *testing.T) {
 	var fk int
 	if err := w.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&fk); err != nil || fk != 0 {
 		t.Fatalf("foreign_key_check = %d err=%v", fk, err)
+	}
+}
+
+// A database at v5 must pick up the events(endpoint) index on Open (PK-98).
+func TestMigrateEventsEndpointIndexFromV5(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v5.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migs, err := sqlite.LoadMigrationsForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uptoV5 []migrate.Migration
+	for _, m := range migs {
+		if m.Version <= 5 {
+			uptoV5 = append(uptoV5, m)
+		}
+	}
+	if len(uptoV5) != 5 {
+		t.Fatalf("v1..v5 migrations = %d", len(uptoV5))
+	}
+	if err := migrate.Apply(ctx, raw, uptoV5); err != nil {
+		t.Fatal(err)
+	}
+	var had string
+	if err := raw.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='index' AND name='events_endpoint_idx'`).Scan(&had); err == nil {
+		t.Fatal("index already present on v5 schema")
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sqlite.OpenDB(ctx, path, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	var versions []int64
+	rows, err := db.RawForTest().QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		versions = append(versions, v)
+	}
+	rows.Close()
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6]", versions)
+	}
+
+	var name string
+	if err := db.RawForTest().QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='index' AND name='events_endpoint_idx'`).Scan(&name); err != nil {
+		t.Fatalf("index after Open: %v", err)
+	}
+	if name != "events_endpoint_idx" {
+		t.Fatalf("index name = %q", name)
 	}
 }
