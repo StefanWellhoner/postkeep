@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import JobsPage from "./JobsPage";
 import { QUEUE_CATALOG_STALE_TIME_MS, queryKeys } from "../../api/query";
 import { PAGE_FETCH_LIMIT, PAGE_SIZE } from "../../lib/page";
 import { jobFixture } from "../../test/fixtures";
-import { jsonResponse, renderWithProviders, stubApi } from "../../test/render";
+import {
+  jsonResponse,
+  liveChip,
+  renderWithProviders,
+  stubApi,
+} from "../../test/render";
 
 describe("JobsPage", () => {
   it("renders jobs and filters by display state", async () => {
@@ -148,5 +153,55 @@ describe("JobsPage", () => {
       (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+  });
+
+  it("shows an error banner and the Offline chip when first load fails", async () => {
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("/api/jobs")) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderWithProviders(<JobsPage />, { route: "/jobs" });
+    expect(await screen.findByText("Couldn't load jobs")).toBeTruthy();
+    expect(liveChip().className).toContain("live-indicator--offline");
+    expect(liveChip().textContent).toContain("Offline");
+    expect(screen.queryByText("Live · 5s")).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh now" })).toBeTruthy();
+  });
+
+  it("clears the banner and returns the chip to Live after a later poll succeeds", async () => {
+    let down = true;
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (down && String(input).startsWith("/api/jobs")) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderWithProviders(<JobsPage />, { route: "/jobs" });
+    expect(await screen.findByText("Couldn't load jobs")).toBeTruthy();
+    expect(liveChip().className).toContain("live-indicator--offline");
+
+    down = false;
+    screen.getByRole("button", { name: "Refresh now" }).click();
+    expect(await screen.findByText("Live · 5s")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't load jobs")).toBeNull(),
+    );
+    expect(liveChip().className).toContain("live-indicator--live");
   });
 });

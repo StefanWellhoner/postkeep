@@ -17,7 +17,12 @@ import {
   timelineFixture,
 } from "../../test/fixtures";
 import { QueryClient } from "@tanstack/react-query";
-import { renderWithProviders, stubApi } from "../../test/render";
+import {
+  jsonResponse,
+  liveChip,
+  renderWithProviders,
+  stubApi,
+} from "../../test/render";
 
 function renderDetail(route: string, queryClient?: QueryClient) {
   return renderWithProviders(
@@ -596,5 +601,55 @@ describe("EventDetailPage", () => {
       expect(screen.getByText("Job created · job 5")).toBeTruthy();
       expect(screen.getByText("Failed · 3 of 3 attempts")).toBeTruthy();
     });
+  });
+
+  it("shows an error banner and the Offline chip when first load fails", async () => {
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("/api/events")) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderDetail("/events/21");
+    expect(await screen.findByText("Couldn't load event")).toBeTruthy();
+    expect(liveChip().className).toContain("live-indicator--offline");
+    expect(liveChip().textContent).toContain("Offline");
+    expect(screen.queryByText("Live · 5s")).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh now" })).toBeTruthy();
+  });
+
+  it("clears the banner and returns the chip to Live after a later poll succeeds", async () => {
+    let down = true;
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (down && String(input).startsWith("/api/events")) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderDetail("/events/21");
+    expect(await screen.findByText("Couldn't load event")).toBeTruthy();
+    expect(liveChip().className).toContain("live-indicator--offline");
+
+    down = false;
+    screen.getByRole("button", { name: "Refresh now" }).click();
+    expect(await screen.findByText("Live · 5s")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't load event")).toBeNull(),
+    );
+    expect(liveChip().className).toContain("live-indicator--live");
   });
 });

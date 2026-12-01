@@ -11,12 +11,10 @@ function Page({
   aside,
   centerContent = false,
   liveQueries,
-  showOfflineChip = false,
   children,
 }: PageProps) {
   const counts = useCountsQuery();
-  const { status, hideChip } = resolvePageLive(liveQueries ?? [], counts);
-  const showChip = showOfflineChip || !hideChip;
+  const status = resolvePageLive(liveQueries ?? [], counts);
 
   return (
     <div className="page">
@@ -26,7 +24,7 @@ function Page({
         aside={
           <div className="page__aside">
             {aside}
-            {showChip ? <LiveIndicator status={status} /> : null}
+            <LiveIndicator status={status} />
           </div>
         }
       />

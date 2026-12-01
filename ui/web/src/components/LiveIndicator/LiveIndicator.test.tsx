@@ -54,25 +54,16 @@ describe("resolvePageLive", () => {
   const firstFail = { isError: false, failureCount: 1, isSuccess: false };
   const stale = { isError: false, failureCount: 1, isSuccess: true, data: {} };
 
-  it("hides the chip on a first-load page error even if counts are live", () => {
-    expect(resolvePageLive([firstFail], idle)).toEqual({
-      status: "offline",
-      hideChip: true,
-    });
+  it("is Offline on a first-load page error even if counts are live", () => {
+    expect(resolvePageLive([firstFail], idle)).toBe("offline");
   });
 
-  it("shows Stale in sync when the page poll fails with cached data", () => {
-    expect(resolvePageLive([stale], idle)).toEqual({
-      status: "stale",
-      hideChip: false,
-    });
+  it("is Stale when the page poll fails with cached data", () => {
+    expect(resolvePageLive([stale], idle)).toBe("stale");
   });
 
   it("goes stale if a counts poll fails while the page is live", () => {
-    expect(resolvePageLive([idle], stale)).toEqual({
-      status: "stale",
-      hideChip: false,
-    });
+    expect(resolvePageLive([idle], stale)).toBe("stale");
   });
 });
 

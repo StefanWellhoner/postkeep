@@ -76,23 +76,22 @@ export function liveStatusFromQueries(queries: LiveQueryLike[]): LiveStatus {
 }
 
 /**
- * Page-query failures win for the first-load error case: hide the chip while
- * the error banner shows (no cached data). With cached data, the chip reads
- * Stale · retrying in sync with the stale banner. Counts (or any other
- * failed poll) can still flip the chip to Stale / Offline when the page
- * query itself is healthy.
+ * Page-query failures win for the first-load error case: the chip reads
+ * Offline while the error banner shows (no cached data) and stays visible
+ * (PK-100). With cached data, the chip reads Stale · retrying in sync with
+ * the stale banner. Counts (or any other failed poll) can still flip the
+ * chip to Stale / Offline when the page query itself is healthy.
  */
 export function resolvePageLive(
   pageQueries: LiveQueryLike[],
   counts: LiveQueryLike,
-): { status: LiveStatus; hideChip: boolean } {
+): LiveStatus {
   const pageFailing = pageQueries.some(isPollFailing);
   const pageHasData = pageQueries.some((query) => query.data !== undefined);
   if (pageQueries.length > 0 && pageFailing && !pageHasData) {
-    return { status: "offline", hideChip: true };
+    return "offline";
   }
-  const status = liveStatusFromQueries(
+  return liveStatusFromQueries(
     pageQueries.length > 0 ? [...pageQueries, counts] : [counts],
   );
-  return { status, hideChip: status === "offline" };
 }
