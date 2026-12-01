@@ -204,3 +204,11 @@ export function renderWithProviders(
     ...render(ui, { wrapper: Wrapper, ...renderOptions }),
   };
 }
+
+export function liveChip(): HTMLElement {
+  const el = document.querySelector<HTMLElement>(".live-indicator");
+  if (!el) {
+    throw new Error("no live indicator");
+  }
+  return el;
+}

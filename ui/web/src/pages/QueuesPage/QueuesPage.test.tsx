@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import QueuesPage from "./QueuesPage";
 import { queueFixture } from "../../test/fixtures";
-import { renderWithProviders, stubApi } from "../../test/render";
+import {
+  jsonResponse,
+  liveChip,
+  renderWithProviders,
+  stubApi,
+} from "../../test/render";
 
 describe("QueuesPage", () => {
   it("shows queue depth, paused state, and confirms pause", async () => {
@@ -50,5 +55,55 @@ describe("QueuesPage", () => {
         ),
       ).toBe(true);
     });
+  });
+
+  it("shows an error banner and the Offline chip when first load fails", async () => {
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("/api/queues")) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderWithProviders(<QueuesPage />, { route: "/queues" });
+    expect(await screen.findByText("Couldn't load queues")).toBeTruthy();
+    expect(liveChip().className).toContain("live-indicator--offline");
+    expect(liveChip().textContent).toContain("Offline");
+    expect(screen.queryByText("Live · 5s")).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh now" })).toBeTruthy();
+  });
+
+  it("clears the banner and returns the chip to Live after a later poll succeeds", async () => {
+    let down = true;
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (down && String(input).startsWith("/api/queues")) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderWithProviders(<QueuesPage />, { route: "/queues" });
+    expect(await screen.findByText("Couldn't load queues")).toBeTruthy();
+    expect(liveChip().className).toContain("live-indicator--offline");
+
+    down = false;
+    screen.getByRole("button", { name: "Refresh now" }).click();
+    expect(await screen.findByText("Live · 5s")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't load queues")).toBeNull(),
+    );
+    expect(liveChip().className).toContain("live-indicator--live");
   });
 });

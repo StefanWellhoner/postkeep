@@ -46,7 +46,6 @@ function OverviewPage() {
     <Page
       title="Overview"
       liveQueries={[counts, events, failed]}
-      showOfflineChip
       breadcrumb={[{ label: "Postkeep", href: "/" }]}
     >
       <div className="overview-page">
