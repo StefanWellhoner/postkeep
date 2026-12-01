@@ -1,5 +1,7 @@
 import { Link } from "react-router";
 import {
+  Banner,
+  Button,
   Card,
   Flex,
   StatusBadge,
@@ -10,7 +12,9 @@ import {
   TableHeader,
   TableRow,
 } from "../../components";
+import { isPollFailing } from "../../components/LiveIndicator";
 import { Page, StatsCard } from "../../containers";
+import { APIError } from "../../api/client";
 import { useCountsQuery, useEventsQuery, useJobsQuery } from "../../api/query";
 import type { Counts, JobCounts } from "../../api/schemas";
 import { classNames } from "../../lib/classNames";
@@ -29,14 +33,48 @@ function OverviewPage() {
   const events = useEventsQuery({ limit: 5 });
   const failed = useJobsQuery({ displayState: "failed", limit: 5 });
   const data = counts.data;
+  const queries = [counts, events, failed];
+  const failing = queries.some(isPollFailing);
+  const hasData = queries.some((query) => query.data !== undefined);
+  // First-load copy only when no Overview query has data (PK-99 / Dana).
+  // If any query has data, use the stale banner so it matches Stale · retrying.
+  const loadError = failing && !hasData;
+  const staleError = failing && hasData;
+  const loadErrorDetail = loadErrorMessage(queries);
 
   return (
     <Page
       title="Overview"
-      liveQueries={[events, failed]}
+      liveQueries={[counts, events, failed]}
+      showOfflineChip
       breadcrumb={[{ label: "Postkeep", href: "/" }]}
     >
       <div className="overview-page">
+        {staleError || loadError ? (
+          <Banner
+            tone="warning"
+            title={
+              staleError ? "Can't reach the API" : "Couldn't load overview data"
+            }
+            action={
+              <Button
+                variant="ghost"
+                size="small"
+                onClick={() => {
+                  void counts.refetch();
+                  void events.refetch();
+                  void failed.refetch();
+                }}
+              >
+                Refresh now
+              </Button>
+            }
+          >
+            {staleError
+              ? "Retrying every few seconds; lists may be stale."
+              : loadErrorDetail}
+          </Banner>
+        ) : null}
         <p className="overview-page__intro">
           Live counts across the retained event log. Events are kept for 7 days
           (fixed).
@@ -243,6 +281,21 @@ function queueSubline(data: Counts | undefined): string {
   if (!data) return "Loading…";
   if (data.queues_paused === 0) return "None paused";
   return `${formatCount(data.queues_paused)} paused`;
+}
+
+function loadErrorMessage(
+  queries: {
+    error: Error | null;
+    data?: unknown;
+    isError: boolean;
+    failureCount: number;
+  }[],
+): string {
+  const failed = queries.find((query) => isPollFailing(query) && !query.data);
+  if (failed?.error instanceof APIError) {
+    return failed.error.message;
+  }
+  return "Please try again.";
 }
 
 export default OverviewPage;

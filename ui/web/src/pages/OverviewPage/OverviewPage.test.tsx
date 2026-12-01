@@ -1,9 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { screen, waitFor } from "@testing-library/react";
 import App from "../../App";
 import OverviewPage from "./OverviewPage";
 import NotFoundPage from "../NotFoundPage";
-import { renderWithProviders, stubApi } from "../../test/render";
+import { jsonResponse, renderWithProviders, stubApi } from "../../test/render";
+
+function liveChip(): HTMLElement {
+  const el = document.querySelector<HTMLElement>(".live-indicator");
+  if (!el) {
+    throw new Error("no live indicator");
+  }
+  return el;
+}
 
 describe("Overview and 404 polish", () => {
   it("shows live stat values, sub-lines and View links", async () => {
@@ -56,5 +64,75 @@ describe("Overview and 404 polish", () => {
       /pi-5\.local|v\d+\.\d+|build [0-9a-f]{7}/,
     );
     expect(await screen.findByText("Live · 5s")).toBeTruthy();
+  });
+
+  it("shows an error banner and the Offline chip when first load fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ error: "store unavailable" }, 500)),
+    );
+    renderWithProviders(<OverviewPage />);
+    expect(await screen.findByText("Couldn't load overview data")).toBeTruthy();
+    expect(screen.getByText("store unavailable")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh now" })).toBeTruthy();
+    expect(liveChip().className).toContain("live-indicator--offline");
+    expect(liveChip().textContent).toContain("Offline");
+    expect(screen.queryByText("Live · 5s")).toBeNull();
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+  });
+
+  it("shows the stale banner and Stale chip when some queries have data", async () => {
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith("/api/events")) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderWithProviders(<OverviewPage />);
+    expect(await screen.findByText("Can't reach the API")).toBeTruthy();
+    expect(
+      screen.getByText("Retrying every few seconds; lists may be stale."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Couldn't load overview data")).toBeNull();
+    expect(liveChip().className).toContain("live-indicator--stale");
+    expect(liveChip().textContent).toContain("Stale · retrying");
+    expect(await screen.findByText("1,284")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh now" })).toBeTruthy();
+  });
+
+  it("clears the banner and returns the chip to Live after a later poll succeeds", async () => {
+    let down = true;
+    const ok = stubApi() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (down) {
+          return jsonResponse({ error: "store unavailable" }, 500);
+        }
+        return ok(input, init);
+      }),
+    );
+    renderWithProviders(<OverviewPage />);
+    expect(await screen.findByText("Couldn't load overview data")).toBeTruthy();
+    expect(liveChip().className).toContain("live-indicator--offline");
+
+    down = false;
+    screen.getByRole("button", { name: "Refresh now" }).click();
+    expect(await screen.findByText("Live · 5s")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't load overview data")).toBeNull(),
+    );
+    expect(liveChip().className).toContain("live-indicator--live");
+    expect(await screen.findByText("1,284")).toBeTruthy();
   });
 });
