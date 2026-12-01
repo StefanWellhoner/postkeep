@@ -1,6 +1,7 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-01
+decision-date: 2026-12-01 (decided by Stefan Wellhoner)
 decision-makers: Parker, Stefan (one-way doors)
 consulted: Eli, Percy
 informed: Paige, Dana
@@ -229,9 +230,9 @@ func (db *DB) BindTx(tx pgx.Tx) store.Store // store scoped to the caller's tx
 
 ### One-way doors (need Stefan)
 
-1. **What type does the public transactional enqueue API accept?** (a) the caller's `pgx.Tx` (pgx v5 becomes public API); (b) `*sql.Tx`. **Lean: (a).**
-2. **Which column types does the Postgres schema use?** (a) native (`timestamptz`, `bytea`, `jsonb` headers, identity IDs, CHECK rather than ENUM); (b) a portable mirror of SQLite (bigint ns, text). **Lean: (a).**
-3. **Where do Postkeep's tables live in the app's database?** (a) a dedicated, fixed `postkeep` schema; (b) `postkeep_`-prefixed tables in the caller's `search_path`. **Lean: (a).**
+1. **What type does the public transactional enqueue API accept?** (a) the caller's `pgx.Tx` (pgx v5 becomes public API); (b) `*sql.Tx`. **Lean: (a). Decided: (a).**
+2. **Which column types does the Postgres schema use?** (a) native (`timestamptz`, `bytea`, `jsonb` headers, identity IDs, CHECK rather than ENUM); (b) a portable mirror of SQLite (bigint ns, text). **Lean: (a). Decided: (a).**
+3. **Where do Postkeep's tables live in the app's database?** (a) a dedicated, fixed `postkeep` schema; (b) `postkeep_`-prefixed tables in the caller's `search_path`. **Lean: (a). Decided: (a).**
 
 Reversible and decided here: the driver library (follows door 1), the `NewPostgres` and `WithPostgres…` option names (pre-1.0, additive), polling versus LISTEN (an option), the CI layout, and the minimum Postgres version. We start at 16+. Lowering the minimum later is non-breaking, but raising it would be.
 
