@@ -20,6 +20,13 @@ informed: {list everyone who is kept up-to-date on progress; and with whom there
 * {decision driver 2}
 * … <!-- numbers of drivers can vary -->
 
+## Constraints considered
+
+List infrastructure or CI constraints that were in play (for example runner hardware, available service containers, or deploy limits). For each one, state whether it affects only how we test, build, or deliver, or whether it would change the product or public API. A constraint that would change the product or public API must be escalated to Stefan as a one-way-door decision.
+
+* {constraint}: {testing or delivery only | product or API}. {notes; escalate to Stefan if it would change the product or API}
+* … <!-- numbers of constraints can vary; write "None" if there are no such constraints -->
+
 ## Considered Options
 
 * {title of option 1}
