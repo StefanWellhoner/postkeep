@@ -23,3 +23,16 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for DCO sign-off and clean-room rules.
 ## Continuous integration
 
 Workflows live in [`.gitea/workflows`](../.gitea/workflows): [`ci.yml`](../.gitea/workflows/ci.yml) runs the Go checks (gofmt, vet, golangci-lint, tests) and the DCO check on every pull request, [`ui.yml`](../.gitea/workflows/ui.yml) covers the web UI, and [`publish.yml`](../.gitea/workflows/publish.yml) publishes images and releases. See [CONTRIBUTING.md](../CONTRIBUTING.md) for DCO sign-off.
+
+## Postgres driver tests
+
+`store/postgres` (PK-50, [ADR-0006](adr/0006-postgres-storage-driver.md)) is tested against a real Postgres 16 or newer. Point `POSTKEEP_TEST_POSTGRES_URL` at a `postgres://` URL for a role that can create and drop databases. The tests migrate one template database per run, give every test its own copy (`CREATE DATABASE … TEMPLATE`), and drop it afterwards, so a shared development server is left as it was:
+
+```sh
+POSTKEEP_TEST_POSTGRES_URL='postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable' \
+  go test -race ./store/postgres/
+```
+
+Without the URL the Postgres tests skip, so `make test` works with no database. CI runs a `postgres` service container in the `Go checks` job and sets `POSTKEEP_REQUIRE_POSTGRES=1`, which turns a missing or unreachable database into a failure, so the required check cannot pass by skipping. The service's user and password are throwaway CI-only values.
+
+`make generate` runs sqlc for both drivers, and `make generate-check` (the CI drift step) fails if either driver's committed generated Go is out of date.
