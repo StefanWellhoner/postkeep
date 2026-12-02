@@ -6,7 +6,8 @@
 // applied once in ascending order, and recorded in a version table. Each
 // migration runs in its own transaction together with its version row, so a
 // failure leaves the database at the previous version. The package uses only
-// portable SQL; drivers whose placeholders are not "?" pass WithDollarPlaceholders.
+// portable SQL; drivers whose placeholders are not "?" pass WithDollarPlaceholders,
+// and drivers that keep their tables in a named schema pass WithSchema.
 package migrate
 
 import (
@@ -42,13 +43,28 @@ type Option func(*config)
 
 type config struct {
 	table  string
+	schema string
 	dollar bool
 	now    func() time.Time
+}
+
+// DB is the subset of database/sql that the migrator needs. *sql.DB and
+// *sql.Conn both satisfy it; a driver that must hold a session-level lock
+// around Apply passes a single *sql.Conn.
+type DB interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
 
 // WithTable overrides the version table name (default DefaultTable). The name
 // must be a plain SQL identifier.
 func WithTable(name string) Option { return func(c *config) { c.table = name } }
+
+// WithSchema qualifies the version table with schema, e.g. "postkeep" makes
+// it postkeep.schema_migrations. The name must be a plain SQL identifier and
+// the schema must already exist. Empty means unqualified (the default).
+func WithSchema(name string) Option { return func(c *config) { c.schema = name } }
 
 // WithDollarPlaceholders switches bind parameters from "?" to "$1, $2…"
 // (Postgres-style drivers).
@@ -59,26 +75,23 @@ var identRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // Apply creates the version table if needed and applies every migration whose
 // Version is not yet recorded, in ascending Version order. It returns
 // ErrUnknownVersion (wrapped) when the database is ahead of migrations.
-func Apply(ctx context.Context, db *sql.DB, migrations []Migration, opts ...Option) error {
-	cfg := config{table: DefaultTable, now: time.Now}
-	for _, o := range opts {
-		o(&cfg)
-	}
-	if !identRE.MatchString(cfg.table) {
-		return fmt.Errorf("migrate: invalid table name %q", cfg.table)
+func Apply(ctx context.Context, db DB, migrations []Migration, opts ...Option) error {
+	cfg, err := newConfig(opts)
+	if err != nil {
+		return err
 	}
 	migs, err := sorted(migrations)
 	if err != nil {
 		return err
 	}
 
-	create := "CREATE TABLE IF NOT EXISTS " + cfg.table + ` (
+	create := "CREATE TABLE IF NOT EXISTS " + cfg.qualified() + ` (
 	version    BIGINT PRIMARY KEY,
 	name       TEXT   NOT NULL,
 	applied_at BIGINT NOT NULL
 )`
 	if _, err := db.ExecContext(ctx, create); err != nil {
-		return fmt.Errorf("migrate: create %s: %w", cfg.table, err)
+		return fmt.Errorf("migrate: create %s: %w", cfg.qualified(), err)
 	}
 
 	applied, err := Applied(ctx, db, opts...)
@@ -105,15 +118,12 @@ func Apply(ctx context.Context, db *sql.DB, migrations []Migration, opts ...Opti
 
 // Applied returns the recorded versions in ascending order. The version table
 // must already exist (Apply creates it).
-func Applied(ctx context.Context, db *sql.DB, opts ...Option) ([]int64, error) {
-	cfg := config{table: DefaultTable}
-	for _, o := range opts {
-		o(&cfg)
+func Applied(ctx context.Context, db DB, opts ...Option) ([]int64, error) {
+	cfg, err := newConfig(opts)
+	if err != nil {
+		return nil, err
 	}
-	if !identRE.MatchString(cfg.table) {
-		return nil, fmt.Errorf("migrate: invalid table name %q", cfg.table)
-	}
-	rows, err := db.QueryContext(ctx, "SELECT version FROM "+cfg.table+" ORDER BY version")
+	rows, err := db.QueryContext(ctx, "SELECT version FROM "+cfg.qualified()+" ORDER BY version")
 	if err != nil {
 		return nil, fmt.Errorf("migrate: read versions: %w", err)
 	}
@@ -132,7 +142,29 @@ func Applied(ctx context.Context, db *sql.DB, opts ...Option) ([]int64, error) {
 	return out, nil
 }
 
-func applyOne(ctx context.Context, db *sql.DB, cfg config, m Migration) (err error) {
+func newConfig(opts []Option) (config, error) {
+	cfg := config{table: DefaultTable, now: time.Now}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	if !identRE.MatchString(cfg.table) {
+		return config{}, fmt.Errorf("migrate: invalid table name %q", cfg.table)
+	}
+	if cfg.schema != "" && !identRE.MatchString(cfg.schema) {
+		return config{}, fmt.Errorf("migrate: invalid schema name %q", cfg.schema)
+	}
+	return cfg, nil
+}
+
+// qualified is the version table name, schema-qualified when WithSchema is set.
+func (c config) qualified() string {
+	if c.schema == "" {
+		return c.table
+	}
+	return c.schema + "." + c.table
+}
+
+func applyOne(ctx context.Context, db DB, cfg config, m Migration) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("migrate: begin %d_%s: %w", m.Version, m.Name, err)
@@ -146,7 +178,7 @@ func applyOne(ctx context.Context, db *sql.DB, cfg config, m Migration) (err err
 	// Re-check under the transaction so concurrent starters do not double-apply
 	// (SQLite drivers begin write transactions IMMEDIATE, serializing this).
 	var n int
-	q := "SELECT COUNT(*) FROM " + cfg.table + " WHERE version = " + ph(cfg, 1)
+	q := "SELECT COUNT(*) FROM " + cfg.qualified() + " WHERE version = " + ph(cfg, 1)
 	if err = tx.QueryRowContext(ctx, q, m.Version).Scan(&n); err != nil {
 		return fmt.Errorf("migrate: check %d_%s: %w", m.Version, m.Name, err)
 	}
@@ -157,7 +189,7 @@ func applyOne(ctx context.Context, db *sql.DB, cfg config, m Migration) (err err
 	if _, err = tx.ExecContext(ctx, m.SQL); err != nil {
 		return fmt.Errorf("migrate: apply %d_%s: %w", m.Version, m.Name, err)
 	}
-	ins := "INSERT INTO " + cfg.table + " (version, name, applied_at) VALUES (" +
+	ins := "INSERT INTO " + cfg.qualified() + " (version, name, applied_at) VALUES (" +
 		ph(cfg, 1) + ", " + ph(cfg, 2) + ", " + ph(cfg, 3) + ")"
 	if _, err = tx.ExecContext(ctx, ins, m.Version, m.Name, cfg.now().UTC().UnixNano()); err != nil {
 		return fmt.Errorf("migrate: record %d_%s: %w", m.Version, m.Name, err)
@@ -239,7 +271,7 @@ var ErrPending = errors.New("migrate: pending migrations")
 // returns a wrapped ErrPending when the version table is missing or a
 // version has not been applied, and ErrUnknownVersion when the database
 // is ahead of this binary.
-func EnsureApplied(ctx context.Context, db *sql.DB, migrations []Migration, opts ...Option) error {
+func EnsureApplied(ctx context.Context, db DB, migrations []Migration, opts ...Option) error {
 	migs, err := sorted(migrations)
 	if err != nil {
 		return err

@@ -103,6 +103,8 @@ func TestApplyValidation(t *testing.T) {
 		{"zero version", []migrate.Migration{{Version: 0, Name: "a", SQL: "SELECT 1"}}, nil},
 		{"empty sql", []migrate.Migration{{Version: 1, Name: "a", SQL: "  "}}, nil},
 		{"bad table", base, []migrate.Option{migrate.WithTable("x; DROP TABLE a")}},
+		{"bad schema", base, []migrate.Option{migrate.WithSchema("pk.x")}},
+		{"dotted table", base, []migrate.Option{migrate.WithTable("main.versions")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -122,6 +124,37 @@ func TestCustomTable(t *testing.T) {
 	got, err := migrate.Applied(ctx, db, migrate.WithTable("pk_versions"))
 	if err != nil || !slices.Equal(got, []int64{1, 2}) {
 		t.Fatalf("applied = %v, err %v", got, err)
+	}
+}
+
+// TestSchemaOnConn applies through a single *sql.Conn (how the Postgres
+// driver holds its advisory lock) with a schema-qualified version table.
+// SQLite names its default schema "main", so the qualified form is valid SQL.
+func TestSchemaOnConn(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	opts := []migrate.Option{migrate.WithSchema("main"), migrate.WithTable("pk_versions")}
+	for i := range 2 {
+		if err := migrate.Apply(ctx, conn, base, opts...); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+	got, err := migrate.Applied(ctx, conn, opts...)
+	if err != nil || !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("applied = %v, err %v", got, err)
+	}
+	if err := migrate.EnsureApplied(ctx, conn, base, opts...); err != nil {
+		t.Fatalf("EnsureApplied: %v", err)
+	}
+	var n int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM main.pk_versions").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("main.pk_versions rows = %d, err %v", n, err)
 	}
 }
 
