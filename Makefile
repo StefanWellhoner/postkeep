@@ -29,12 +29,14 @@ test-norace:
 run: build
 	./$(BINARY) -config postkeepd.example.yaml
 
+# sqlc output for every driver (store/sqlite, store/postgres).
+SQLC_DRIVERS := store/sqlite store/postgres
+
 generate:
-	@if ls store/sqlite/queries/*.sql >/dev/null 2>&1; then \
-		cd store/sqlite && $(GO) tool sqlc generate; \
-	else \
-		echo "make generate: no store/sqlite/queries/*.sql yet; skipping"; \
-	fi
+	@for d in $(SQLC_DRIVERS); do \
+		echo "sqlc generate: $$d"; \
+		(cd $$d && $(GO) tool sqlc generate) || exit 1; \
+	done
 
 ui:
 	@test -f ui/web/package.json || { echo "make ui: ui/web not set up yet (Node only needed for UI contributors)"; exit 1; }
@@ -56,7 +58,9 @@ vuln:
 
 # Fail if sqlc output drifts from committed generated Go (PK-70).
 generate-check: generate
-	@git diff --exit-code -- store/sqlite/
+	@git diff --exit-code -- $(SQLC_DRIVERS)
+	@out=$$(git ls-files --others --exclude-standard -- $(SQLC_DRIVERS)); \
+		if [ -n "$$out" ]; then echo "untracked sqlc output:"; echo "$$out"; exit 1; fi
 
 # Local equivalent of the Gitea Actions Go job (PK-70).
 check: fmt-check vet lint test vuln generate-check
