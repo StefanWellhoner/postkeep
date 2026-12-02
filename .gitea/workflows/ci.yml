@@ -36,6 +36,38 @@ jobs:
   go:
     name: Go checks
     runs-on: ubuntu-latest
+    # PK-50 / ADR-0006 D6: store/postgres tests run against this throwaway
+    # service in the same required job. Steps reach it as postgres:5432
+    # (Percy's spike, run 547: service DNS works, localhost does not). The
+    # credentials are disposable CI-only values, not secrets. Data sits on
+    # tmpfs and durability is off because nothing here needs to survive.
+    services:
+      postgres:
+        # postgres:19.0-alpine (multi-arch index digest, 2026-11-23).
+        image: postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+        env:
+          POSTGRES_USER: postkeep
+          POSTGRES_PASSWORD: postkeep-ci
+          POSTGRES_DB: postkeep_test
+        # Gitea-specific: override the image CMD with CI-only server settings.
+        cmd:
+          - postgres
+          - -c
+          - fsync=off
+          - -c
+          - synchronous_commit=off
+          - -c
+          - full_page_writes=off
+          - -c
+          - shared_buffers=64MB
+          - -c
+          - max_connections=40
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -U postkeep -d postkeep_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -115,6 +147,11 @@ jobs:
           # Skip TestLinuxStaticBinaries on pull_request (PK-92). Enable it
           # on pushes to main; v* releases run the same test in publish.yml.
           POSTKEEP_STATIC_BINARY_TEST: ${{ github.event_name == 'push' && '1' || '' }}
+          # PK-50: run store/postgres against the service above. REQUIRE turns
+          # a missing or unreachable database into a failure, so this check
+          # can never go green by skipping the Postgres tests.
+          POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres:5432/postkeep_test?sslmode=disable
+          POSTKEEP_REQUIRE_POSTGRES: "1"
         run: |
           bash scripts/ci-time.sh run go-test bash -c "$(cat <<'SCRIPT'
           set -euo pipefail
