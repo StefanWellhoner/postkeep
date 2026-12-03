@@ -36,8 +36,8 @@ jobs:
   go:
     name: Go checks
     runs-on: ubuntu-latest
-    # PK-50 / ADR-0006 D6: store/postgres tests run against this throwaway
-    # service in the same required job. Steps reach it as postgres:5432
+    # PK-50 / ADR-0006 D6: store/postgres tests run against these throwaway
+    # services (Postgres 19 and 16) in the same required job. Steps reach it as postgres:5432
     # (Percy's spike, run 547: service DNS works, localhost does not). The
     # credentials are disposable CI-only values, not secrets. Data sits on
     # tmpfs and durability is off because nothing here needs to survive.
@@ -50,6 +50,33 @@ jobs:
           POSTGRES_PASSWORD: postkeep-ci
           POSTGRES_DB: postkeep_test
         # Gitea-specific: override the image CMD with CI-only server settings.
+        cmd:
+          - postgres
+          - -c
+          - fsync=off
+          - -c
+          - synchronous_commit=off
+          - -c
+          - full_page_writes=off
+          - -c
+          - shared_buffers=64MB
+          - -c
+          - max_connections=40
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -U postkeep -d postkeep_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      # The oldest supported major (ADR-0006: Postgres 16 or newer), with the
+      # same throwaway settings. Steps reach it as postgres16:5432.
+      postgres16:
+        # postgres:16.16-alpine (multi-arch index digest, 2026-11-22).
+        image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: postkeep
+          POSTGRES_PASSWORD: postkeep-ci
+          POSTGRES_DB: postkeep_test
         cmd:
           - postgres
           - -c
@@ -164,6 +191,24 @@ jobs:
             tail -n 20 /tmp/race-run.log /tmp/race-build.log 2>/dev/null || true
             make test-norace
           fi
+          SCRIPT
+          )"
+
+      # PK-50: run store/postgres again against the oldest supported major.
+      # The rest of the module does not touch Postgres, so it runs once above.
+      - name: go test store/postgres (Postgres 16)
+        env:
+          POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres16:5432/postkeep_test?sslmode=disable
+          POSTKEEP_REQUIRE_POSTGRES: "1"
+        run: |
+          bash scripts/ci-time.sh run go-test-postgres16 bash -c "$(cat <<'SCRIPT'
+          set -euo pipefail
+          # Reuse the race probe from the go test step.
+          race=""
+          if [ -x /tmp/postkeep-race-probe ] && /tmp/postkeep-race-probe -test.run='^$' >/dev/null 2>&1; then
+            race="-race"
+          fi
+          go test $race -count=1 ./store/postgres/
           SCRIPT
           )"
 
