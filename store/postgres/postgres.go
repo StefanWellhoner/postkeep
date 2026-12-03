@@ -1,0 +1,216 @@
+package postgres
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/migrate"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
+)
+
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
+
+// schemaName is the fixed Postgres schema that holds every Postkeep object,
+// including the migrator's version table (ADR-0006, D3).
+const schemaName = "postkeep"
+
+// migrationLockKey is the pg_advisory_lock key held while migrating, so
+// several processes starting at once apply each migration exactly once.
+// The value is arbitrary but fixed; it spells "pkmigrat" in ASCII.
+const migrationLockKey int64 = 0x706b6d6967726174
+
+// Defaults applied by OpenDB when the matching Options field is zero.
+const (
+	DefaultMaxConns       int32 = 4
+	DefaultMaxBodyBytes         = 1 << 20  // 1 MiB, as in store/sqlite
+	DefaultMaxHeaderBytes       = 64 << 10 // 64 KiB, as in store/sqlite
+
+	defaultListLimit = 50
+	maxListLimit     = 1000
+)
+
+// Options configures OpenDB. The zero value is valid with a non-empty DSN.
+type Options struct {
+	// Pool, when set, is an application-owned pool the driver shares instead
+	// of opening its own. The DSN passed to OpenDB must then be empty, and
+	// Close leaves the pool open.
+	Pool *pgxpool.Pool
+	// MaxConns caps the pool the driver opens from the DSN. Zero means
+	// DefaultMaxConns. It is ignored when Pool is set.
+	MaxConns int32
+	// MaxBodyBytes caps Event.Body; larger inserts fail with
+	// store.ErrBodyTooLarge. Zero means DefaultMaxBodyBytes; negative
+	// disables the cap.
+	MaxBodyBytes int64
+	// MaxHeaderBytes caps the length of Event.Headers encoded as JSON by Go,
+	// measured the same way as store/sqlite. Larger inserts fail with
+	// store.ErrHeadersTooLarge. Zero means DefaultMaxHeaderBytes; negative
+	// disables the cap.
+	MaxHeaderBytes int64
+	// Now overrides the clock used for timestamps (tests). Nil means
+	// time.Now. Values are truncated to microseconds before they are stored.
+	Now func() time.Time
+}
+
+func (o Options) withDefaults() Options {
+	if o.MaxConns <= 0 {
+		o.MaxConns = DefaultMaxConns
+	}
+	if o.MaxBodyBytes == 0 {
+		o.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if o.MaxHeaderBytes == 0 {
+		o.MaxHeaderBytes = DefaultMaxHeaderBytes
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return o
+}
+
+// DB is the Postgres driver handle. It currently implements
+// store.EventStore; the remaining store.Store contracts land in later PK-50
+// slices.
+type DB struct {
+	session
+}
+
+// Compile-time check for the contracts implemented so far.
+var _ store.EventStore = (*DB)(nil)
+
+// core is the state shared by a DB and every scope derived from it.
+type core struct {
+	pool    *pgxpool.Pool
+	ownPool bool
+	opts    Options
+}
+
+// session is the method set behind the store interfaces. q runs on the pool
+// for the root handle.
+type session struct {
+	c *core
+	q *Queries
+}
+
+// OpenDB connects to Postgres, applies pending migrations under an advisory
+// lock, and returns the driver handle. Pass either a DSN (the driver opens
+// and owns a pool of Options.MaxConns connections) or an empty DSN with
+// Options.Pool set (the driver shares the application's pool).
+func OpenDB(ctx context.Context, dsn string, opts Options) (*DB, error) {
+	switch {
+	case opts.Pool != nil && dsn != "":
+		return nil, errors.New("postgres: open: set either a DSN or Options.Pool, not both")
+	case opts.Pool == nil && dsn == "":
+		return nil, errors.New("postgres: open: a DSN or Options.Pool is required")
+	}
+	opts = opts.withDefaults()
+
+	pool, own := opts.Pool, false
+	if pool == nil {
+		cfg, err := pgxpool.ParseConfig(dsn)
+		if err != nil {
+			// pgx error text never includes the password.
+			return nil, fmt.Errorf("postgres: open: parse DSN: %w", err)
+		}
+		cfg.MaxConns = opts.MaxConns
+		if pool, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
+			return nil, fmt.Errorf("postgres: open: %w", err)
+		}
+		own = true
+	}
+	db := &DB{session: session{c: &core{pool: pool, ownPool: own, opts: opts}, q: New(pool)}}
+	if err := pool.Ping(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("postgres: open: ping: %w", err)
+	}
+	if err := applyMigrations(ctx, pool); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// Close closes the pool if OpenDB opened it. A shared Options.Pool is left
+// open for its owner.
+func (db *DB) Close() error {
+	if db.c.ownPool {
+		db.c.pool.Close()
+	}
+	return nil
+}
+
+// applyMigrations runs internal/migrate on one connection borrowed from
+// pool. It holds a session-level advisory lock for the whole run, creates the
+// postkeep schema if it is missing, and keeps the version table in that
+// schema. Every name is schema-qualified, so the connection's search_path is
+// never changed and nothing leaks back into a shared application pool.
+func applyMigrations(ctx context.Context, pool *pgxpool.Pool) (err error) {
+	migs, err := migrate.FromFS(migrationsFS, "migrations")
+	if err != nil {
+		return fmt.Errorf("postgres: load migrations: %w", err)
+	}
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer func() { err = errors.Join(err, closeErr("postgres: migrate: release", sqlDB.Close())) }()
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres: migrate: acquire connection: %w", err)
+	}
+	defer func() { err = errors.Join(err, closeErr("postgres: migrate: release", conn.Close())) }()
+
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
+		return fmt.Errorf("postgres: migrate: lock: %w", err)
+	}
+	defer func() {
+		// Use a fresh context so a cancelled ctx still releases the lock.
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, uerr := conn.ExecContext(uctx, "SELECT pg_advisory_unlock($1)", migrationLockKey); uerr != nil {
+			err = errors.Join(err, fmt.Errorf("postgres: migrate: unlock: %w", uerr))
+		}
+	}()
+
+	// CREATE SCHEMA needs CREATE on the database even with IF NOT EXISTS, so
+	// look first: a DBA may have created the schema for a less privileged role.
+	var exists bool
+	if err := conn.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1)", schemaName,
+	).Scan(&exists); err != nil {
+		return fmt.Errorf("postgres: migrate: look up schema: %w", err)
+	}
+	if !exists {
+		if _, err := conn.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+schemaName); err != nil {
+			return fmt.Errorf("postgres: migrate: create schema %s: %w", schemaName, err)
+		}
+	}
+	if err := migrate.Apply(ctx, conn, migs, migrate.WithDollarPlaceholders(), migrate.WithSchema(schemaName)); err != nil {
+		return fmt.Errorf("postgres: migrate: %w", err)
+	}
+	return nil
+}
+
+func closeErr(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+// now returns the driver clock in UTC, truncated to what timestamptz stores.
+func (s *session) now() time.Time { return toDBTime(s.c.opts.Now()) }
+
+func listLimit(n int) int32 {
+	switch {
+	case n <= 0:
+		return defaultListLimit
+	case n > maxListLimit:
+		return maxListLimit
+	}
+	return int32(n)
+}
