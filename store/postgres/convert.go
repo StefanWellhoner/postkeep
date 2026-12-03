@@ -128,3 +128,71 @@ func mapErr(op string, err error) error {
 	}
 	return fmt.Errorf("postgres: %s: %w", op, err)
 }
+
+func toJob(r PostkeepJob) store.Job {
+	j := store.Job{
+		ID:                  r.ID,
+		Queue:               r.Queue,
+		Kind:                r.Kind,
+		Args:                nilIfEmpty(r.Args),
+		State:               store.JobState(r.State),
+		Attempt:             int(r.Attempt),
+		MaxAttempts:         int(r.MaxAttempts),
+		OriginalMaxAttempts: int(r.OriginalMaxAttempts),
+		ScheduledAt:         r.ScheduledAt.UTC(),
+		LeaseOwner:          r.LeaseOwner,
+		LastError:           r.LastError,
+		CreatedAt:           r.CreatedAt.UTC(),
+		UpdatedAt:           r.UpdatedAt.UTC(),
+	}
+	if r.LeaseExpiresAt != nil {
+		t := r.LeaseExpiresAt.UTC()
+		j.LeaseExpiresAt = &t
+	}
+	if r.EventID.Valid {
+		id := r.EventID.Int64
+		j.EventID = &id
+	}
+	return j
+}
+
+func toJobs(rs []PostkeepJob) []store.Job {
+	out := make([]store.Job, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, toJob(r))
+	}
+	return out
+}
+
+func toAttempt(r PostkeepJobAttempt) store.Attempt {
+	a := store.Attempt{
+		ID:              r.ID,
+		JobID:           r.JobID,
+		Number:          int(r.Number),
+		StartedAt:       r.StartedAt.UTC(),
+		FinishedAt:      r.FinishedAt.UTC(),
+		Error:           r.Error,
+		Output:          nilIfEmpty(r.Output),
+		OutputTruncated: r.OutputTruncated,
+	}
+	// Missing HTTP metadata is NULL, never 0.
+	if r.HttpStatus.Valid && r.HttpStatus.Int32 != 0 {
+		v := int(r.HttpStatus.Int32)
+		a.HTTPStatus = &v
+	}
+	if r.OutputOriginalSize.Valid {
+		v := r.OutputOriginalSize.Int64
+		a.OutputOriginalSize = &v
+	}
+	return a
+}
+
+func toQueue(r PostkeepQueue) store.Queue {
+	return store.Queue{
+		ID:        r.ID,
+		Name:      r.Name,
+		Paused:    r.Paused,
+		CreatedAt: r.CreatedAt.UTC(),
+		UpdatedAt: r.UpdatedAt.UTC(),
+	}
+}

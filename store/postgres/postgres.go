@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -58,6 +59,11 @@ type Options struct {
 	// Now overrides the clock used for timestamps (tests). Nil means
 	// time.Now. Values are truncated to microseconds before they are stored.
 	Now func() time.Time
+	// DisableListen turns off the dedicated LISTEN connection. Wait then
+	// wakes only on Notify (and automatic wake-ups) from this process, and
+	// work from other processes is found by the caller's poll interval.
+	// Use it behind a transaction-mode pooler, which cannot hold LISTEN.
+	DisableListen bool
 }
 
 func (o Options) withDefaults() Options {
@@ -76,28 +82,44 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// DB is the Postgres driver handle. It currently implements
-// store.EventStore; the remaining store.Store contracts land in later PK-50
-// slices.
+// DB is the Postgres driver handle. It implements store.Store, plus
+// WithReadTx for consistent multi-query reads.
 type DB struct {
 	session
 }
 
-// Compile-time check for the contracts implemented so far.
-var _ store.EventStore = (*DB)(nil)
+// readTxer matches the optional WithReadTx capability that the library core
+// and postkeepd look for.
+type readTxer interface {
+	WithReadTx(ctx context.Context, fn func(store.Store) error) error
+}
+
+// Compile-time checks.
+var (
+	_ store.Store = (*DB)(nil)
+	_ store.Store = (*session)(nil)
+	_ readTxer    = (*DB)(nil)
+)
 
 // core is the state shared by a DB and every scope derived from it.
 type core struct {
 	pool    *pgxpool.Pool
 	ownPool bool
 	opts    Options
+	// notify wakes Wait callers in this process; listen feeds it from
+	// pg_notify sent by any process. listen is nil with DisableListen.
+	notify notifier
+	listen *listener
 }
 
-// session is the method set behind the store interfaces. q runs on the pool
-// for the root handle.
+// session is the method set behind the store interfaces. For the root handle
+// tx is nil and q runs on the pool; inside WithTx or WithReadTx, q runs on
+// tx and wake records that the commit should wake claim loops.
 type session struct {
-	c *core
-	q *Queries
+	c    *core
+	q    *Queries
+	tx   pgx.Tx
+	wake *bool
 }
 
 // OpenDB connects to Postgres, applies pending migrations under an advisory
@@ -126,7 +148,12 @@ func OpenDB(ctx context.Context, dsn string, opts Options) (*DB, error) {
 		}
 		own = true
 	}
-	db := &DB{session: session{c: &core{pool: pool, ownPool: own, opts: opts}, q: New(pool)}}
+	c := &core{pool: pool, ownPool: own, opts: opts}
+	c.notify.init()
+	if !opts.DisableListen {
+		c.listen = newListener(pool.Config().ConnConfig, &c.notify)
+	}
+	db := &DB{session: session{c: c, q: New(pool)}}
 	if err := pool.Ping(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("postgres: open: ping: %w", err)
@@ -138,9 +165,12 @@ func OpenDB(ctx context.Context, dsn string, opts Options) (*DB, error) {
 	return db, nil
 }
 
-// Close closes the pool if OpenDB opened it. A shared Options.Pool is left
-// open for its owner.
+// Close stops the LISTEN connection and closes the pool if OpenDB opened it.
+// A shared Options.Pool is left open for its owner.
 func (db *DB) Close() error {
+	if db.c.listen != nil {
+		db.c.listen.stop()
+	}
 	if db.c.ownPool {
 		db.c.pool.Close()
 	}
@@ -211,6 +241,15 @@ func closeErr(op string, err error) error {
 
 // now returns the driver clock in UTC, truncated to what timestamptz stores.
 func (s *session) now() time.Time { return toDBTime(s.c.opts.Now()) }
+
+// listBound applies defaultN when n is non-positive, then caps at
+// maxListLimit.
+func listBound(n, defaultN int) int32 {
+	if n <= 0 {
+		n = defaultN
+	}
+	return int32(min(n, maxListLimit))
+}
 
 func listLimit(n int) int32 {
 	switch {

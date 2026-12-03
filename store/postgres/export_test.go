@@ -2,8 +2,8 @@ package postgres
 
 import "github.com/jackc/pgx/v5/pgxpool"
 
-// Pool exposes the driver's pool so tests can seed rows (such as jobs) that
-// this slice's public API cannot create yet.
+// Pool exposes the driver's pool so tests can seed rows directly and run
+// statements on other connections.
 func (db *DB) Pool() *pgxpool.Pool { return db.c.pool }
 
 // SetPurgeBatchSize overrides the purge batch size and returns a restore func.
