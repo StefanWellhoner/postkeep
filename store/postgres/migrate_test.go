@@ -2,7 +2,9 @@ package postgres_test
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/postgres"
@@ -111,55 +114,93 @@ func TestMigrateConcurrent(t *testing.T) {
 	}
 }
 
-// TestOpenPrecreatedSchema covers the DBA path: the postkeep schema already
-// exists, owned by a role that has no CREATE privilege on the database.
-func TestOpenPrecreatedSchema(t *testing.T) {
-	dsn := emptyDB(t)
-	role := fmt.Sprintf("pk_owner_%d", pg.seq.Add(1))
-	ident := pgx.Identifier{role}.Sanitize()
-	adminExec(t, "CREATE ROLE "+ident+" LOGIN")
-	t.Cleanup(func() { adminExec(t, "DROP ROLE IF EXISTS "+ident) })
+// TestOpenLowPrivilegeRole covers the DBA path: a role without CREATE on
+// the database can run Postkeep when a DBA pre-created the postkeep schema
+// for it, and gets an actionable error when the schema is missing. The role
+// has a random password so the test also runs on servers (like CI) that do
+// not trust password-less TCP logins.
+func TestOpenLowPrivilegeRole(t *testing.T) {
+	tests := []struct {
+		name      string
+		precreate bool
+		wantErr   []string // substrings; nil means OpenDB must succeed
+	}{
+		{name: "schema pre-created", precreate: true},
+		{name: "schema missing", wantErr: []string{
+			"schema postkeep is missing", "ask a DBA", "AUTHORIZATION", "docs/adr/0006",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dsn := emptyDB(t)
+			role := fmt.Sprintf("pk_owner_%d", pg.seq.Add(1))
+			ident := pgx.Identifier{role}.Sanitize()
+			password := rand.Text()
+			adminExec(t, "CREATE ROLE "+ident+" LOGIN PASSWORD "+pgQuote(password))
+			t.Cleanup(func() { adminExec(t, "DROP ROLE IF EXISTS "+ident) })
 
-	setup, err := pgx.Connect(t.Context(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dbName := setup.Config().Database
-	for _, q := range []string{
-		"REVOKE CREATE ON DATABASE " + pgx.Identifier{dbName}.Sanitize() + " FROM PUBLIC",
-		"CREATE SCHEMA postkeep AUTHORIZATION " + ident,
-	} {
-		if _, err := setup.Exec(t.Context(), q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	_ = setup.Close(t.Context())
-	// Objects the role creates must go before the role can be dropped.
-	t.Cleanup(func() {
-		adminExec(t, "DROP DATABASE IF EXISTS "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)")
-	})
+			setup, err := pgx.Connect(t.Context(), dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dbName := setup.Config().Database
+			stmts := []string{"REVOKE CREATE ON DATABASE " + pgx.Identifier{dbName}.Sanitize() + " FROM PUBLIC"}
+			if tt.precreate {
+				stmts = append(stmts, "CREATE SCHEMA postkeep AUTHORIZATION "+ident)
+			}
+			for _, q := range stmts {
+				if _, err := setup.Exec(t.Context(), q); err != nil {
+					t.Fatalf("%s: %v", q, err)
+				}
+			}
+			_ = setup.Close(t.Context())
+			// Objects the role creates must go before the role can be dropped.
+			t.Cleanup(func() {
+				adminExec(t, "DROP DATABASE IF EXISTS "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)")
+			})
 
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.User = role
-	cfg.ConnConfig.Password = ""
-	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	// With the pool shared, OpenDB runs as the low-privilege role.
-	db, err := postgres.OpenDB(t.Context(), "", postgres.Options{Pool: pool})
-	if err != nil {
-		t.Skipf("cannot connect as a password-less role on this server (%v); DBA path not exercised", err)
-	}
-	defer func() { _ = db.Close() }()
-	if got := appliedVersions(t, pool); !slices.Equal(got, []int64{1}) {
-		t.Fatalf("applied = %v, want [1]", got)
+			cfg, err := pgxpool.ParseConfig(dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.ConnConfig.User = role
+			cfg.ConnConfig.Password = password
+			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			// With the pool shared, OpenDB runs as the low-privilege role.
+			db, err := postgres.OpenDB(t.Context(), "", postgres.Options{Pool: pool})
+			if tt.wantErr != nil {
+				if err == nil {
+					_ = db.Close()
+					t.Fatal("OpenDB succeeded without CREATE and without the schema")
+				}
+				var pgErr *pgconn.PgError
+				if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+					t.Fatalf("OpenDB error %v does not wrap SQLSTATE 42501", err)
+				}
+				for _, want := range tt.wantErr {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("OpenDB error %q lacks %q", err, want)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("OpenDB as schema owner: %v", err)
+			}
+			defer func() { _ = db.Close() }()
+			if got := appliedVersions(t, pool); !slices.Equal(got, []int64{1}) {
+				t.Fatalf("applied = %v, want [1]", got)
+			}
+		})
 	}
 }
+
+// pgQuote quotes s as a SQL string literal (CREATE ROLE takes no parameters).
+func pgQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 // TestSharedPoolLeftOpen checks that Close does not close an
 // application-owned pool and that nothing the driver did changed the

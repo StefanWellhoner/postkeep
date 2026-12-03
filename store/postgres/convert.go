@@ -16,6 +16,9 @@ import (
 const (
 	pgUniqueViolation     = "23505"
 	pgForeignKeyViolation = "23503"
+	// pgInsufficientPrivilege is raised when the role lacks a privilege,
+	// such as CREATE on the database for CREATE SCHEMA.
+	pgInsufficientPrivilege = "42501"
 )
 
 // toDBTime normalises t to what timestamptz stores: UTC, truncated (never

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -186,6 +187,12 @@ func applyMigrations(ctx context.Context, pool *pgxpool.Pool) (err error) {
 	}
 	if !exists {
 		if _, err := conn.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+schemaName); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == pgInsufficientPrivilege {
+				return fmt.Errorf("postgres: migrate: schema %s is missing and this role may not create it; "+
+					"ask a DBA to create it with this role as owner (CREATE SCHEMA %s AUTHORIZATION <role>), "+
+					"see docs/adr/0006-postgres-storage-driver.md: %w", schemaName, schemaName, err)
+			}
 			return fmt.Errorf("postgres: migrate: create schema %s: %w", schemaName, err)
 		}
 	}
