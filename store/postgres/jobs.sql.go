@@ -289,6 +289,17 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (PostkeepJob, error) {
 	return i, err
 }
 
+const getJobEventID = `-- name: GetJobEventID :one
+SELECT event_id FROM postkeep.jobs WHERE id = $1
+`
+
+func (q *Queries) GetJobEventID(ctx context.Context, id int64) (pgtype.Int8, error) {
+	row := q.db.QueryRow(ctx, getJobEventID, id)
+	var event_id pgtype.Int8
+	err := row.Scan(&event_id)
+	return event_id, err
+}
+
 const getJobForUpdate = `-- name: GetJobForUpdate :one
 SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, original_max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM postkeep.jobs WHERE id = $1 FOR UPDATE
 `
@@ -632,6 +643,20 @@ func (q *Queries) ListJobsByEvent(ctx context.Context, arg ListJobsByEventParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockEventKeyShare = `-- name: LockEventKeyShare :one
+SELECT id FROM postkeep.events WHERE id = $1 FOR KEY SHARE
+`
+
+// Taken before a job of this event becomes pending again. KEY SHARE
+// conflicts only with the purge's FOR UPDATE, not with other enqueues or
+// with claims (which lock jobs rows, not events rows).
+func (q *Queries) LockEventKeyShare(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, lockEventKeyShare, id)
+	var id_2 int64
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const lockExpiredLeases = `-- name: LockExpiredLeases :many

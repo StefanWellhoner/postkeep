@@ -16,6 +16,15 @@ SELECT * FROM postkeep.jobs WHERE id = $1;
 -- sees the new state and reports a conflict.
 SELECT * FROM postkeep.jobs WHERE id = $1 FOR UPDATE;
 
+-- name: GetJobEventID :one
+SELECT event_id FROM postkeep.jobs WHERE id = $1;
+
+-- name: LockEventKeyShare :one
+-- Taken before a job of this event becomes pending again. KEY SHARE
+-- conflicts only with the purge's FOR UPDATE, not with other enqueues or
+-- with claims (which lock jobs rows, not events rows).
+SELECT id FROM postkeep.events WHERE id = $1 FOR KEY SHARE;
+
 -- name: ClaimJobs :many
 -- One statement: lock up to row_limit due pending jobs of an unpaused queue,
 -- skipping rows another claimer holds, and move them to running under a new

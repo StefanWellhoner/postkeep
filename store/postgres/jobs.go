@@ -314,11 +314,27 @@ func (s *session) CancelJob(ctx context.Context, id int64) (store.Job, error) {
 // ManualRetryJob implements store.JobStore. Only failed jobs can be retried;
 // any other state yields ErrConflict. Max attempts become attempt +
 // original max attempts, and claim loops are woken.
+//
+// Before the job turns pending again, its event row is locked FOR KEY SHARE.
+// That conflicts with retention's FOR UPDATE on the event, so a purge either
+// skips the event or finishes deleting it first (the retry then reports
+// ErrNotFound). Locking the event before the job keeps the lock order the
+// same as the purge's (event, then its jobs by cascade), so the two cannot
+// deadlock.
 func (s *session) ManualRetryJob(ctx context.Context, id int64) (store.Job, error) {
 	now := s.now()
 	var out store.Job
 	err := s.write(ctx, func(q *Queries, wake *bool) error {
 		const op = "manual retry job"
+		eventID, err := q.GetJobEventID(ctx, id)
+		if err != nil {
+			return mapErr(fmt.Sprintf("%s %d", op, id), err)
+		}
+		if eventID.Valid {
+			if _, err := q.LockEventKeyShare(ctx, eventID.Int64); err != nil {
+				return mapErr(fmt.Sprintf("%s %d: lock event %d", op, id, eventID.Int64), err)
+			}
+		}
 		r, err := q.ManualRetryJob(ctx, ManualRetryJobParams{Now: now, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return notHeld(ctx, q, op, id)

@@ -46,18 +46,26 @@ SELECT DISTINCT endpoint FROM postkeep.events
 WHERE endpoint <> ''
 ORDER BY endpoint;
 
--- name: PurgeEventsBatch :execrows
--- One retention batch: the oldest events before cutoff that have no pending
--- or running job. SKIP LOCKED lets concurrent purgers (several processes)
--- take disjoint batches; jobs and attempts go by ON DELETE CASCADE.
-DELETE FROM postkeep.events
-WHERE id IN (
-    SELECT e.id FROM postkeep.events AS e
-    WHERE e.created_at < sqlc.arg(cutoff)::timestamptz
-      AND NOT EXISTS (
-          SELECT 1 FROM postkeep.jobs AS j
-          WHERE j.event_id = e.id AND j.state IN ('pending', 'running'))
-    ORDER BY e.created_at, e.id
-    LIMIT sqlc.arg(batch_size)
-    FOR UPDATE SKIP LOCKED
-);
+-- name: LockPurgeCandidates :many
+-- First half of one retention batch: lock the oldest events before cutoff
+-- that look free of pending or running jobs. SKIP LOCKED lets concurrent
+-- purgers take disjoint batches, and skips events a manual retry holds with
+-- FOR KEY SHARE.
+SELECT e.id FROM postkeep.events AS e
+WHERE e.created_at < sqlc.arg(cutoff)::timestamptz
+  AND NOT EXISTS (
+      SELECT 1 FROM postkeep.jobs AS j
+      WHERE j.event_id = e.id AND j.state IN ('pending', 'running'))
+ORDER BY e.created_at, e.id
+LIMIT sqlc.arg(batch_size)
+FOR UPDATE OF e SKIP LOCKED;
+
+-- name: DeleteLockedEvents :execrows
+-- Second half: a new statement, so under READ COMMITTED it takes a fresh
+-- snapshot and re-checks for pending or running jobs that committed after
+-- the candidates were chosen. Jobs and attempts go by ON DELETE CASCADE.
+DELETE FROM postkeep.events AS e
+WHERE e.id = ANY(sqlc.arg(ids)::bigint[])
+  AND NOT EXISTS (
+      SELECT 1 FROM postkeep.jobs AS j
+      WHERE j.event_id = e.id AND j.state IN ('pending', 'running'));

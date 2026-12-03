@@ -19,3 +19,11 @@ func SetAfterPurgeBatch(fn func(int64)) (restore func()) {
 	afterPurgeBatch = fn
 	return func() { afterPurgeBatch = prev }
 }
+
+// SetAfterPurgeLock installs a hook that runs between a purge batch's lock
+// and delete statements, and returns a restore func.
+func SetAfterPurgeLock(fn func(ids []int64)) (restore func()) {
+	prev := afterPurgeLock
+	afterPurgeLock = fn
+	return func() { afterPurgeLock = prev }
+}

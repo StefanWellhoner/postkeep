@@ -20,6 +20,10 @@ var purgeBatchSize = DefaultPurgeBatchSize
 // use it to check that a purge ran in more than one batch.
 var afterPurgeBatch func(int64)
 
+// afterPurgeLock, if set, runs between a batch's lock and delete statements
+// with the locked event ids. Tests use it to change jobs in that window.
+var afterPurgeLock func([]int64)
+
 // InsertEvent implements store.EventStore.
 func (s *session) InsertEvent(ctx context.Context, e store.NewEvent) (store.Event, error) {
 	if limit := s.c.opts.MaxBodyBytes; limit > 0 && int64(len(e.Body)) > limit {
@@ -133,29 +137,53 @@ func (s *session) ListEventEndpoints(ctx context.Context) ([]string, error) {
 // DELETE CASCADE). Events that still have a pending or running job are kept,
 // so retention never deletes live work.
 //
-// Deletion runs in batches of DefaultPurgeBatchSize, one statement (and so
-// one transaction) each, oldest first. Rows another purger has locked are
-// skipped, so concurrent purgers share the work.
+// Deletion runs in batches of DefaultPurgeBatchSize, oldest first, each in
+// its own transaction of two statements. The first locks candidate events
+// FOR UPDATE SKIP LOCKED, so concurrent purgers share the work and events a
+// manual retry holds FOR KEY SHARE are skipped. The second deletes them,
+// re-checking for pending or running jobs: under READ COMMITTED it runs on a
+// fresh snapshot, so a job that became pending after the candidates were
+// chosen keeps its event.
 func (s *session) PurgeOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	limit := int32(purgeBatchSize)
 	if limit <= 0 {
 		limit = DefaultPurgeBatchSize
 	}
-	p := PurgeEventsBatchParams{Cutoff: boundTime(cutoff), BatchSize: limit}
+	p := LockPurgeCandidatesParams{Cutoff: boundTime(cutoff), BatchSize: limit}
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		n, err := s.q.PurgeEventsBatch(ctx, p)
+		var candidates int
+		var deleted int64
+		err := s.write(ctx, func(q *Queries, _ *bool) error {
+			ids, err := q.LockPurgeCandidates(ctx, p)
+			if err != nil {
+				return mapErr("purge events: lock", err)
+			}
+			candidates = len(ids)
+			if candidates == 0 {
+				return nil
+			}
+			if hook := afterPurgeLock; hook != nil {
+				hook(ids)
+			}
+			if deleted, err = q.DeleteLockedEvents(ctx, ids); err != nil {
+				return mapErr("purge events: delete", err)
+			}
+			return nil
+		})
 		if err != nil {
-			return total, mapErr("purge events", err)
+			return total, err
 		}
-		total += n
+		total += deleted
 		if hook := afterPurgeBatch; hook != nil {
-			hook(n)
+			hook(deleted)
 		}
-		if n < int64(limit) {
+		// Stop on a short batch of candidates, not of deletions: events kept
+		// by the re-check are excluded by the next batch's first statement.
+		if candidates < int(limit) {
 			return total, nil
 		}
 	}
