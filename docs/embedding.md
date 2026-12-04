@@ -35,3 +35,17 @@ src, err := webhook.New(webhook.Config{
 err = client.RegisterSource(src)
 ```
 
+## Dead letter queue
+
+A job lands in the dead letter queue when it will not run again on its own: it ran out of attempts, its handler returned a `postkeep.Permanent` error, or its lease expired on the last attempt. Dead letter jobs keep their stored state `failed`, their attempt history and their event link, on SQLite and Postgres alike.
+
+`Client.ListDeadLetters(ctx, store.DeadLetterOpts{Queue, Kind, Before, Limit})` lists them newest first with the same keyset cursor as `ListJobs`. `Client.RequeueDeadLetters(ctx, ids)` moves a selection (1 to `store.MaxRequeueDeadLetters` ids) back to pending in one transaction, claimable at once and with a fresh attempt budget, as `Client.Retry` gives one job. Ids that are not in the dead letter queue (including ones a previous call already requeued) come back in `NotDead`, unknown ids in `NotFound`, so a repeated call changes nothing. Any other error rolls the whole selection back.
+
+```go
+dead, err := client.ListDeadLetters(ctx, store.DeadLetterOpts{Queue: "mail", Limit: 50})
+// handle err; pick ids
+res, err := client.RequeueDeadLetters(ctx, ids)
+// res.Requeued, res.NotDead, res.NotFound
+```
+
+Code that drives a `store.Store` without a Client can call `store.ListDeadLetters` and `store.RequeueDeadLetters` directly; they work on any driver, including inside `WithTx`.

@@ -119,6 +119,8 @@ The same `/api` tree (also behind Basic auth) serves list and queue-control endp
 - `POST /api/queues/{name}/pause` and `POST /api/queues/{name}/resume` — pause stops new claims from that queue; jobs already running finish. An unknown queue returns `404 {"error":"queue not found"}`.
 - `POST /api/jobs/{id}/retry` — re-queues a failed job for immediate pickup with a fresh attempt budget. Attempt history is kept; `max_attempts` is set to `attempt + original_max_attempts` so each retry grants exactly the enqueue-time budget and attempt numbers never repeat. Ineligible states return `409 {"error":"job cannot be retried"}`; an unknown id returns `404 {"error":"job not found"}`.
 - `POST /api/jobs/{id}/cancel` — cancels a pending or running job. A failed, completed, or already cancelled job returns `409 {"error":"job cannot be cancelled"}`; an unknown id returns `404 {"error":"job not found"}`.
+- `GET /api/dead-letters` — the dead letter queue: jobs that ran out of attempts, failed permanently, or lost their lease on the last attempt. Newest first, with the same item shape and `limit` / `before` paging as `GET /api/jobs`. Filter with `queue` and `kind`.
+- `POST /api/dead-letters/requeue` — re-queues a selection of dead letter jobs in one transaction, each with a fresh attempt budget as `retry` gives. Send `Content-Type: application/json` and `{"ids":[1,2,3]}` (1 to 1000 ids, body up to 64 KiB). The response is `200 {"requeued":[...jobs],"not_dead":[ids],"not_found":[ids]}`: ids that are no longer dead letters (for example, already requeued) or unknown are reported, not errors, so repeating a request is safe. An empty, oversized or malformed body returns `400`, another content type `415`.
 
 State-changing `/api` requests (POST, PUT, PATCH, DELETE) also require a non-empty `X-Postkeep-Request` header (the UI sends `1`). Browser requests must send `Sec-Fetch-Site: same-origin` or `none`; `cross-site` and `same-site` are rejected with `403 {"error":"forbidden"}`. Non-browser clients such as curl may omit `Sec-Fetch-Site`. GET, HEAD and OPTIONS are unchanged, and `/in/{name}` is not under `/api`.
 
@@ -138,6 +140,8 @@ curl -s -u "admin:${PASSWORD}" localhost:8080/api/counts
 curl -s -u "admin:${PASSWORD}" 'localhost:8080/api/jobs?display_state=available&limit=20'
 curl -s -u "admin:${PASSWORD}" -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/queues/default/pause
 curl -s -u "admin:${PASSWORD}" -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/jobs/42/retry
+curl -s -u "admin:${PASSWORD}" -H "X-Postkeep-Request: 1" -H "Content-Type: application/json" \
+  -d '{"ids":[42,43]}' localhost:8080/api/dead-letters/requeue
 curl -s -u "admin:${PASSWORD}" -H "X-Postkeep-Request: 1" -X POST localhost:8080/api/jobs/42/cancel
 ```
 
