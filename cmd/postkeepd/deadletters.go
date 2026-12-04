@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
+	"time"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
@@ -32,14 +30,36 @@ type requeueRequestJSON struct {
 	IDs []int64 `json:"ids"`
 }
 
+type requeueSkipJSON struct {
+	ID     int64                   `json:"id"`
+	Reason store.RequeueSkipReason `json:"reason"`
+}
+
 type requeueResponseJSON struct {
 	Requeued []jobListItemJSON `json:"requeued"`
-	NotDead  []int64           `json:"not_dead"`
-	NotFound []int64           `json:"not_found"`
+	Skipped  []requeueSkipJSON `json:"skipped"`
+}
+
+type deadLetterListJSON struct {
+	Jobs []deadLetterItemJSON `json:"jobs"`
+}
+
+type deadLetterItemJSON struct {
+	jobListItemJSON
+	FailureReason store.DeadLetterReason `json:"failure_reason"`
+}
+
+func encodeDeadLetterItem(d store.DeadLetter, now time.Time) deadLetterItemJSON {
+	return deadLetterItemJSON{
+		jobListItemJSON: encodeJobListItem(d.Job, now),
+		FailureReason:   d.Reason,
+	}
 }
 
 // serveDeadLetters lists the dead letter queue newest first: the same item
-// shape and before/limit paging as GET /api/jobs, filtered by queue and kind.
+// shape and before/limit paging as GET /api/jobs, plus failure_reason, and
+// filtered by queue and kind. The id set matches GET /api/jobs?state=failed
+// with the same filters.
 func (h apiHandler) serveDeadLetters(w http.ResponseWriter, r *http.Request) {
 	const op = "list dead letters failed"
 	if h.store == nil {
@@ -61,7 +81,7 @@ func (h apiHandler) serveDeadLetters(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var jobs []store.Job
+	var jobs []store.DeadLetter
 	err = h.withReadTx(r.Context(), func(s apiStore) error {
 		if beforeID != 0 {
 			j, err := s.GetJob(r.Context(), beforeID)
@@ -84,16 +104,17 @@ func (h apiHandler) serveDeadLetters(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.clock()
-	out := make([]jobListItemJSON, 0, len(jobs))
+	out := make([]deadLetterItemJSON, 0, len(jobs))
 	for _, j := range jobs {
-		out = append(out, encodeJobListItem(j, now))
+		out = append(out, encodeDeadLetterItem(j, now))
 	}
-	writeJSON(w, http.StatusOK, jobsListJSON{Jobs: out})
+	writeJSON(w, http.StatusOK, deadLetterListJSON{Jobs: out})
 }
 
 // serveRequeueDeadLetters moves a selection of dead letter jobs back to
 // pending. Body: {"ids":[...]} as application/json. Ids that are not dead
-// letters or unknown are reported, so a retried request is harmless.
+// letters or unknown are reported in skipped, so a retried request is
+// harmless. A well-formed partial requeue always returns 200.
 func (h apiHandler) serveRequeueDeadLetters(w http.ResponseWriter, r *http.Request) {
 	const op = "requeue dead letters failed"
 	if r.Method != http.MethodPost {
@@ -107,16 +128,16 @@ func (h apiHandler) serveRequeueDeadLetters(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusInternalServerError, op)
 		return
 	}
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		writeJSONError(w, http.StatusUnsupportedMediaType, "content type must be application/json")
-		return
-	}
-	ids, status, msg := decodeRequeueIDs(w, r)
-	if status != 0 {
+	var req requeueRequestJSON
+	if status, msg := decodeJSONBody(w, r, &req, maxRequeueBody); status != 0 {
 		writeJSONError(w, status, msg)
 		return
 	}
-	res, err := dl.RequeueDeadLetters(r.Context(), ids)
+	if len(req.IDs) == 0 || len(req.IDs) > store.MaxRequeueDeadLetters {
+		writeJSONError(w, http.StatusBadRequest, "invalid ids")
+		return
+	}
+	res, err := dl.RequeueDeadLetters(r.Context(), req.IDs)
 	if err != nil {
 		if errors.Is(err, store.ErrInvalidRequeue) {
 			writeJSONError(w, http.StatusBadRequest, "invalid ids")
@@ -129,40 +150,13 @@ func (h apiHandler) serveRequeueDeadLetters(w http.ResponseWriter, r *http.Reque
 	now := h.clock()
 	out := requeueResponseJSON{
 		Requeued: make([]jobListItemJSON, 0, len(res.Requeued)),
-		NotDead:  nonNil(res.NotDead),
-		NotFound: nonNil(res.NotFound),
+		Skipped:  make([]requeueSkipJSON, 0, len(res.Skipped)),
 	}
 	for _, j := range res.Requeued {
 		out.Requeued = append(out.Requeued, encodeJobListItem(j, now))
 	}
+	for _, sk := range res.Skipped {
+		out.Skipped = append(out.Skipped, requeueSkipJSON{ID: sk.ID, Reason: sk.Reason})
+	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// decodeRequeueIDs reads exactly one bounded JSON object with an ids list.
-// A non-zero status means the request is rejected with msg.
-func decodeRequeueIDs(w http.ResponseWriter, r *http.Request) ([]int64, int, string) {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequeueBody))
-	dec.DisallowUnknownFields()
-	var req requeueRequestJSON
-	if err := dec.Decode(&req); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			return nil, http.StatusRequestEntityTooLarge, "request body too large"
-		}
-		return nil, http.StatusBadRequest, "invalid request body"
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, http.StatusBadRequest, "invalid request body"
-	}
-	if len(req.IDs) == 0 || len(req.IDs) > store.MaxRequeueDeadLetters {
-		return nil, http.StatusBadRequest, "invalid ids"
-	}
-	return req.IDs, 0, ""
-}
-
-func nonNil(ids []int64) []int64 {
-	if ids == nil {
-		return []int64{}
-	}
-	return ids
 }

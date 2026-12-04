@@ -99,6 +99,60 @@ func TestAPIDeadLetterList(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("items expose last_error and failure_reason", func(t *testing.T) {
+		rr := doAPI(h, http.MethodGet, "/api/dead-letters")
+		var got deadLetterListJSON
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Jobs) != 3 {
+			t.Fatalf("len = %d, want 3", len(got.Jobs))
+		}
+		for _, j := range got.Jobs {
+			if j.LastError != "boom" || j.FailureReason != store.DeadLetterReasonExhausted {
+				t.Fatalf("item %+v, want last_error boom and reason exhausted", j)
+			}
+		}
+	})
+}
+
+func TestAPIDeadLettersMatchFailedJobs(t *testing.T) {
+	s := openTestDB(t)
+	h := apiMux(s, nil, zerolog.Nop(), apiExtras{})
+	a := deadLetter(t, s, "mail")
+	b := deadLetter(t, s, "hooks")
+	if _, err := s.EnqueueJob(context.Background(), store.NewJob{Queue: "mail", Kind: "send", MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := s.EnqueueJob(context.Background(), store.NewJob{Queue: "mail", Kind: "send", MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CancelJob(context.Background(), cancelled.ID); err != nil {
+		t.Fatal(err)
+	}
+	_ = a
+	_ = b
+	tests := []struct {
+		name string
+		dlq  string
+		jobs string
+	}{
+		{"all", "/api/dead-letters", "/api/jobs?state=failed"},
+		{"queue", "/api/dead-letters?queue=mail", "/api/jobs?state=failed&queue=mail"},
+		{"kind miss", "/api/dead-letters?kind=other", "/api/jobs?state=failed&kind=other"},
+		{"limit", "/api/dead-letters?limit=1", "/api/jobs?state=failed&limit=1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := listIDs(t, doAPI(h, http.MethodGet, tt.dlq))
+			want := listIDs(t, doAPI(h, http.MethodGet, tt.jobs))
+			if !slices.Equal(got, want) {
+				t.Fatalf("dead-letters %v, jobs?state=failed %v", got, want)
+			}
+		})
+	}
 }
 
 func TestAPIDeadLetterRequeue(t *testing.T) {
@@ -120,16 +174,23 @@ func TestAPIDeadLetterRequeue(t *testing.T) {
 		if len(got.Requeued) != 2 || got.Requeued[0].ID != a.ID || got.Requeued[1].ID != b.ID || got.Requeued[0].State != store.JobStatePending {
 			t.Fatalf("requeued = %+v, want [%d %d] pending", got.Requeued, a.ID, b.ID)
 		}
-		if !slices.Equal(got.NotFound, []int64{424242}) || len(got.NotDead) != 0 {
-			t.Fatalf("not_found = %v, not_dead = %v", got.NotFound, got.NotDead)
+		if len(got.Skipped) != 1 || got.Skipped[0] != (requeueSkipJSON{ID: 424242, Reason: store.RequeueSkipNotFound}) {
+			t.Fatalf("skipped = %+v, want [{424242 not_found}]", got.Skipped)
 		}
 		if ids := listIDs(t, doAPI(h, http.MethodGet, "/api/dead-letters")); len(ids) != 0 {
 			t.Fatalf("dead letters after requeue = %v, want none", ids)
 		}
 
 		rr = doAPIBody(h, http.MethodPost, "/api/dead-letters/requeue", "application/json", `{"ids":[`+itoa(a.ID)+`]}`, true)
-		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"requeued":[]`) || !strings.Contains(rr.Body.String(), `"not_dead":[`+itoa(a.ID)+`]`) {
-			t.Fatalf("repeat: %d %s, want 200 with nothing requeued", rr.Code, rr.Body.Bytes())
+		if rr.Code != http.StatusOK {
+			t.Fatalf("repeat: %d %s, want 200", rr.Code, rr.Body.Bytes())
+		}
+		var again requeueResponseJSON
+		if err := json.Unmarshal(rr.Body.Bytes(), &again); err != nil {
+			t.Fatal(err)
+		}
+		if len(again.Requeued) != 0 || len(again.Skipped) != 1 || again.Skipped[0] != (requeueSkipJSON{ID: a.ID, Reason: store.RequeueSkipNotDead}) {
+			t.Fatalf("repeat = %+v, want 200 with %d skipped as no_longer_failed", again, a.ID)
 		}
 	})
 
