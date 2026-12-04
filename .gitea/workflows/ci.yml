@@ -37,9 +37,9 @@ jobs:
     name: Go checks
     runs-on: ubuntu-latest
     # PK-50 / ADR-0006 D6: store/postgres tests run against these throwaway
-    # services (Postgres 19 and 16) in the same required job. Steps reach it as postgres:5432
-    # (Percy's spike, run 547: service DNS works, localhost does not). The
-    # credentials are disposable CI-only values, not secrets. Data sits on
+    # services (Postgres 19 and 16) in the same required job. Steps reach them
+    # as postgres:5432 and postgres16:5432 (Percy's spike, run 547: service
+    # DNS works, localhost does not). The credentials are disposable CI-only values, not secrets. Data sits on
     # tmpfs and durability is off because nothing here needs to survive.
     services:
       postgres:

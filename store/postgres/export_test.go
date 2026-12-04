@@ -27,3 +27,19 @@ func SetAfterPurgeLock(fn func(ids []int64)) (restore func()) {
 	afterPurgeLock = fn
 	return func() { afterPurgeLock = prev }
 }
+
+// SetAfterListen installs a hook that runs each time a LISTEN connection is
+// ready, and returns a restore func.
+func SetAfterListen(fn func()) (restore func()) {
+	prev := afterListen
+	afterListen = fn
+	return func() { afterListen = prev }
+}
+
+// SetRescueBatchSize overrides the RescueExpired batch size and returns a
+// restore func.
+func SetRescueBatchSize(n int) (restore func()) {
+	prev := rescueBatchSize
+	rescueBatchSize = n
+	return func() { rescueBatchSize = prev }
+}

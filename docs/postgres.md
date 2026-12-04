@@ -1,0 +1,108 @@
+# Using Postgres from the library
+
+Postkeep's library can store events, jobs and queues in Postgres 16 or newer instead of SQLite ([ADR-0006](adr/0006-postgres-storage-driver.md), PK-50). Use it when several processes share one queue, or when you want to enqueue jobs inside your application's own transactions.
+
+`postkeepd`, the standalone server, stays SQLite-only in v0.2. Running it on Postgres is tracked in PK-101.
+
+## Open a store
+
+```go
+import (
+	"context"
+
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
+)
+
+func run(ctx context.Context) error {
+	db, err := postkeep.NewPostgres(ctx, "postgres://app:secret@db:5432/app?sslmode=require")
+	if err != nil {
+		return err
+	}
+	defer db.Close() // after client.Stop
+
+	client, err := postkeep.New(db, postkeep.Options{})
+	if err != nil {
+		return err
+	}
+	// Register workers, then client.Start(ctx) as with SQLite.
+	_ = client
+	return nil
+}
+```
+
+`NewPostgres` applies pending migrations on every start, under an advisory lock, so several processes can start at once. All tables, including the migration table `postkeep.schema_migrations`, live in a schema named `postkeep`. Every query is schema-qualified, so your connections' `search_path` doesn't matter and is never changed.
+
+Options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `WithPostgresPool(pool)` | none | Share your `*pgxpool.Pool`. Pass an empty DSN. `Close` leaves the pool open. |
+| `WithPostgresMaxConns(n)` | 4 | Size of the pool `NewPostgres` opens from the DSN. Ignored with `WithPostgresPool`. |
+| `WithPostgresListen(on)` | `true` | Turn the LISTEN connection on or off (see [Poolers](#poolers-and-listen)). |
+
+Postkeep uses one connection more than its pool: a dedicated LISTEN connection, opened on the first `Wait` and never taken from the pool. With its own pool that is 4 + 1 connections. Errors on that connection are logged as warnings through the global zerolog logger (`github.com/rs/zerolog/log`), and the driver reconnects with backoff.
+
+## Transactional enqueue
+
+`Client.EnqueueTx` enqueues inside your transaction. The job and its wake-up become visible only if you commit. A rollback leaves no job and wakes no worker.
+
+```go
+tx, err := pool.Begin(ctx) // your *pgxpool.Pool or *pgx.Conn
+if err != nil {
+	return err
+}
+defer tx.Rollback(ctx) // no-op after Commit
+
+if _, err := tx.Exec(ctx, `INSERT INTO orders (id, total) VALUES ($1, $2)`, id, total); err != nil {
+	return err
+}
+if _, err := client.EnqueueTx(ctx, tx, "order.created", OrderArgs{ID: id}, postkeep.EnqueueOpts{}); err != nil {
+	return err
+}
+return tx.Commit(ctx)
+```
+
+* `EnqueueTx` takes any `pgx.Tx`. It never commits or rolls back. Your code owns the transaction.
+* It uses the same JSON encoding, default queue and queue registration as `Enqueue`.
+* On a Client whose store is not Postgres, it returns `postkeep.ErrTxUnsupported`.
+* Workers in other processes wake on commit through LISTEN. With `WithPostgresListen(false)` they find the job on their next poll.
+* If you wire `store/postgres` yourself, `(*postgres.DB).BindTx(tx)` returns a `store.Store` scoped to your transaction, with the same rules. Once the transaction has ended, it returns the pgx error, wrapped.
+
+## Poolers and LISTEN
+
+Wake-ups use `pg_notify` inside the transaction, received on one LISTEN connection per process. PgBouncer and other poolers in **transaction mode** can't hold LISTEN. Behind one, use `WithPostgresListen(false)`. Wake-ups then stay within the process, and the Client's `PollInterval` (1 s by default) finds work from other processes. Session-mode pooling and direct connections support LISTEN.
+
+The Client always bounds its waits with `PollInterval`. If you call `Store.Wait` yourself, always give it a deadline: notifications can be missed while the LISTEN connection is reconnecting, and jobs scheduled for later send none.
+
+## Clocks
+
+Leases, schedules and timestamps come from each process's Go clock, not from the database's `now()`. With workers on several hosts, keep their clocks in sync (NTP), with skew well under the job lease (`Options.Lease`, 5 minutes by default). Otherwise a host whose clock runs ahead can rescue another host's live job as expired.
+
+## Without CREATE on the database: DBA recipe
+
+The first start creates the `postkeep` schema, which needs `CREATE` on the database. If your application's role doesn't have it, `NewPostgres` fails with an error saying to ask a DBA. A DBA can create the schema once, owned by that role:
+
+```sql
+-- as a superuser or the database owner
+CREATE SCHEMA postkeep AUTHORIZATION app_role;
+```
+
+After that, `app_role` needs no database-level `CREATE`. It owns everything inside `postkeep`, and migrations run as before.
+
+## A Postgres on a Raspberry Pi
+
+For a Postgres that only Postkeep uses on a Pi-class host (4 GB RAM), a starting profile is:
+
+```ini
+shared_buffers = 128MB
+work_mem = 4MB
+maintenance_work_mem = 64MB
+max_connections = 20
+# autovacuum: leave on (the default)
+```
+
+Expect about 200–350 MB RSS under light load. Each Postkeep process adds about 5 connections (pool of 4 plus LISTEN), at roughly 5–10 MB per backend. Bodies are capped at 1 MiB and listing queries never read them, so large payloads stay in TOAST storage.
+
+## Tests
+
+To run the Postgres tests, see [Development: Postgres driver tests](development.md#postgres-driver-tests).

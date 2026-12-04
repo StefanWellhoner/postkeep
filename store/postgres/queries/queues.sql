@@ -32,12 +32,20 @@ RETURNING *;
 SELECT count(*) AS total, count(*) FILTER (WHERE paused) AS paused FROM postkeep.queues;
 
 -- name: ListQueueStats :many
+-- The page of queues is chosen first, and jobs are aggregated only for the
+-- queues on that page.
+WITH page AS (
+    SELECT * FROM postkeep.queues
+    WHERE sqlc.narg(cursor_name)::text IS NULL OR name > sqlc.narg(cursor_name)::text
+    ORDER BY name
+    LIMIT sqlc.arg(row_limit)
+)
 SELECT
-    q.id, q.name, q.paused, q.created_at, q.updated_at,
+    p.id, p.name, p.paused, p.created_at, p.updated_at,
     coalesce(j.depth, 0)::bigint   AS depth,
     coalesce(j.running, 0)::bigint AS running,
     coalesce(j.failed, 0)::bigint  AS failed
-FROM postkeep.queues AS q
+FROM page AS p
 LEFT JOIN (
     SELECT queue,
            count(*) FILTER (WHERE state = 'pending') AS depth,
@@ -45,8 +53,7 @@ LEFT JOIN (
            count(*) FILTER (WHERE state = 'failed')  AS failed
     FROM postkeep.jobs
     WHERE state IN ('pending', 'running', 'failed')
+      AND queue IN (SELECT name FROM page)
     GROUP BY queue
-) AS j ON j.queue = q.name
-WHERE sqlc.narg(cursor_name)::text IS NULL OR q.name > sqlc.narg(cursor_name)::text
-ORDER BY q.name
-LIMIT sqlc.arg(row_limit);
+) AS j ON j.queue = p.name
+ORDER BY p.name;

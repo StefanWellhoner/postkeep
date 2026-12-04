@@ -72,10 +72,28 @@ func WithDollarPlaceholders() Option { return func(c *config) { c.dollar = true 
 
 var identRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// Session is a driver-neutral connection for ApplySession, for drivers that
+// do not go through database/sql. store/postgres uses it with pgx directly:
+// linking pgx's database/sql adapter would put the whole Postgres driver into
+// every program that imports the root package, postkeepd included.
+type Session interface {
+	// Exec runs a statement. Without args it may hold several statements.
+	Exec(ctx context.Context, query string, args ...any) error
+	// Int64s runs a query whose rows are one integer column.
+	Int64s(ctx context.Context, query string, args ...any) ([]int64, error)
+	// InTx runs fn in one transaction, committing if fn returns nil.
+	InTx(ctx context.Context, fn func(Session) error) error
+}
+
 // Apply creates the version table if needed and applies every migration whose
 // Version is not yet recorded, in ascending Version order. It returns
 // ErrUnknownVersion (wrapped) when the database is ahead of migrations.
 func Apply(ctx context.Context, db DB, migrations []Migration, opts ...Option) error {
+	return ApplySession(ctx, sqlSession{db}, migrations, opts...)
+}
+
+// ApplySession is Apply over a Session.
+func ApplySession(ctx context.Context, s Session, migrations []Migration, opts ...Option) error {
 	cfg, err := newConfig(opts)
 	if err != nil {
 		return err
@@ -90,11 +108,11 @@ func Apply(ctx context.Context, db DB, migrations []Migration, opts ...Option) e
 	name       TEXT   NOT NULL,
 	applied_at BIGINT NOT NULL
 )`
-	if _, err := db.ExecContext(ctx, create); err != nil {
+	if err := s.Exec(ctx, create); err != nil {
 		return fmt.Errorf("migrate: create %s: %w", cfg.qualified(), err)
 	}
 
-	applied, err := Applied(ctx, db, opts...)
+	applied, err := appliedVersions(ctx, s, cfg)
 	if err != nil {
 		return err
 	}
@@ -109,7 +127,7 @@ func Apply(ctx context.Context, db DB, migrations []Migration, opts ...Option) e
 		if _, ok := slices.BinarySearch(applied, m.Version); ok {
 			continue
 		}
-		if err := applyOne(ctx, db, cfg, m); err != nil {
+		if err := applyOne(ctx, s, cfg, m); err != nil {
 			return err
 		}
 	}
@@ -123,20 +141,12 @@ func Applied(ctx context.Context, db DB, opts ...Option) ([]int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, "SELECT version FROM "+cfg.qualified()+" ORDER BY version")
+	return appliedVersions(ctx, sqlSession{db}, cfg)
+}
+
+func appliedVersions(ctx context.Context, s Session, cfg config) ([]int64, error) {
+	out, err := s.Int64s(ctx, "SELECT version FROM "+cfg.qualified()+" ORDER BY version")
 	if err != nil {
-		return nil, fmt.Errorf("migrate: read versions: %w", err)
-	}
-	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var v int64
-		if err := rows.Scan(&v); err != nil {
-			return nil, fmt.Errorf("migrate: scan version: %w", err)
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("migrate: read versions: %w", err)
 	}
 	return out, nil
@@ -164,40 +174,107 @@ func (c config) qualified() string {
 	return c.schema + "." + c.table
 }
 
-func applyOne(ctx context.Context, db DB, cfg config, m Migration) (err error) {
-	tx, err := db.BeginTx(ctx, nil)
+func applyOne(ctx context.Context, s Session, cfg config, m Migration) error {
+	return s.InTx(ctx, func(tx Session) error {
+		// Re-check under the transaction so concurrent starters do not
+		// double-apply (SQLite drivers begin write transactions IMMEDIATE,
+		// serializing this; Postgres callers hold an advisory lock).
+		q := "SELECT COUNT(*) FROM " + cfg.qualified() + " WHERE version = " + ph(cfg, 1)
+		n, err := tx.Int64s(ctx, q, m.Version)
+		if err != nil || len(n) != 1 {
+			return fmt.Errorf("migrate: check %d_%s: %w", m.Version, m.Name, errors.Join(err, errOneRow(len(n))))
+		}
+		if n[0] > 0 {
+			return nil
+		}
+		if err := tx.Exec(ctx, m.SQL); err != nil {
+			return fmt.Errorf("migrate: apply %d_%s: %w", m.Version, m.Name, err)
+		}
+		ins := "INSERT INTO " + cfg.qualified() + " (version, name, applied_at) VALUES (" +
+			ph(cfg, 1) + ", " + ph(cfg, 2) + ", " + ph(cfg, 3) + ")"
+		if err := tx.Exec(ctx, ins, m.Version, m.Name, cfg.now().UTC().UnixNano()); err != nil {
+			return fmt.Errorf("migrate: record %d_%s: %w", m.Version, m.Name, err)
+		}
+		return nil
+	})
+}
+
+func errOneRow(n int) error {
+	if n == 1 {
+		return nil
+	}
+	return fmt.Errorf("got %d rows, want 1", n)
+}
+
+// sqlSession adapts database/sql to Session.
+type sqlSession struct{ db DB }
+
+func (s sqlSession) Exec(ctx context.Context, query string, args ...any) error {
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (s sqlSession) Int64s(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("migrate: begin %d_%s: %w", m.Version, m.Name, err)
+		return nil, err
+	}
+	return scanInt64s(rows)
+}
+
+func (s sqlSession) InTx(ctx context.Context, fn func(Session) error) (err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("migrate: begin: %w", err)
 	}
 	defer func() {
 		if err != nil {
 			_ = tx.Rollback()
 		}
 	}()
-
-	// Re-check under the transaction so concurrent starters do not double-apply
-	// (SQLite drivers begin write transactions IMMEDIATE, serializing this).
-	var n int
-	q := "SELECT COUNT(*) FROM " + cfg.qualified() + " WHERE version = " + ph(cfg, 1)
-	if err = tx.QueryRowContext(ctx, q, m.Version).Scan(&n); err != nil {
-		return fmt.Errorf("migrate: check %d_%s: %w", m.Version, m.Name, err)
-	}
-	if n > 0 {
-		return tx.Rollback()
-	}
-
-	if _, err = tx.ExecContext(ctx, m.SQL); err != nil {
-		return fmt.Errorf("migrate: apply %d_%s: %w", m.Version, m.Name, err)
-	}
-	ins := "INSERT INTO " + cfg.qualified() + " (version, name, applied_at) VALUES (" +
-		ph(cfg, 1) + ", " + ph(cfg, 2) + ", " + ph(cfg, 3) + ")"
-	if _, err = tx.ExecContext(ctx, ins, m.Version, m.Name, cfg.now().UTC().UnixNano()); err != nil {
-		return fmt.Errorf("migrate: record %d_%s: %w", m.Version, m.Name, err)
+	if err = fn(sqlTxSession{tx}); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
-		return fmt.Errorf("migrate: commit %d_%s: %w", m.Version, m.Name, err)
+		return fmt.Errorf("migrate: commit: %w", err)
 	}
 	return nil
+}
+
+// sqlTxSession is a Session inside a database/sql transaction.
+type sqlTxSession struct{ tx *sql.Tx }
+
+func (s sqlTxSession) Exec(ctx context.Context, query string, args ...any) error {
+	_, err := s.tx.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (s sqlTxSession) Int64s(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanInt64s(rows)
+}
+
+func (s sqlTxSession) InTx(context.Context, func(Session) error) error {
+	return errors.New("migrate: nested transactions are not supported")
+}
+
+func scanInt64s(rows *sql.Rows) ([]int64, error) {
+	defer func() { _ = rows.Close() }()
+	var out []int64
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func ph(cfg config, i int) string {

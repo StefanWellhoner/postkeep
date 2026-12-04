@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -44,6 +45,10 @@ var (
 
 	// ErrDuplicateKind is returned by Register when a kind is already registered.
 	ErrDuplicateKind = errors.New("postkeep: worker kind already registered")
+
+	// ErrTxUnsupported is returned by EnqueueTx when the Client's store
+	// cannot join a caller's transaction. Only Postgres stores can.
+	ErrTxUnsupported = errors.New("postkeep: store does not support transactional enqueue")
 )
 
 // Options configures a Client. The zero value is valid.
@@ -190,6 +195,44 @@ type EnqueueOpts struct {
 // Enqueue JSON-encodes args and inserts a job of kind. The queue is added to
 // the set this Client claims from.
 func (c *Client) Enqueue(ctx context.Context, kind string, args any, opts EnqueueOpts) (store.Job, error) {
+	return c.enqueue(ctx, c.store, kind, args, opts)
+}
+
+// txBinder is implemented by *postgres.DB; privateTxBinder by the *Postgres
+// handle. Matching on interfaces (not on the *Postgres type) keeps the
+// Postgres driver out of programs that never call NewPostgres, such as
+// postkeepd (ADR-0006 caps its growth at 0.5 MB).
+type (
+	txBinder        interface{ BindTx(tx pgx.Tx) store.Store }
+	privateTxBinder interface{ bindTx(tx pgx.Tx) store.Store }
+)
+
+// EnqueueTx enqueues inside the caller's transaction. The job, and its
+// wake-up, become visible only if tx commits; a rollback discards both.
+// EnqueueTx never commits or rolls back tx. It uses the same encoding,
+// default queue and queue registration as Enqueue. It returns
+// ErrTxUnsupported when the Client's store is not Postgres (pass a
+// *Postgres from NewPostgres, or a *postgres.DB).
+//
+// Workers in other processes wake on commit through LISTEN. With
+// WithPostgresListen(false), workers find the job on their next poll.
+func (c *Client) EnqueueTx(ctx context.Context, tx pgx.Tx, kind string, args any, opts EnqueueOpts) (store.Job, error) {
+	var bind func(pgx.Tx) store.Store
+	switch s := c.store.(type) {
+	case privateTxBinder:
+		bind = s.bindTx
+	case txBinder:
+		bind = s.BindTx
+	default:
+		return store.Job{}, fmt.Errorf("postkeep: enqueue %s: %w", kind, ErrTxUnsupported)
+	}
+	if tx == nil {
+		return store.Job{}, fmt.Errorf("postkeep: enqueue %s: nil transaction", kind)
+	}
+	return c.enqueue(ctx, bind(tx), kind, args, opts)
+}
+
+func (c *Client) enqueue(ctx context.Context, s store.Store, kind string, args any, opts EnqueueOpts) (store.Job, error) {
 	if kind == "" {
 		return store.Job{}, errors.New("postkeep: enqueue: kind is required")
 	}
@@ -202,7 +245,7 @@ func (c *Client) Enqueue(ctx context.Context, kind string, args any, opts Enqueu
 		q = DefaultQueue
 	}
 	c.addQueue(q)
-	j, err := c.store.EnqueueJob(ctx, store.NewJob{
+	j, err := s.EnqueueJob(ctx, store.NewJob{
 		Queue:       q,
 		Kind:        kind,
 		Args:        b,

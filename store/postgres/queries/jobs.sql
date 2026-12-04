@@ -109,6 +109,7 @@ RETURNING *;
 SELECT * FROM postkeep.jobs
 WHERE state = 'running' AND lease_expires_at <= sqlc.arg(now)::timestamptz
 ORDER BY lease_expires_at, id
+LIMIT sqlc.arg(batch_size)
 FOR UPDATE SKIP LOCKED;
 
 -- name: ListJobs :many

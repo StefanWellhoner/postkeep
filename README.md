@@ -100,6 +100,7 @@ client, err := postkeep.New(db, postkeep.Options{Logger: log})
 - [Container image](docs/container.md): build and run the Docker image.
 - [Deploy on k3s with Flux](docs/deploy-k3s.md): Kustomize base, secrets, Flux image automation.
 - [Embedding in a Go app](docs/embedding.md): the `postkeep` library, sources and the webhook input. See also [`examples/embed`](examples/embed).
+- [Using Postgres from the library](docs/postgres.md): `NewPostgres`, transactional enqueue, poolers, clocks, the DBA schema recipe and a Pi profile.
 - [Development, build and CI](docs/development.md): build targets, releases, CI and publishing.
 - [Architecture decisions](docs/adr): ADRs.
 - [Contributing](CONTRIBUTING.md): DCO sign-off and the clean-room rule.

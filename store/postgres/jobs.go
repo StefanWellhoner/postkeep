@@ -269,7 +269,8 @@ func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, 
 				WorkerID:    opts.WorkerID,
 				Attempt:     j.Attempt,
 			})
-			*wake = true
+			// A retry scheduled for later sends no wake-up; the poll finds it.
+			*wake = !toDBTime(*opts.RetryAt).After(now)
 		} else {
 			r, err = q.FinishJob(ctx, FinishJobParams{
 				State:     string(store.JobStateFailed),
@@ -461,55 +462,81 @@ func (s *session) ListAttempts(ctx context.Context, jobID int64, limit int) ([]s
 	return out, nil
 }
 
+// rescueBatchSize is how many expired leases one RescueExpired batch
+// handles; overridable in tests.
+var rescueBatchSize = 500
+
 // RescueExpired implements store.JobStore. Running jobs whose lease expired
 // at or before now get a "lease expired" attempt. Below MaxAttempts the job
 // returns to pending, claimable at once; at MaxAttempts it fails. The count
-// includes both. Expired jobs are locked with SKIP LOCKED, so several
-// processes can rescue concurrently without doing the same job twice.
+// includes both. Every timestamp written is now, so one rescue pass reads as
+// one point in time. Jobs are handled in batches, each its own transaction,
+// locked with SKIP LOCKED, so several processes can rescue concurrently
+// without doing the same job twice and a large backlog never becomes one
+// long transaction.
 func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, error) {
 	at := toDBTime(now)
-	var n int64
-	err := s.write(ctx, func(q *Queries, wake *bool) error {
-		rs, err := q.LockExpiredLeases(ctx, at)
-		if err != nil {
-			return mapErr("rescue expired: list", err)
+	limit := int32(max(rescueBatchSize, 1))
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
 		}
-		for _, j := range rs {
-			if err := insertJobAttempt(ctx, q, j, at, leaseExpiredError, store.AttemptMeta{}); err != nil {
-				return mapErr(fmt.Sprintf("rescue expired: job %d: record attempt", j.ID), err)
+		var n int
+		err := s.write(ctx, func(q *Queries, wake *bool) error {
+			rs, err := q.LockExpiredLeases(ctx, LockExpiredLeasesParams{Now: at, BatchSize: limit})
+			if err != nil {
+				return mapErr("rescue expired: list", err)
 			}
-			if j.Attempt >= j.MaxAttempts {
-				if _, err := q.FinishJob(ctx, FinishJobParams{
-					State:     string(store.JobStateFailed),
-					LastError: leaseExpiredError,
-					Now:       s.now(),
-					ID:        j.ID,
-					WorkerID:  j.LeaseOwner,
-					Attempt:   j.Attempt,
-				}); err != nil {
-					return mapErr(fmt.Sprintf("rescue expired: job %d: fail at max attempts", j.ID), err)
+			n = len(rs)
+			for _, j := range rs {
+				if err := rescueOne(ctx, q, j, at); err != nil {
+					return err
 				}
-				continue
 			}
-			if _, err := q.RetryJob(ctx, RetryJobParams{
-				ScheduledAt: at,
-				LastError:   leaseExpiredError,
-				Now:         s.now(),
-				ID:          j.ID,
-				WorkerID:    j.LeaseOwner,
-				Attempt:     j.Attempt,
-			}); err != nil {
-				return mapErr(fmt.Sprintf("rescue expired: job %d", j.ID), err)
+			if n > 0 {
+				*wake = true
 			}
+			return nil
+		})
+		if err != nil {
+			return total, err
 		}
-		n = int64(len(rs))
-		if n > 0 {
-			*wake = true
+		total += int64(n)
+		if n < int(limit) {
+			return total, nil
+		}
+	}
+}
+
+// rescueOne records the lease-expired attempt for j and either fails it (at
+// max attempts) or makes it claimable at at.
+func rescueOne(ctx context.Context, q *Queries, j PostkeepJob, at time.Time) error {
+	if err := insertJobAttempt(ctx, q, j, at, leaseExpiredError, store.AttemptMeta{}); err != nil {
+		return mapErr(fmt.Sprintf("rescue expired: job %d: record attempt", j.ID), err)
+	}
+	if j.Attempt >= j.MaxAttempts {
+		if _, err := q.FinishJob(ctx, FinishJobParams{
+			State:     string(store.JobStateFailed),
+			LastError: leaseExpiredError,
+			Now:       at,
+			ID:        j.ID,
+			WorkerID:  j.LeaseOwner,
+			Attempt:   j.Attempt,
+		}); err != nil {
+			return mapErr(fmt.Sprintf("rescue expired: job %d: fail at max attempts", j.ID), err)
 		}
 		return nil
-	})
-	if err != nil {
-		return 0, err
 	}
-	return n, nil
+	if _, err := q.RetryJob(ctx, RetryJobParams{
+		ScheduledAt: at,
+		LastError:   leaseExpiredError,
+		Now:         at,
+		ID:          j.ID,
+		WorkerID:    j.LeaseOwner,
+		Attempt:     j.Attempt,
+	}); err != nil {
+		return mapErr(fmt.Sprintf("rescue expired: job %d", j.ID), err)
+	}
+	return nil
 }

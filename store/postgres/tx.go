@@ -15,6 +15,16 @@ import (
 // finalize, rescue, enqueue) commits as one unit. fn sets *wake when the
 // committed change should wake claim loops.
 func (s *session) write(ctx context.Context, fn func(q *Queries, wake *bool) error) error {
+	if s.external {
+		var wake bool
+		if err := fn(s.q, &wake); err != nil {
+			return err
+		}
+		if wake {
+			return s.sendNotify(ctx)
+		}
+		return nil
+	}
 	if s.tx != nil {
 		return fn(s.q, s.wake)
 	}
@@ -91,13 +101,31 @@ func (s *session) savepoint(ctx context.Context, fn func(store.Store) error) (er
 			}
 		}
 	}()
-	if err := fn(&session{c: s.c, q: New(sp), tx: sp, wake: s.wake}); err != nil {
+	// The savepoint keeps its own wake flag and hands it to the parent only
+	// on release, so work undone by a rolled-back savepoint wakes nobody.
+	var wake bool
+	if err := fn(&session{c: s.c, q: New(sp), tx: sp, wake: &wake}); err != nil {
 		return err
 	}
 	if err := sp.Commit(ctx); err != nil {
 		return fmt.Errorf("postgres: release savepoint: %w", err)
 	}
 	released = true
+	if wake {
+		if s.external {
+			return s.sendNotify(ctx)
+		}
+		*s.wake = true
+	}
+	return nil
+}
+
+// sendNotify runs pg_notify on the session's transaction (or the pool for
+// the root handle). Postgres delivers it when that transaction commits.
+func (s *session) sendNotify(ctx context.Context) error {
+	if err := s.q.Notify(ctx, notifyChannel); err != nil {
+		return fmt.Errorf("postgres: notify: %w", err)
+	}
 	return nil
 }
 

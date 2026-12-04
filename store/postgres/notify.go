@@ -72,8 +72,9 @@ func (n *notifier) wait(ctx context.Context) error {
 // Every reconnect also broadcasts, so work notified during an outage is
 // picked up. The first connect does not: nothing was missed yet.
 type listener struct {
-	cfg    *pgx.ConnConfig
-	notify *notifier
+	cfg     *pgx.ConnConfig
+	notify  *notifier
+	onError func(error)
 
 	once   sync.Once
 	mu     sync.Mutex
@@ -82,9 +83,13 @@ type listener struct {
 	closed bool
 }
 
-func newListener(cfg *pgx.ConnConfig, n *notifier) *listener {
-	return &listener{cfg: cfg.Copy(), notify: n}
+func newListener(cfg *pgx.ConnConfig, n *notifier, onError func(error)) *listener {
+	return &listener{cfg: cfg.Copy(), notify: n, onError: onError}
 }
+
+// afterListen, if set, runs each time a LISTEN connection is ready. Tests
+// use it instead of sleeping until the listener is up.
+var afterListen func()
 
 // start launches the listen loop once. It is a no-op after stop.
 func (l *listener) start() {
@@ -116,9 +121,12 @@ func (l *listener) run(ctx context.Context) {
 	defer close(l.done)
 	backoff := listenBackoffMin
 	for attempt := 0; ; attempt++ {
-		listened, _ := l.listenOnce(ctx, attempt > 0)
+		listened, err := l.listenOnce(ctx, attempt > 0)
 		if ctx.Err() != nil {
 			return
+		}
+		if cb := l.onError; cb != nil && err != nil {
+			go cb(err)
 		}
 		if listened {
 			// The connection worked before it dropped: retry quickly.
@@ -136,8 +144,8 @@ func (l *listener) run(ctx context.Context) {
 // listenOnce connects, LISTENs and relays notifications until the
 // connection fails or ctx ends. listened reports whether LISTEN succeeded.
 // On a reconnect it broadcasts once LISTEN is in place.
-// The error is informational: the driver has no logger, and the caller's
-// poll interval keeps work moving while the listener is down.
+// The error goes to Options.OnListenError; meanwhile the caller's poll
+// interval keeps work moving.
 func (l *listener) listenOnce(ctx context.Context, reconnect bool) (listened bool, err error) {
 	conn, err := pgx.ConnectConfig(ctx, l.cfg.Copy())
 	if err != nil {
@@ -150,6 +158,9 @@ func (l *listener) listenOnce(ctx context.Context, reconnect bool) (listened boo
 	}()
 	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
 		return false, fmt.Errorf("postgres: listen: %w", err)
+	}
+	if hook := afterListen; hook != nil {
+		hook()
 	}
 	if reconnect {
 		l.notify.broadcast()
@@ -172,6 +183,9 @@ func (s *session) Notify(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if s.external {
+		return s.sendNotify(ctx)
+	}
 	if s.tx != nil {
 		*s.wake = true
 		return nil
@@ -186,7 +200,9 @@ func (s *session) Notify(ctx context.Context) error {
 // Wait blocks until a notification from any Postkeep process on this
 // database (or a local Notify), or until ctx is done, in which case it
 // returns ctx.Err(). With Options.DisableListen only local wake-ups count.
-// Do not call it inside WithTx.
+// Callers must bound Wait with a deadline (the Client uses PollInterval):
+// a notification can be missed while the LISTEN connection is down, and
+// future-scheduled work sends none. Do not call it inside WithTx.
 func (s *session) Wait(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
