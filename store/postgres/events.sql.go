@@ -52,6 +52,25 @@ func (q *Queries) CountEventsMatching(ctx context.Context, arg CountEventsMatchi
 	return count, err
 }
 
+const deleteLockedEvents = `-- name: DeleteLockedEvents :execrows
+DELETE FROM postkeep.events AS e
+WHERE e.id = ANY($1::bigint[])
+  AND NOT EXISTS (
+      SELECT 1 FROM postkeep.jobs AS j
+      WHERE j.event_id = e.id AND j.state IN ('pending', 'running'))
+`
+
+// Second half: a new statement, so under READ COMMITTED it takes a fresh
+// snapshot and re-checks for pending or running jobs that committed after
+// the candidates were chosen. Jobs and attempts go by ON DELETE CASCADE.
+func (q *Queries) DeleteLockedEvents(ctx context.Context, ids []int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLockedEvents, ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getEvent = `-- name: GetEvent :one
 SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key FROM postkeep.events WHERE id = $1
 `
@@ -216,32 +235,42 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ListE
 	return items, nil
 }
 
-const purgeEventsBatch = `-- name: PurgeEventsBatch :execrows
-DELETE FROM postkeep.events
-WHERE id IN (
-    SELECT e.id FROM postkeep.events AS e
-    WHERE e.created_at < $1::timestamptz
-      AND NOT EXISTS (
-          SELECT 1 FROM postkeep.jobs AS j
-          WHERE j.event_id = e.id AND j.state IN ('pending', 'running'))
-    ORDER BY e.created_at, e.id
-    LIMIT $2
-    FOR UPDATE SKIP LOCKED
-)
+const lockPurgeCandidates = `-- name: LockPurgeCandidates :many
+SELECT e.id FROM postkeep.events AS e
+WHERE e.created_at < $1::timestamptz
+  AND NOT EXISTS (
+      SELECT 1 FROM postkeep.jobs AS j
+      WHERE j.event_id = e.id AND j.state IN ('pending', 'running'))
+ORDER BY e.created_at, e.id
+LIMIT $2
+FOR UPDATE OF e SKIP LOCKED
 `
 
-type PurgeEventsBatchParams struct {
+type LockPurgeCandidatesParams struct {
 	Cutoff    time.Time
 	BatchSize int32
 }
 
-// One retention batch: the oldest events before cutoff that have no pending
-// or running job. SKIP LOCKED lets concurrent purgers (several processes)
-// take disjoint batches; jobs and attempts go by ON DELETE CASCADE.
-func (q *Queries) PurgeEventsBatch(ctx context.Context, arg PurgeEventsBatchParams) (int64, error) {
-	result, err := q.db.Exec(ctx, purgeEventsBatch, arg.Cutoff, arg.BatchSize)
+// First half of one retention batch: lock the oldest events before cutoff
+// that look free of pending or running jobs. SKIP LOCKED lets concurrent
+// purgers take disjoint batches, and skips events a manual retry holds with
+// FOR KEY SHARE.
+func (q *Queries) LockPurgeCandidates(ctx context.Context, arg LockPurgeCandidatesParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockPurgeCandidates, arg.Cutoff, arg.BatchSize)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

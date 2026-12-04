@@ -33,6 +33,6 @@ POSTKEEP_TEST_POSTGRES_URL='postgres://postgres@127.0.0.1:5432/postgres?sslmode=
   go test -race ./store/postgres/
 ```
 
-Without the URL the Postgres tests skip, so `make test` works with no database. CI runs a `postgres` service container in the `Go checks` job and sets `POSTKEEP_REQUIRE_POSTGRES=1`, which turns a missing or unreachable database into a failure, so the required check cannot pass by skipping. The service's user and password are throwaway CI-only values.
+Without the URL the Postgres tests skip, so `make test` works with no database. CI runs `postgres` (Postgres 19) and `postgres16` (the oldest supported major) service containers in the `Go checks` job, runs the whole module against the first and `./store/postgres/` again against the second, and sets `POSTKEEP_REQUIRE_POSTGRES=1`, which turns a missing or unreachable database into a failure, so the required check cannot pass by skipping. The service's user and password are throwaway CI-only values.
 
 `make generate` runs sqlc for both drivers, and `make generate-check` (the CI drift step) fails if either driver's committed generated Go is out of date.
