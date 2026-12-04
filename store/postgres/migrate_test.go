@@ -127,7 +127,7 @@ func TestOpenLowPrivilegeRole(t *testing.T) {
 	}{
 		{name: "schema pre-created", precreate: true},
 		{name: "schema missing", wantErr: []string{
-			"schema postkeep is missing", "ask a DBA", "AUTHORIZATION", "docs/adr/0006",
+			"schema postkeep is missing", "ask a DBA", "AUTHORIZATION", "docs/postgres.md",
 		}},
 	}
 	for _, tt := range tests {

@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/migrate"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
@@ -63,7 +62,15 @@ type Options struct {
 	// wakes only on Notify (and automatic wake-ups) from this process, and
 	// work from other processes is found by the caller's poll interval.
 	// Use it behind a transaction-mode pooler, which cannot hold LISTEN.
+	// Callers must bound every Wait (for example with a poll-interval
+	// timeout, as the Client does), because nothing else will end it.
 	DisableListen bool
+	// OnListenError, if set, receives each error from the LISTEN
+	// connection (connect, LISTEN or a dropped connection), so the caller
+	// can log it. It runs on its own goroutine, so a slow callback never
+	// delays reconnecting, and it must be safe for concurrent use. Errors
+	// caused by Close are not reported.
+	OnListenError func(error)
 }
 
 func (o Options) withDefaults() Options {
@@ -114,12 +121,25 @@ type core struct {
 
 // session is the method set behind the store interfaces. For the root handle
 // tx is nil and q runs on the pool; inside WithTx or WithReadTx, q runs on
-// tx and wake records that the commit should wake claim loops.
+// tx and wake records that the commit should wake claim loops. A session
+// from BindTx has external set: the caller owns tx, so wake-ups are sent
+// with pg_notify straight away instead of at a commit the driver never sees.
 type session struct {
-	c    *core
-	q    *Queries
-	tx   pgx.Tx
-	wake *bool
+	c        *core
+	q        *Queries
+	tx       pgx.Tx
+	wake     *bool
+	external bool
+}
+
+// BindTx returns a store scoped to the caller's transaction tx. Writes
+// through it, and their wake-ups (pg_notify), become visible to others only
+// if the caller commits tx; a rollback discards both. The bound store never
+// commits or rolls back tx, and WithTx on it uses savepoints. Once tx has
+// ended, every call fails with the pgx error, wrapped. Do not call Wait on
+// it, and do not use it after tx ends.
+func (db *DB) BindTx(tx pgx.Tx) store.Store {
+	return &session{c: db.c, q: New(tx), tx: tx, wake: new(bool), external: true}
 }
 
 // OpenDB connects to Postgres, applies pending migrations under an advisory
@@ -151,7 +171,7 @@ func OpenDB(ctx context.Context, dsn string, opts Options) (*DB, error) {
 	c := &core{pool: pool, ownPool: own, opts: opts}
 	c.notify.init()
 	if !opts.DisableListen {
-		c.listen = newListener(pool.Config().ConnConfig, &c.notify)
+		c.listen = newListener(pool.Config().ConnConfig, &c.notify, opts.OnListenError)
 	}
 	db := &DB{session: session{c: c, q: New(pool)}}
 	if err := pool.Ping(ctx); err != nil {
@@ -181,28 +201,29 @@ func (db *DB) Close() error {
 // pool. It holds a session-level advisory lock for the whole run, creates the
 // postkeep schema if it is missing, and keeps the version table in that
 // schema. Every name is schema-qualified, so the connection's search_path is
-// never changed and nothing leaks back into a shared application pool.
+// never changed and nothing leaks back into a shared application pool. It
+// talks to pgx directly rather than through pgx's database/sql adapter, whose
+// driver registration would link all of pgx into every program that imports
+// the root package (see ADR-0006's binary-size cap).
 func applyMigrations(ctx context.Context, pool *pgxpool.Pool) (err error) {
 	migs, err := migrate.FromFS(migrationsFS, "migrations")
 	if err != nil {
 		return fmt.Errorf("postgres: load migrations: %w", err)
 	}
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer func() { err = errors.Join(err, closeErr("postgres: migrate: release", sqlDB.Close())) }()
-	conn, err := sqlDB.Conn(ctx)
+	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("postgres: migrate: acquire connection: %w", err)
 	}
-	defer func() { err = errors.Join(err, closeErr("postgres: migrate: release", conn.Close())) }()
+	defer conn.Release()
 
-	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
 		return fmt.Errorf("postgres: migrate: lock: %w", err)
 	}
 	defer func() {
 		// Use a fresh context so a cancelled ctx still releases the lock.
 		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if _, uerr := conn.ExecContext(uctx, "SELECT pg_advisory_unlock($1)", migrationLockKey); uerr != nil {
+		if _, uerr := conn.Exec(uctx, "SELECT pg_advisory_unlock($1)", migrationLockKey); uerr != nil {
 			err = errors.Join(err, fmt.Errorf("postgres: migrate: unlock: %w", uerr))
 		}
 	}()
@@ -210,33 +231,55 @@ func applyMigrations(ctx context.Context, pool *pgxpool.Pool) (err error) {
 	// CREATE SCHEMA needs CREATE on the database even with IF NOT EXISTS, so
 	// look first: a DBA may have created the schema for a less privileged role.
 	var exists bool
-	if err := conn.QueryRowContext(ctx,
+	if err := conn.QueryRow(ctx,
 		"SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1)", schemaName,
 	).Scan(&exists); err != nil {
 		return fmt.Errorf("postgres: migrate: look up schema: %w", err)
 	}
 	if !exists {
-		if _, err := conn.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+schemaName); err != nil {
+		if _, err := conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schemaName); err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == pgInsufficientPrivilege {
 				return fmt.Errorf("postgres: migrate: schema %s is missing and this role may not create it; "+
 					"ask a DBA to create it with this role as owner (CREATE SCHEMA %s AUTHORIZATION <role>), "+
-					"see docs/adr/0006-postgres-storage-driver.md: %w", schemaName, schemaName, err)
+					"see docs/postgres.md: %w", schemaName, schemaName, err)
 			}
 			return fmt.Errorf("postgres: migrate: create schema %s: %w", schemaName, err)
 		}
 	}
-	if err := migrate.Apply(ctx, conn, migs, migrate.WithDollarPlaceholders(), migrate.WithSchema(schemaName)); err != nil {
+	sess := pgxSession{conn.Conn()}
+	if err := migrate.ApplySession(ctx, sess, migs, migrate.WithDollarPlaceholders(), migrate.WithSchema(schemaName)); err != nil {
 		return fmt.Errorf("postgres: migrate: %w", err)
 	}
 	return nil
 }
 
-func closeErr(op string, err error) error {
-	if err == nil {
-		return nil
+// pgxQuerier is what pgxSession needs; *pgx.Conn and pgx.Tx both have it.
+type pgxQuerier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// pgxSession adapts pgx to migrate.Session. Exec without arguments uses the
+// simple protocol, so a migration file may hold several statements.
+type pgxSession struct{ q pgxQuerier }
+
+func (s pgxSession) Exec(ctx context.Context, query string, args ...any) error {
+	_, err := s.q.Exec(ctx, query, args...)
+	return err
+}
+
+func (s pgxSession) Int64s(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.q.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
 	}
-	return fmt.Errorf("%s: %w", op, err)
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+func (s pgxSession) InTx(ctx context.Context, fn func(migrate.Session) error) error {
+	return pgx.BeginFunc(ctx, s.q, func(tx pgx.Tx) error { return fn(pgxSession{tx}) })
 }
 
 // now returns the driver clock in UTC, truncated to what timestamptz stores.

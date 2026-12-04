@@ -93,12 +93,18 @@ func (q *Queries) InsertQueueIfMissing(ctx context.Context, arg InsertQueueIfMis
 }
 
 const listQueueStats = `-- name: ListQueueStats :many
+WITH page AS (
+    SELECT id, name, paused, created_at, updated_at FROM postkeep.queues
+    WHERE $1::text IS NULL OR name > $1::text
+    ORDER BY name
+    LIMIT $2
+)
 SELECT
-    q.id, q.name, q.paused, q.created_at, q.updated_at,
+    p.id, p.name, p.paused, p.created_at, p.updated_at,
     coalesce(j.depth, 0)::bigint   AS depth,
     coalesce(j.running, 0)::bigint AS running,
     coalesce(j.failed, 0)::bigint  AS failed
-FROM postkeep.queues AS q
+FROM page AS p
 LEFT JOIN (
     SELECT queue,
            count(*) FILTER (WHERE state = 'pending') AS depth,
@@ -106,11 +112,10 @@ LEFT JOIN (
            count(*) FILTER (WHERE state = 'failed')  AS failed
     FROM postkeep.jobs
     WHERE state IN ('pending', 'running', 'failed')
+      AND queue IN (SELECT name FROM page)
     GROUP BY queue
-) AS j ON j.queue = q.name
-WHERE $1::text IS NULL OR q.name > $1::text
-ORDER BY q.name
-LIMIT $2
+) AS j ON j.queue = p.name
+ORDER BY p.name
 `
 
 type ListQueueStatsParams struct {
@@ -129,6 +134,8 @@ type ListQueueStatsRow struct {
 	Failed    int64
 }
 
+// The page of queues is chosen first, and jobs are aggregated only for the
+// queues on that page.
 func (q *Queries) ListQueueStats(ctx context.Context, arg ListQueueStatsParams) ([]ListQueueStatsRow, error) {
 	rows, err := q.db.Query(ctx, listQueueStats, arg.CursorName, arg.RowLimit)
 	if err != nil {

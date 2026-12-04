@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/postgres"
 )
@@ -118,13 +120,18 @@ func waitWoken(t *testing.T, s store.Notifier, d time.Duration) bool {
 }
 
 // TestNotifyAcrossHandles checks pg_notify delivery between two handles
-// with separate pools: delivered on commit, dropped on rollback, and not
-// delivered at all with DisableListen.
+// with separate pools, standing in for two processes: delivered on commit
+// (including an application transaction bound with BindTx), dropped on
+// rollback (including a rolled-back savepoint), not sent for work that is
+// due later, and not received at all with DisableListen.
 func TestNotifyAcrossHandles(t *testing.T) {
 	errRollback := errors.New("rollback")
+	futureSetup, futureFail := failCase(func() time.Time { return time.Now().Add(time.Hour) })
+	dueSetup, dueFail := failCase(func() time.Time { return time.Now().Add(-time.Second) })
 	tests := []struct {
 		name   string
 		opts   postgres.Options
+		setup  func(ctx context.Context, s store.Store) error
 		action func(ctx context.Context, s store.Store) error
 		want   bool
 	}{
@@ -168,6 +175,50 @@ func TestNotifyAcrossHandles(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "enqueue in a rolled-back savepoint",
+			action: func(ctx context.Context, s store.Store) error {
+				return s.WithTx(ctx, func(tx store.Store) error {
+					err := tx.WithTx(ctx, func(sp store.Store) error {
+						if _, err := sp.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k"}); err != nil {
+							return err
+						}
+						return errRollback
+					})
+					if errors.Is(err, errRollback) {
+						return nil
+					}
+					return err
+				})
+			},
+			want: false,
+		},
+		{
+			name:   "fail with a future retry",
+			setup:  futureSetup,
+			action: futureFail,
+			want:   false,
+		},
+		{
+			name:   "fail with a due retry",
+			setup:  dueSetup,
+			action: dueFail,
+			want:   true,
+		},
+		{
+			name: "bound app transaction committed",
+			action: func(ctx context.Context, s store.Store) error {
+				return inAppTx(ctx, s.(*postgres.DB), true)
+			},
+			want: true,
+		},
+		{
+			name: "bound app transaction rolled back",
+			action: func(ctx context.Context, s store.Store) error {
+				return inAppTx(ctx, s.(*postgres.DB), false)
+			},
+			want: false,
+		},
+		{
 			name:   "listen disabled",
 			opts:   postgres.Options{DisableListen: true},
 			action: func(ctx context.Context, s store.Store) error { return s.Notify(ctx) },
@@ -176,13 +227,26 @@ func TestNotifyAcrossHandles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			listening := make(chan struct{}, 4)
+			defer postgres.SetAfterListen(func() { listening <- struct{}{} })()
 			waiter, sender := openPair(t, tt.opts)
-			// Start the listener and let it settle: its connect broadcast
-			// must not count as the wake-up under test.
-			waitWoken(t, waiter, 500*time.Millisecond)
+			if tt.setup != nil {
+				if err := tt.setup(t.Context(), sender); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+			// The waiter's first Wait starts its listener. The action runs
+			// only once LISTEN is in place (the hook), so no notification
+			// can slip past; DisableListen has no listener to wait for.
 			woke := make(chan bool, 1)
 			go func() { woke <- waitWoken(t, waiter, time.Second) }()
-			time.Sleep(100 * time.Millisecond)
+			if !tt.opts.DisableListen {
+				select {
+				case <-listening:
+				case <-time.After(10 * time.Second):
+					t.Fatal("listener never came up")
+				}
+			}
 			if err := tt.action(t.Context(), sender); err != nil {
 				t.Fatalf("action: %v", err)
 			}
@@ -364,5 +428,185 @@ func TestManualRetryAgainstPurge(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// failCase returns a setup that enqueues and claims one job, and an action
+// that fails it with a retry at retryAt. Setup runs before the waiter
+// watches, so only FailJob's own wake-up (if any) is observed.
+func failCase(retryAt func() time.Time) (setup, action func(context.Context, store.Store) error) {
+	var id int64
+	setup = func(ctx context.Context, s store.Store) error {
+		j, err := s.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", MaxAttempts: 3})
+		if err != nil {
+			return err
+		}
+		id = j.ID
+		_, err = s.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "w", Lease: time.Minute})
+		return err
+	}
+	action = func(ctx context.Context, s store.Store) error {
+		at := retryAt()
+		_, err := s.FailJob(ctx, store.FailOpts{JobID: id, WorkerID: "w", Attempt: 1, Error: "boom", RetryAt: &at})
+		return err
+	}
+	return setup, action
+}
+
+// inAppTx enqueues one job through BindTx inside a transaction the test
+// owns, then commits or rolls it back.
+func inAppTx(ctx context.Context, db *postgres.DB, commit bool) error {
+	tx, err := db.Pool().Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := db.BindTx(tx).EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "app"}); err != nil {
+		return err
+	}
+	if commit {
+		return tx.Commit(ctx)
+	}
+	return tx.Rollback(ctx)
+}
+
+// TestBindTx checks a store bound to an application transaction: its writes
+// are visible inside the transaction, appear for others only on commit, are
+// gone on rollback, and a bound store used after the transaction ends
+// returns the pgx error, wrapped.
+func TestBindTx(t *testing.T) {
+	tests := []struct {
+		name    string
+		commit  bool
+		wantJob bool
+	}{
+		{name: "commit", commit: true, wantJob: true},
+		{name: "rollback", commit: false, wantJob: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openFresh(t, postgres.Options{})
+			ctx := t.Context()
+			tx, err := db.Pool().Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			bound := db.BindTx(tx)
+			j, err := bound.EnqueueJob(ctx, store.NewJob{Queue: "app", Kind: "k"})
+			if err != nil {
+				t.Fatalf("EnqueueJob: %v", err)
+			}
+			if _, err := bound.GetJob(ctx, j.ID); err != nil {
+				t.Fatalf("bound store cannot read its own write: %v", err)
+			}
+			if _, err := db.GetJob(ctx, j.ID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("uncommitted job visible outside the transaction: err = %v", err)
+			}
+			if tt.commit {
+				err = tx.Commit(ctx)
+			} else {
+				err = tx.Rollback(ctx)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = db.GetJob(ctx, j.ID)
+			if tt.wantJob {
+				if err != nil {
+					t.Fatalf("committed job: %v", err)
+				}
+				js, err := db.ClaimJobs(ctx, store.ClaimOpts{Queue: "app", WorkerID: "w", Lease: time.Minute})
+				if err != nil || len(js) != 1 || js[0].ID != j.ID {
+					t.Fatalf("claim after commit = %v, %v; want job %d", js, err, j.ID)
+				}
+			} else if !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("rolled-back job: err = %v, want ErrNotFound", err)
+			}
+			_, err = bound.EnqueueJob(ctx, store.NewJob{Queue: "app", Kind: "k"})
+			if !errors.Is(err, pgx.ErrTxClosed) {
+				t.Fatalf("bound store after the transaction ended: err = %v, want wrapped pgx.ErrTxClosed", err)
+			}
+		})
+	}
+}
+
+// TestListenErrorReconnect kills the LISTEN connection. OnListenError must
+// receive the error, the listener must come back, and notifications must
+// flow again.
+func TestListenErrorReconnect(t *testing.T) {
+	listening := make(chan struct{}, 4)
+	defer postgres.SetAfterListen(func() { listening <- struct{}{} })()
+	errs := make(chan error, 4)
+	opts := postgres.Options{OnListenError: func(err error) { errs <- err }}
+	waiter, sender := openPair(t, opts)
+	awaitListen := func() {
+		t.Helper()
+		select {
+		case <-listening:
+		case <-time.After(10 * time.Second):
+			t.Fatal("listener never came up")
+		}
+	}
+	// A short Wait starts the listener.
+	wctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	go func() { _ = waiter.Wait(wctx) }()
+	awaitListen()
+	if _, err := sender.Pool().Exec(t.Context(),
+		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+		 WHERE datname = current_database() AND query LIKE 'LISTEN %'`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-errs:
+		if err == nil {
+			t.Fatal("OnListenError got a nil error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("OnListenError was not called after the connection was killed")
+	}
+	awaitListen()
+	woke := make(chan bool, 1)
+	go func() { woke <- waitWoken(t, waiter, 2*time.Second) }()
+	time.Sleep(50 * time.Millisecond) // let the waiter block; a late start only makes this pass less often, never wrongly
+	if err := sender.Notify(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !<-woke {
+		t.Fatal("no wake-up after the listener reconnected")
+	}
+}
+
+// TestRescueExpiredBatches checks that RescueExpired handles more expired
+// leases than one batch holds, and stamps them all with the caller's now.
+func TestRescueExpiredBatches(t *testing.T) {
+	defer postgres.SetRescueBatchSize(2)()
+	db := openFresh(t, postgres.Options{})
+	ctx := t.Context()
+	for range 5 {
+		if _, err := db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", MaxAttempts: 2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if js, err := db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "w", Lease: time.Second, Limit: 5}); err != nil || len(js) != 5 {
+		t.Fatalf("claim = %d jobs, %v", len(js), err)
+	}
+	at := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
+	n, err := db.RescueExpired(ctx, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 5 {
+		t.Fatalf("rescued %d, want 5", n)
+	}
+	js, err := db.ListJobs(ctx, store.ListJobsOpts{Queue: "q"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range js {
+		if j.State != store.JobStatePending || !j.ScheduledAt.Equal(at) || !j.UpdatedAt.Equal(at) {
+			t.Errorf("job %d = %s scheduled %v updated %v, want pending at %v", j.ID, j.State, j.ScheduledAt, j.UpdatedAt, at)
+		}
 	}
 }

@@ -18,6 +18,10 @@ type Store interface {
 
 	// WithTx runs fn inside a single driver transaction. The Store passed to fn
 	// is scoped to that transaction (same interface set). Nested WithTx calls
-	// are driver-defined; SQLite may reuse the open transaction.
+	// are driver-defined; SQLite may reuse the open transaction. In
+	// particular, when the outer fn swallows an error returned by a nested
+	// WithTx, whether the nested writes persist is driver-defined: SQLite
+	// keeps them (one shared transaction), Postgres rolls them back (a
+	// savepoint). Return the nested error to get the same result on both.
 	WithTx(ctx context.Context, fn func(Store) error) error
 }

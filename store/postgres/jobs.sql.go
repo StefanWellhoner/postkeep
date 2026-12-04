@@ -663,12 +663,18 @@ const lockExpiredLeases = `-- name: LockExpiredLeases :many
 SELECT id, queue, kind, args, state, event_id, attempt, max_attempts, original_max_attempts, scheduled_at, lease_owner, lease_expires_at, attempted_at, last_error, created_at, updated_at FROM postkeep.jobs
 WHERE state = 'running' AND lease_expires_at <= $1::timestamptz
 ORDER BY lease_expires_at, id
+LIMIT $2
 FOR UPDATE SKIP LOCKED
 `
 
+type LockExpiredLeasesParams struct {
+	Now       time.Time
+	BatchSize int32
+}
+
 // SKIP LOCKED lets several processes rescue at once without double work.
-func (q *Queries) LockExpiredLeases(ctx context.Context, now time.Time) ([]PostkeepJob, error) {
-	rows, err := q.db.Query(ctx, lockExpiredLeases, now)
+func (q *Queries) LockExpiredLeases(ctx context.Context, arg LockExpiredLeasesParams) ([]PostkeepJob, error) {
+	rows, err := q.db.Query(ctx, lockExpiredLeases, arg.Now, arg.BatchSize)
 	if err != nil {
 		return nil, err
 	}
