@@ -8,29 +8,30 @@ Out of scope: automatic re-drive policies, DLQ retention/TTL, alerting, bulk rep
 
 ## Screens
 
-Each screen is exported at 1024 px wide: `light/` is Mode = Light (Dawn), `dark/` is Mode = Dark (Rosé Pine).
+Each screen is exported at 2x (2880 px wide): `light/` is Mode = Light (Dawn), `dark/` is Mode = Dark (Rosé Pine).
 
 | # | Board | File | What it shows |
 |---|---|---|---|
-| 01 | `DLQ / 01 List` | `01-list.png` | Filters (Queue, Kind), the helper note, a table (checkbox · Job · Kind · Queue · Attempts · Last error · Died · row **Re-queue**), and pagination. |
+| 01 | `DLQ / 01 List` | `01-list.png` | Filters (Queue, Kind), the intro note ("Jobs that failed their final retry. They also show under Failed in Jobs. Re-queue runs them again."), a table (checkbox · Job · Kind · Queue · Attempts · **Reason** · Last error · Died · row **Re-queue**), and pagination. Reasons are mixed: Retries exhausted, Permanent and Lease expired. |
 | 02 | `DLQ / 02 List · selection` | `02-list-selection.png` | 3 rows checked (row tint `accent.subtle`), header checkbox indeterminate. The bulk bar replaces the filter row: "3 selected · Clear selection · Selection applies to this page only" plus **Re-queue 3 jobs** (Primary). |
-| 03 | `DLQ / 03 Confirm re-queue` | `03-confirm.png` | Scrim plus the ConfirmDialog "Re-queue 3 jobs?". The note sums up the selection by kind and queue. Buttons: Cancel and **Re-queue 3 jobs**. |
-| 04 | `DLQ / 04 Re-queued toast` | `04-requeued-toast.png` | The re-queued rows have left the list (142 → 139). Toast / Success "3 jobs re-queued". |
-| 05 | `DLQ / 05 Job detail` | `05-job-detail.png` | Adapted from 08 Job detail: header **↻ Re-queue job**, Banner / Error "Dead after 5 of 5 attempts", metadata with a **Dead** pill and a Died time, the attempts table, Args, HTTP target. |
+| 03 | `DLQ / 03 Confirm re-queue` | `03-confirm.png` | Scrim plus the ConfirmDialog "Re-queue 3 jobs?" Body: "They'll run again on their original queue with a fresh set of retries. Attempt history stays on each job." The note gives the next runs for the selection (attempt 6 of 10, 4 of 6 and 2 of 6). Buttons: Cancel and **Re-queue 3 jobs**. |
+| 04 | `DLQ / 04 Re-queued toast` | `04-requeued-toast.png` | The re-queued rows have left the list (142 → 139). Toast / Success "3 jobs re-queued" / "Back on ci-bridge and mail with a fresh set of retries." |
+| 05 | `DLQ / 05 Job detail` | `05-job-detail.png` | Adapted from 08 Job detail: header **↻ Re-queue job**, Banner / Error "Dead after 5 of 5 attempts", metadata with a **Dead** pill, a **Reason** pill and a Died time, the attempts table, Args, HTTP target. Note: "Re-queue adds 5 more attempts (next run is attempt 6 of 10). The attempts above stay in its history." |
 | 06 | `DLQ / 06 Empty` | `06-empty.png` | EmptyState "No dead jobs" with a **View jobs** button. |
-| 07 | `DLQ / 07 Loading` | `07-loading.png` | Filters, the table header, and 8 SkeletonRows. |
+| 07 | `DLQ / 07 Loading` | `07-loading.png` | Filters, the table header (with Reason), and 8 SkeletonRows. |
 | 08 | `DLQ / 08 First-load error` | `08-first-load-error.png` | Chip **Offline**. Banner / Warning "Couldn't load dead jobs" with the API detail and **Refresh now**. Placeholder rows below. |
 | 09 | `DLQ / 09 Stale (cached data)` | `09-stale.png` | Chip **Stale · retrying**. Banner / Warning "Can't reach the API" / "Retrying every few seconds; lists may be stale." over the cached list. |
+| 10 | `DLQ / 10 Partial re-queue` | `10-partial-requeue.png` | After a partial result (API returns 200 with `requeued` and `skipped`). Warning banner "2 re-queued, 1 skipped" listing the skipped job id and reason ("job_01JA3C6R0F skipped: no longer failed."). The skipped row stays in the list, still selected, with the bulk bar "1 selected · Re-queue 1 job". |
 
 ## Components used
 
-Sidebar (detached in the DLQ boards to add **Dead letter** under PROCESSING; the main component is unchanged), PageHeader + LiveIndicator (Live / Offline / Reconnecting relabelled "Stale · retrying"), FilterSelect, TableHeader, TableRow / Default, SkeletonRow, EmptyState, Banner / Warning, Banner / Error, ConfirmDialog, Button (Primary / Secondary / Ghost), Toast / Success, StatusBadge / Job / Failed (relabelled **Dead**), StatusBadge / Attempt.
+Sidebar (detached in the DLQ boards to add **Dead letter** under PROCESSING; the main component is unchanged), PageHeader + LiveIndicator (Live / Offline / Reconnecting relabelled "Stale · retrying"), FilterSelect, TableHeader, TableRow / Default, SkeletonRow, EmptyState, Banner / Warning, Banner / Error, ConfirmDialog, Button (Primary / Secondary / Ghost), Toast / Success, StatusBadge / Job / Failed (relabelled **Dead** in detail and **Permanent** in the list), StatusBadge / Job / Cancelled (relabelled **Retries exhausted**), StatusBadge / Attempt / Lease expired.
 **New:** `Checkbox / Unchecked | Checked | Indeterminate` on the Components page. Its colours are bound to the tokens `bg.surface`, `border.strong`, `accent.default` and `text.inverse`.
 
 ## Tokens
 
 Every fill and stroke inside the DLQ boards is bound to a token from the `Mode` theme (sets `Postkeep/Light (Dawn)` / `Postkeep/Dark (Rosé Pine)`). The final scan found 0 unbound fills or strokes; transparent and image fills are excluded. Shadows on the dialog and toast can't be bound to tokens.
-**No new tokens.** The Dead pill reuses `status.danger.*`.
+**No new tokens.** The Dead and Permanent pills reuse `status.danger.*`, Lease expired reuses `status.warn.*` and Retries exhausted reuses `status.neutral.*`.
 
 Tokens used: `bg.page`, `bg.surface`, `bg.code`, `bg.tableHeader`, `border.default`, `border.strong`, `text.primary`, `text.secondary`, `text.muted`, `text.inverse` (only on accent, danger and toast surfaces), `accent.default`, `accent.subtle` (selected row, bulk bar), `accent.border`, `brand.ink` (toast), `brand.amber`, `sidebar.bg`, `sidebar.item.active`, `sidebar.text`, `sidebar.border` (sidebar only), `status.danger.fg|bg|border`, `status.warn.fg|bg|border`, `status.neutral.bg`, `status.replay.bg`, `skeleton`, `overlay.scrim`.
 
@@ -47,16 +48,32 @@ The dark boards are copies of the light boards with the same token bindings. The
   - First-load failure, no data: warning banner "Couldn't load dead jobs" + API detail + **Refresh now**; chip **Offline**.
   - Cached data present: stale banner "Can't reach the API" / "Retrying every few seconds; lists may be stale."; chip **Stale · retrying**.
   - Banner placement: top of the content, under the header.
-- **Re-queue failure (not drawn):** suggest Toast / Error with counts, e.g. "2 of 3 re-queued · 1 failed: <reason>", leaving the failed rows selected.
+- **Partial re-queue (board 10):** the API returns 200 with `requeued` and `skipped` lists; each skipped id carries a reason (`no_longer_failed` or `not_found`). The UI shows a warning-tone banner "N re-queued, M skipped" listing the skipped ids and reasons. Re-queued rows leave the list, and skipped rows stay, still selected. A success-only toast would hide the skips.
+- **Attempts (ADR-0002):** re-queue does **not** reset attempts. It keeps the attempt history and raises `max_attempts` to `attempt + original_max_attempts`. A job that died at 2 of 2 next runs as 3 of 4; one that died at 5 of 5 runs as 6 of 10; a Permanent job that died at 1 of 5 runs as 2 of 6. Attempt numbers never repeat, and the Attempts column is not reset to 1.
+- **Failed vs DLQ:** the DLQ is the set of jobs in the failed state, so dead jobs still show under Failed on the Jobs list. `GET /api/dead-letters` and `GET /api/jobs?state=failed` return the same set.
+- **Failure reason:** each DLQ item has `last_error` and a derived `failure_reason`: `exhausted`, `permanent` or `lease_expired`. A Permanent error on the last remaining attempt is reported as `exhausted`. It is shown as a **Reason** pill column before Last error in the list (neutral "Retries exhausted", danger "Permanent", warn "Lease expired") and as a **Reason** field in job detail.
+- **Selection limits:** selection is one page only; select-all belongs to PK-52. The requeue endpoint caps a request at 1000 ids.
 
-## Open questions (Eli / Parker)
+## Field list (list and detail)
 
-1. **Attempts reset:** does re-queue reset attempts, so the next run is attempt 1 of N, and keep the attempt history on the job? Boards 03, 04 and 05 assume both.
-2. **Failed vs DLQ:** how does the Jobs list "Failed" state relate to the DLQ? Do dead jobs leave Jobs, or show there as Failed too?
-3. **Selection scope:** is selection limited to one page? "Select all 142" would overlap PK-52 (bulk replay by filter).
-4. **Partial failure:** what should a partial re-queue failure show? A suggestion is in the behaviour notes; it isn't drawn.
-5. **Discard:** can a dead job be discarded or cancelled from the DLQ? Only re-queue is designed.
-6. **Banner detail:** the first-load banner uses a generic API message, because the DLQ API path and error shape aren't known yet.
+| Field | Source | Notes |
+|---|---|---|
+| Job | job id | link to detail |
+| Kind | job kind | mono |
+| Queue | queue name | mono |
+| Attempts | `attempt` / `max_attempts` | for example 5/5, or 1/5 for a Permanent job that died early |
+| Reason | `failure_reason` | `exhausted` → "Retries exhausted", `permanent` → "Permanent", `lease_expired` → "Lease expired" |
+| Last error | `last_error` | one line, truncated in the list |
+| Died | time the job reached the failed state | relative in the list, exact on detail |
+
+## Open questions: resolved (Eli, PR 86 comment 732)
+
+1. **Attempts reset:** no. Re-queue gives a fresh budget on top and keeps the history (ADR-0002). Boards 03, 04 and 05 show this (for example next run 6 of 10).
+2. **Failed vs DLQ:** dead jobs still show under Failed in Jobs; both views list the same jobs. The list intro note says so.
+3. **Selection scope:** one page only; select-all is PK-52. No change.
+4. **Partial failure:** the API returns 200 with `requeued` and `skipped`. Board 10 shows it.
+5. **Discard or cancel:** out of scope for PK-57. Re-queue only.
+6. **Banner detail:** the first-load banner still uses a generic API message ("The API returned 503 Service Unavailable."), because the API error shape for `/api/dead-letters` isn't known yet. This one is still open.
 
 ## Follow-ups: main-component token mis-bindings (not changed here)
 
