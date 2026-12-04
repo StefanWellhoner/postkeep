@@ -37,15 +37,17 @@ err = client.RegisterSource(src)
 
 ## Dead letter queue
 
-A job lands in the dead letter queue when it will not run again on its own: it ran out of attempts, its handler returned a `postkeep.Permanent` error, or its lease expired on the last attempt. Dead letter jobs keep their stored state `failed`, their attempt history and their event link, on SQLite and Postgres alike.
+A job lands in the dead letter queue when it will not run again on its own: it ran out of attempts, its handler returned a `postkeep.Permanent` error, or its lease expired on the last attempt. Dead letter jobs keep their stored state `failed`, their attempt history and their event link, on SQLite and Postgres alike. `ListDeadLetters` and `ListJobs` with `State: store.JobStateFailed` return the same set.
 
-`Client.ListDeadLetters(ctx, store.DeadLetterOpts{Queue, Kind, Before, Limit})` lists them newest first with the same keyset cursor as `ListJobs`. `Client.RequeueDeadLetters(ctx, ids)` moves a selection (1 to `store.MaxRequeueDeadLetters` ids) back to pending in one transaction, claimable at once and with a fresh attempt budget, as `Client.Retry` gives one job. Ids that are not in the dead letter queue (including ones a previous call already requeued) come back in `NotDead`, unknown ids in `NotFound`, so a repeated call changes nothing. Any other error rolls the whole selection back.
+`Client.ListDeadLetters(ctx, store.DeadLetterOpts{Queue, Kind, Before, Limit})` lists them newest first with the same keyset cursor as `ListJobs`. Each item includes `LastError` and a derived `Reason` (`exhausted`, `permanent`, or `lease_expired`) computed from fields already on the job; there is no extra column. A Permanent error on the last remaining attempt is reported as `exhausted`, because Permanent is not stored, only the inner error text.
+
+`Client.RequeueDeadLetters(ctx, ids)` moves a selection (1 to `store.MaxRequeueDeadLetters` ids) back to pending in one transaction, claimable at once and with a fresh attempt budget, as `Client.Retry` gives one job. Ids that are not in the dead letter queue (including ones a previous call already requeued) or are unknown come back in `Skipped` with reason `no_longer_failed` or `not_found`, so a repeated call changes nothing. Any other error rolls the whole selection back. An empty or oversized selection returns `store.ErrInvalidRequeue`.
 
 ```go
 dead, err := client.ListDeadLetters(ctx, store.DeadLetterOpts{Queue: "mail", Limit: 50})
-// handle err; pick ids
+// handle err; pick ids; dead[i].Reason, dead[i].LastError
 res, err := client.RequeueDeadLetters(ctx, ids)
-// res.Requeued, res.NotDead, res.NotFound
+// res.Requeued, res.Skipped (id + reason)
 ```
 
 Code that drives a `store.Store` without a Client can call `store.ListDeadLetters` and `store.RequeueDeadLetters` directly; they work on any driver, including inside `WithTx`.
