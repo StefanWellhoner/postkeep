@@ -40,8 +40,18 @@ func TestDeadLetters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := jobIDsOf(dead); !slices.Equal(got, []int64{ids[1], ids[0]}) {
-		t.Fatalf("ListDeadLetters = %v, want %v newest first", got, []int64{ids[1], ids[0]})
+	gotIDs := make([]int64, len(dead))
+	for i, d := range dead {
+		gotIDs[i] = d.ID
+		if d.Reason != store.DeadLetterReasonExhausted {
+			t.Fatalf("job %d reason = %q, want exhausted", d.ID, d.Reason)
+		}
+		if d.LastError == "" {
+			t.Fatalf("job %d missing last_error", d.ID)
+		}
+	}
+	if !slices.Equal(gotIDs, []int64{ids[1], ids[0]}) {
+		t.Fatalf("ListDeadLetters = %v, want %v newest first", gotIDs, []int64{ids[1], ids[0]})
 	}
 
 	healthy.Store(true)
@@ -49,7 +59,7 @@ func TestDeadLetters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := jobIDsOf(res.Requeued); !slices.Equal(got, ids) || len(res.NotDead) != 0 || len(res.NotFound) != 0 {
+	if got := jobIDsOf(res.Requeued); !slices.Equal(got, ids) || len(res.Skipped) != 0 {
 		t.Fatalf("RequeueDeadLetters = %+v, want %v requeued", res, ids)
 	}
 	for _, id := range ids {
@@ -60,8 +70,13 @@ func TestDeadLetters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(again.Requeued) != 0 || !slices.Equal(again.NotDead, ids) {
-		t.Fatalf("repeat RequeueDeadLetters = %+v, want all not dead", again)
+	if len(again.Requeued) != 0 || len(again.Skipped) != len(ids) {
+		t.Fatalf("repeat RequeueDeadLetters = %+v, want all skipped", again)
+	}
+	for i, sk := range again.Skipped {
+		if sk.ID != ids[i] || sk.Reason != store.RequeueSkipNotDead {
+			t.Fatalf("skipped[%d] = %+v, want id %d no_longer_failed", i, sk, ids[i])
+		}
 	}
 }
 

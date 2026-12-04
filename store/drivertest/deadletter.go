@@ -12,6 +12,7 @@ import (
 
 var deadLetterCases = []testCase{
 	{"TerminalPathsLand", testDeadLetterTerminalPaths},
+	{"MatchesFailedList", testDeadLetterMatchesFailedList},
 	{"ListFiltersAndCursor", testDeadLetterList},
 	{"RequeueSelection", testDeadLetterRequeue},
 	{"RequeueIsIdempotent", testDeadLetterRequeueIdempotent},
@@ -41,29 +42,48 @@ func deadJob(t *testing.T, s store.Store, queue string, maxAttempts int) store.J
 
 func deadIDs(t *testing.T, s store.Store, opts store.DeadLetterOpts) []int64 {
 	t.Helper()
-	return jobIDs(must(store.ListDeadLetters(ctx(t), s, opts)).get(t))
+	ds := must(store.ListDeadLetters(ctx(t), s, opts)).get(t)
+	out := make([]int64, len(ds))
+	for i, d := range ds {
+		out[i] = d.ID
+	}
+	return out
+}
+
+func wantSkip(t *testing.T, got []store.RequeueSkip, want ...store.RequeueSkip) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Fatalf("Skipped = %+v, want %+v", got, want)
+	}
 }
 
 func testDeadLetterTerminalPaths(t *testing.T, s store.Store) {
 	tests := []struct {
-		name string
-		kill func(t *testing.T, queue string) int64
+		name   string
+		reason store.DeadLetterReason
+		kill   func(t *testing.T, queue string) int64
 	}{
-		{"retries exhausted", func(t *testing.T, queue string) int64 {
+		{"retries exhausted", store.DeadLetterReasonExhausted, func(t *testing.T, queue string) int64 {
 			return deadJob(t, s, queue, 2).ID
 		}},
-		{"max attempt forced", func(t *testing.T, queue string) int64 {
+		{"max attempt forced", store.DeadLetterReasonPermanent, func(t *testing.T, queue string) int64 {
 			j := enqueue(t, s, queue)
 			c := claimOne(t, s, queue, "w", time.Minute)
 			must(s.FailJob(ctx(t), failMax(c, "permanent", time.Now()))).get(t)
 			return j.ID
 		}},
-		{"lease expired on last attempt", func(t *testing.T, queue string) int64 {
+		{"lease expired on last attempt", store.DeadLetterReasonLeaseExpired, func(t *testing.T, queue string) int64 {
 			j := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: queue, Kind: "deliver", MaxAttempts: 1})).get(t)
 			claimOne(t, s, queue, "w", time.Second)
 			if n := must(s.RescueExpired(ctx(t), time.Now().Add(time.Hour))).get(t); n != 1 {
 				t.Fatalf("RescueExpired = %d, want 1", n)
 			}
+			return j.ID
+		}},
+		{"permanent on last attempt is exhausted", store.DeadLetterReasonExhausted, func(t *testing.T, queue string) int64 {
+			j := must(s.EnqueueJob(ctx(t), store.NewJob{Queue: queue, Kind: "deliver", MaxAttempts: 1})).get(t)
+			c := claimOne(t, s, queue, "w", time.Minute)
+			must(s.FailJob(ctx(t), failMax(c, "fatal", time.Now()))).get(t)
 			return j.ID
 		}},
 	}
@@ -72,9 +92,44 @@ func testDeadLetterTerminalPaths(t *testing.T, s store.Store) {
 			queue := "dl-" + tt.name
 			id := tt.kill(t, queue)
 			live := enqueue(t, s, queue) // still pending: must not be listed
-			got := deadIDs(t, s, store.DeadLetterOpts{Queue: queue})
-			if !slices.Equal(got, []int64{id}) {
-				t.Fatalf("dead letters = %v, want [%d] (pending job %d excluded)", got, id, live.ID)
+			ds := must(store.ListDeadLetters(ctx(t), s, store.DeadLetterOpts{Queue: queue})).get(t)
+			if len(ds) != 1 || ds[0].ID != id {
+				t.Fatalf("dead letters = %+v, want [%d] (pending job %d excluded)", ds, id, live.ID)
+			}
+			if ds[0].Reason != tt.reason {
+				t.Fatalf("reason = %q, want %q (last_error %q)", ds[0].Reason, tt.reason, ds[0].LastError)
+			}
+		})
+	}
+}
+
+func testDeadLetterMatchesFailedList(t *testing.T, s store.Store) {
+	deadJob(t, s, "dl-match-a", 1)
+	deadJob(t, s, "dl-match-b", 1)
+	enqueue(t, s, "dl-match-a") // pending
+	done := enqueue(t, s, "dl-match-a")
+	cj := claimOne(t, s, "dl-match-a", "w", time.Minute)
+	must(s.CompleteJob(ctx(t), store.CompleteOpts{JobID: cj.ID, WorkerID: cj.LeaseOwner, Attempt: cj.Attempt})).get(t)
+	cancelled := enqueue(t, s, "dl-match-b")
+	must(s.CancelJob(ctx(t), cancelled.ID)).get(t)
+	_ = done
+
+	for _, opts := range []struct {
+		name  string
+		queue string
+		kind  string
+		limit int
+	}{
+		{"all", "", "", 0},
+		{"queue a", "dl-match-a", "", 0},
+		{"kind", "", "deliver", 0},
+		{"limit", "", "", 1},
+	} {
+		t.Run(opts.name, func(t *testing.T) {
+			dead := deadIDs(t, s, store.DeadLetterOpts{Queue: opts.queue, Kind: opts.kind, Limit: opts.limit})
+			failed := jobIDs(must(s.ListJobs(ctx(t), store.ListJobsOpts{Queue: opts.queue, Kind: opts.kind, State: store.JobStateFailed, Limit: opts.limit})).get(t))
+			if !slices.Equal(dead, failed) {
+				t.Fatalf("ListDeadLetters = %v, ListJobs(state=failed) = %v", dead, failed)
 			}
 		})
 	}
@@ -122,9 +177,10 @@ func testDeadLetterRequeue(t *testing.T, s store.Store) {
 	if got := jobIDs(res.Requeued); !slices.Equal(got, []int64{a.ID, b.ID}) {
 		t.Fatalf("Requeued = %v, want [%d %d]", got, a.ID, b.ID)
 	}
-	if !slices.Equal(res.NotDead, []int64{pending.ID}) || !slices.Equal(res.NotFound, []int64{424242}) {
-		t.Fatalf("NotDead = %v, NotFound = %v, want [%d], [424242]", res.NotDead, res.NotFound, pending.ID)
-	}
+	wantSkip(t, res.Skipped,
+		store.RequeueSkip{ID: pending.ID, Reason: store.RequeueSkipNotDead},
+		store.RequeueSkip{ID: 424242, Reason: store.RequeueSkipNotFound},
+	)
 	for _, j := range res.Requeued {
 		wantState(t, j, store.JobStatePending)
 		// ADR-0002 budget: attempt kept, fresh enqueue-time N on top.
@@ -153,9 +209,10 @@ func testDeadLetterRequeueIdempotent(t *testing.T, s store.Store) {
 		t.Fatalf("first requeue = %+v, want one requeued", first)
 	}
 	second := must(store.RequeueDeadLetters(ctx(t), s, []int64{a.ID})).get(t)
-	if len(second.Requeued) != 0 || !slices.Equal(second.NotDead, []int64{a.ID}) {
-		t.Fatalf("second requeue = %+v, want nothing requeued and [%d] not dead", second, a.ID)
+	if len(second.Requeued) != 0 {
+		t.Fatalf("second requeue requeued = %+v, want none", second.Requeued)
 	}
+	wantSkip(t, second.Skipped, store.RequeueSkip{ID: a.ID, Reason: store.RequeueSkipNotDead})
 	got := must(s.GetJob(ctx(t), a.ID)).get(t)
 	if got.MaxAttempts != first.Requeued[0].MaxAttempts || !got.UpdatedAt.Equal(first.Requeued[0].UpdatedAt) {
 		t.Fatalf("job changed by repeat requeue: %+v, want %+v", got, first.Requeued[0])

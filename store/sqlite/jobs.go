@@ -12,10 +12,6 @@ import (
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
-// leaseExpiredError is recorded on the attempt (and job) when RescueExpired
-// reclaims a job whose worker stopped extending its lease.
-const leaseExpiredError = "lease expired"
-
 // EnqueueJob implements store.JobStore. The queue is created if missing.
 // MaxAttempts <= 0 is stored as 1. A missing EventID fails with ErrNotFound.
 func (s *session) EnqueueJob(ctx context.Context, j store.NewJob) (store.Job, error) {
@@ -517,13 +513,13 @@ func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, erro
 			return mapErr("rescue expired: list", err)
 		}
 		for _, j := range rs {
-			if err := insertJobAttempt(ctx, q, j, now, leaseExpiredError, store.AttemptMeta{}); err != nil {
+			if err := insertJobAttempt(ctx, q, j, now, store.LeaseExpiredError, store.AttemptMeta{}); err != nil {
 				return mapErr(fmt.Sprintf("rescue expired: job %d: record attempt", j.ID), err)
 			}
 			if j.Attempt >= j.MaxAttempts {
 				if _, err := q.FinishJob(ctx, FinishJobParams{
 					State:     string(store.JobStateFailed),
-					LastError: leaseExpiredError,
+					LastError: store.LeaseExpiredError,
 					Now:       toNanos(s.now()),
 					ID:        j.ID,
 					WorkerID:  j.LeaseOwner,
@@ -535,7 +531,7 @@ func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, erro
 			}
 			if _, err := q.RetryJob(ctx, RetryJobParams{
 				ScheduledAt: toNanos(now),
-				LastError:   leaseExpiredError,
+				LastError:   store.LeaseExpiredError,
 				Now:         toNanos(s.now()),
 				ID:          j.ID,
 				WorkerID:    j.LeaseOwner,
