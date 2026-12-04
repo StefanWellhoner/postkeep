@@ -4,6 +4,8 @@ The root `postkeep` package is the embeddable API: build a `Client` over a store
 
 `postkeep.NewSQLite(ctx, path, opts...)` opens (creating if needed) the SQLite database, applies pending migrations and returns an opaque `*postkeep.SQLite` that you pass to `postkeep.New`. You close it yourself, after `Stop`. The path must be a file path: in-memory databases are rejected, and so is a path containing `?`. Options: `WithSQLiteMaxBodyBytes`, `WithSQLiteMaxHeaderBytes`, `WithSQLiteBusyTimeout` and `WithSQLiteReadConns`; omitted ones keep the driver defaults (1 MiB body cap, 64 KiB header cap, 5 s busy timeout, 4 read connections). `(*SQLite).IncrementalVacuum` returns freed pages to the disk after a retention purge; the Client's retention loop already calls it, capped at 1000 pages. The SQLite driver also purges expired events in batches of 500 so a large cleanup does not hold the writer lock for one huge DELETE. See [ADR-0005](adr/0005-expose-a-top-level-sqlite-store-constructor.md). Importing `store/sqlite` and calling `sqlite.OpenDB` still works, and `postkeepd` keeps using it for its `Ready` hook.
 
+To store everything in Postgres instead, and to enqueue jobs inside your own transactions, use `postkeep.NewPostgres` and `Client.EnqueueTx`. See [Using Postgres from the library](postgres.md).
+
 ```go
 db, err := postkeep.NewSQLite(ctx, "postkeep.db") // creates the file, applies migrations
 if err != nil {
