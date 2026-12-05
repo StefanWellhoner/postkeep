@@ -27,6 +27,9 @@ func (s *session) EnqueueJob(ctx context.Context, j store.NewJob) (store.Job, er
 	if j.Kind == "" {
 		return store.Job{}, errors.New("postgres: enqueue job: kind is required")
 	}
+	if err := store.CheckJobTexts(j); err != nil {
+		return store.Job{}, fmt.Errorf("postgres: enqueue job: %w", err)
+	}
 	now := s.now()
 	scheduled := now
 	if !j.ScheduledAt.IsZero() {
@@ -181,6 +184,7 @@ func heldJob(ctx context.Context, q *Queries, op string, id int64, workerID stri
 // metadata. A missing or zero HTTP status is stored as NULL, never 0.
 func insertJobAttempt(ctx context.Context, q *Queries, j PostkeepJob, now time.Time, errMsg string, meta store.AttemptMeta) error {
 	out, truncated, orig := store.BoundAttemptOutput(meta.Output, meta.OutputTruncated)
+	errMsg = store.SanitizeText(errMsg)
 	started := now
 	if j.AttemptedAt != nil {
 		started = *j.AttemptedAt
@@ -244,6 +248,7 @@ func (s *session) CompleteJob(ctx context.Context, opts store.CompleteOpts) (sto
 // MaxAttempt false the job returns to pending at *RetryAt and claim loops
 // are woken; otherwise it becomes failed.
 func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, error) {
+	opts.Error = store.SanitizeText(opts.Error)
 	now := s.now()
 	var out store.Job
 	err := s.write(ctx, func(q *Queries, wake *bool) error {

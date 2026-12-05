@@ -20,4 +20,10 @@ var (
 	// ErrHeadersTooLarge means an event's encoded headers exceed the
 	// configured size cap.
 	ErrHeadersTooLarge = errors.New("store: headers too large")
+
+	// ErrInvalidInput means a text field contained a NUL byte or was not
+	// valid UTF-8. Identifying fields (source, endpoint, queue, kind,
+	// dedupe key, content type) are rejected; free-text diagnostics are
+	// sanitised instead. See CheckText and SanitizeText.
+	ErrInvalidInput = errors.New("store: invalid input")
 )

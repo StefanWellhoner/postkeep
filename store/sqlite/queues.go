@@ -15,6 +15,9 @@ func (s *session) EnsureQueue(ctx context.Context, name string) (store.Queue, er
 	if name == "" {
 		return store.Queue{}, errEmptyQueueName
 	}
+	if err := store.CheckText("queue", name); err != nil {
+		return store.Queue{}, fmt.Errorf("sqlite: ensure queue: %w", err)
+	}
 	var out store.Queue
 	err := s.write(ctx, func(q *Queries, _ *bool) error {
 		r, err := q.EnsureQueue(ctx, EnsureQueueParams{Name: name, Now: toNanos(s.now())})
