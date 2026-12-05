@@ -189,10 +189,11 @@ describe("DeadLettersPage", () => {
       within(dialog).getByRole("button", { name: "Re-queue 2 jobs" }),
     );
 
-    // Both the toast and the banner (board 10) carry the summary.
+    // Board 10: the warning banner carries the summary; there is no toast.
     await waitFor(() => {
-      expect(screen.getAllByText("1 re-queued, 1 skipped").length).toBe(2);
+      expect(screen.getByText("1 re-queued, 1 skipped")).toBeTruthy();
     });
+    expect(screen.getAllByText("1 re-queued, 1 skipped")).toHaveLength(1);
     expect(screen.getByText("job 9 skipped: no longer failed.")).toBeTruthy();
     // The skipped row stays selected.
     expect(screen.getByText("1 selected")).toBeTruthy();

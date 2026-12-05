@@ -163,17 +163,11 @@ function DeadLettersPage() {
           color: "success",
         });
       } else {
+        // Board 10: a persistent warning banner lists the skipped ids.
+        // There is no toast for a partial result (the success toast stays).
         setPartial({
           requeued: result.requeued.length,
           skipped: result.skipped,
-        });
-        pushToast({
-          title: partialTitle(result.requeued.length, result.skipped.length),
-          message: result.skipped
-            .map((skip) => `job ${skip.id}: ${skipReasonLabel(skip.reason)}`)
-            .join("; "),
-          color: "warning",
-          duration: null,
         });
       }
     } catch (error) {
