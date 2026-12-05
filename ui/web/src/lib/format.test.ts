@@ -6,6 +6,7 @@ import {
   formatCompactCount,
   formatCount,
   formatDuration,
+  formatRelative,
   formatRange,
   formatTimestamp,
   isZeroTime,
@@ -101,5 +102,24 @@ describe("isWithinRetention", () => {
 
   it("is false for an unparseable timestamp", () => {
     expect(isWithinRetention("nope", Date.parse(created))).toBe(false);
+  });
+});
+
+describe("formatRelative", () => {
+  const now = Date.parse("2026-11-11T12:00:00Z");
+  const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
+
+  it("reads as a short relative time", () => {
+    expect(formatRelative(ago(5), now)).toBe("just now");
+    expect(formatRelative(ago(59), now)).toBe("just now");
+    expect(formatRelative(ago(60), now)).toBe("1m ago");
+    expect(formatRelative(ago(59 * 60), now)).toBe("59m ago");
+    expect(formatRelative(ago(3 * 3600), now)).toBe("3h ago");
+    expect(formatRelative(ago(2 * 86400), now)).toBe("2d ago");
+  });
+
+  it("treats a future time as just now and passes junk through", () => {
+    expect(formatRelative(ago(-30), now)).toBe("just now");
+    expect(formatRelative("not a date", now)).toBe("not a date");
   });
 });

@@ -4,6 +4,8 @@ export { default as Button } from "./Button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./Button";
 export { default as Card } from "./Card";
 export type { CardProps, CardSize } from "./Card";
+export { default as Checkbox } from "./Checkbox";
+export type { CheckboxProps } from "./Checkbox";
 export { default as Dialog } from "./Dialog";
 export type { DialogProps, DialogSize } from "./Dialog";
 export { default as Flex } from "./Flex";
