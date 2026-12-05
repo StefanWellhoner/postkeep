@@ -7,14 +7,17 @@ import {
 import {
   defaultListLimit,
   fetchCounts,
+  fetchDeadLetters,
   fetchEventTimeline,
   fetchEvents,
   fetchJobs,
   fetchQueues,
   pauseQueue,
   replayEvent,
+  requeueDeadLetters,
   resumeQueue,
   retryJob,
+  type DeadLettersQuery,
   type EventsQuery,
   type JobsQuery,
   APIError,
@@ -56,6 +59,7 @@ export const queryKeys = {
   events: (query: EventsQuery) => ["events", query] as const,
   jobs: (query: JobsQuery) => ["jobs", query] as const,
   queues: (query: QueuesQuery) => ["queues", query] as const,
+  deadLetters: (query: DeadLettersQuery) => ["dead-letters", query] as const,
   eventTimeline: (id: number) => ["event-timeline", id] as const,
 };
 
@@ -106,6 +110,15 @@ export function useJobsQuery(query: JobsQuery = {}) {
   });
 }
 
+export function useDeadLettersQuery(query: DeadLettersQuery = {}) {
+  const request = { limit: defaultListLimit, ...query };
+  return useQuery({
+    queryKey: queryKeys.deadLetters(request),
+    queryFn: () => fetchDeadLetters(request),
+    ...listQueryOptions,
+  });
+}
+
 export function useQueuesQuery(query: QueuesQuery = {}) {
   const request = { limit: defaultListLimit, ...query };
   return useQuery({
@@ -149,6 +162,16 @@ export function useRetryJobMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: retryJob,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
+    },
+  });
+}
+
+export function useRequeueDeadLettersMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: requeueDeadLetters,
     onSuccess: async () => {
       await queryClient.invalidateQueries();
     },

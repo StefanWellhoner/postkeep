@@ -5,11 +5,13 @@ import {
   csrfRequestHeader,
   csrfRequestValue,
   fetchCounts,
+  fetchDeadLetters,
   fetchEventTimeline,
   fetchEvents,
   pauseQueue,
   replayEvent,
   requestHeaders,
+  requeueDeadLetters,
   resumeQueue,
   retryJob,
 } from "./client";
@@ -17,6 +19,7 @@ import { countNewerEvents } from "./query";
 import {
   eventFixture,
   isoNow,
+  deadLetterFixture,
   jobFixture,
   retriedPendingJobItem,
   timelineFixture,
@@ -280,5 +283,120 @@ describe("replayEvent", () => {
       vi.fn(() => jsonResponse({ jobs: [{ id: "nope" }] })),
     );
     await expect(replayEvent(21)).rejects.toBeInstanceOf(APIValidationError);
+  });
+});
+
+describe("fetchDeadLetters", () => {
+  it("parses items with failure_reason and sends the filters", async () => {
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      jsonResponse({
+        jobs: [deadLetterFixture(7, { failure_reason: "lease_expired" })],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await fetchDeadLetters({
+      limit: 21,
+      before: "40",
+      queue: "mail",
+      kind: "mail.send",
+    });
+    expect(result.jobs[0]?.failure_reason).toBe("lease_expired");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/dead-letters?limit=21&before=40&queue=mail&kind=mail.send",
+    );
+    expect(
+      new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has(csrfRequestHeader),
+    ).toBe(false);
+  });
+
+  it("rejects an unknown failure_reason", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        jsonResponse({
+          jobs: [{ ...deadLetterFixture(7), failure_reason: "mystery" }],
+        }),
+      ),
+    );
+    await expect(fetchDeadLetters()).rejects.toBeInstanceOf(APIValidationError);
+  });
+
+  it("rejects an item without failure_reason", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ jobs: [jobFixture(7)] })),
+    );
+    await expect(fetchDeadLetters()).rejects.toBeInstanceOf(APIValidationError);
+  });
+
+  it("raises APIError with the error string", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ error: "list dead letters failed" }, 500)),
+    );
+    await expect(fetchDeadLetters()).rejects.toMatchObject({
+      name: "APIError",
+      status: 500,
+      message: "list dead letters failed",
+    } satisfies Partial<APIError>);
+  });
+});
+
+describe("requeueDeadLetters", () => {
+  it("POSTs the ids as JSON with X-Postkeep-Request and parses the result", async () => {
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      jsonResponse({
+        requeued: [jobFixture(7)],
+        skipped: [{ id: 9, reason: "no_longer_failed" }],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await requeueDeadLetters([7, 9]);
+    expect(result.requeued.map((job) => job.id)).toEqual([7]);
+    expect(result.skipped).toEqual([{ id: 9, reason: "no_longer_failed" }]);
+    const [path, init] = fetchMock.mock.calls[0] ?? [];
+    expect(path).toBe("/api/dead-letters/requeue");
+    expect(init).toMatchObject({ method: "POST" });
+    expect(JSON.parse(String(init?.body))).toEqual({ ids: [7, 9] });
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Content-Type")).toBe("application/json");
+    expect(headers.get(csrfRequestHeader)).toBe(csrfRequestValue);
+  });
+
+  it("accepts a skip reason it does not know", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        jsonResponse({
+          requeued: [],
+          skipped: [{ id: 9, reason: "something_new" }],
+        }),
+      ),
+    );
+    await expect(requeueDeadLetters([9])).resolves.toMatchObject({
+      skipped: [{ id: 9, reason: "something_new" }],
+    });
+  });
+
+  it("raises APIError on 400", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ error: "invalid ids" }, 400)),
+    );
+    await expect(requeueDeadLetters([])).rejects.toMatchObject({
+      name: "APIError",
+      status: 400,
+      message: "invalid ids",
+    } satisfies Partial<APIError>);
+  });
+
+  it("rejects a malformed result", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => jsonResponse({ requeued: [] })),
+    );
+    await expect(requeueDeadLetters([1])).rejects.toBeInstanceOf(
+      APIValidationError,
+    );
   });
 });
