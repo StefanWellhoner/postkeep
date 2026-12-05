@@ -331,6 +331,45 @@ func TestOversizeRefused(t *testing.T) {
 	})
 }
 
+func TestInvalidInput400(t *testing.T) {
+	c := webhook.Config{Endpoints: []webhook.Endpoint{
+		{Name: "open", DedupeHeader: "Delivery-Id"},
+	}}
+	e := setup(t, 0, c)
+	tests := []struct {
+		name string
+		hdr  http.Header
+	}{
+		{"content-type NUL", http.Header{"Content-Type": []string{"app\x00json"}}},
+		{"content-type invalid UTF-8", http.Header{"Content-Type": []string{"app/\xffjson"}}},
+		{"dedupe NUL", http.Header{"Delivery-Id": []string{"d\x00-1"}}},
+		{"dedupe invalid UTF-8", http.Header{"Delivery-Id": []string{"d\xff-1"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/in/open", bytes.NewReader([]byte("hi")))
+			req.Header = tt.hdr.Clone()
+			rr := httptest.NewRecorder()
+			e.handler.ServeHTTP(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body %q", rr.Code, rr.Body.String())
+			}
+			if got := rr.Body.String(); got != "invalid input\n" {
+				t.Fatalf("body = %q", got)
+			}
+			if n := countEvents(t, e.db); n != 0 {
+				t.Fatalf("stored %d events", n)
+			}
+		})
+	}
+	t.Run("binary body accepted", func(t *testing.T) {
+		resp := post(t, e.srv.URL+"/in/open", []byte{0, 1, 0xff}, nil)
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("status = %d", resp.StatusCode)
+		}
+	})
+}
+
 func encodeWebhookHeaders(method, path string, hdr http.Header) (string, error) {
 	h := make(map[string]string, len(hdr)+2)
 	for k, v := range hdr {
