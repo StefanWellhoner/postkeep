@@ -8,6 +8,13 @@ function countLabel(value: number | undefined): string | undefined {
   return value === undefined ? undefined : formatCompactCount(value);
 }
 
+/** The Dead letter count is the number of failed jobs; it is hidden at zero. */
+function deadLetterCountLabel(value: number | undefined): string | undefined {
+  return value === undefined || value === 0
+    ? undefined
+    : formatCompactCount(value);
+}
+
 export function navigationForCounts(
   counts: Counts | undefined,
 ): SideNavSection[] {
@@ -31,6 +38,11 @@ export function navigationForCounts(
       items: [
         { label: "Jobs", to: "/jobs" },
         { label: "Queues", to: "/queues", count: countLabel(counts?.queues) },
+        {
+          label: "Dead letter",
+          to: "/dead-letters",
+          count: deadLetterCountLabel(counts?.jobs.failed),
+        },
       ],
     },
     {

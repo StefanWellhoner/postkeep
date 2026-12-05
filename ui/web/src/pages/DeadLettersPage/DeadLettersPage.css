@@ -1,0 +1,82 @@
+.dead-letters__bulk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: 8px;
+  background-color: var(--color-accent-subtle);
+}
+
+.dead-letters__bulk-count {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dead-letters__bulk-action {
+  margin-inline-start: auto;
+}
+
+.dead-letters__check {
+  width: 40px;
+}
+
+.dead-letters__row--selected > td {
+  background-color: var(--color-accent-subtle);
+}
+
+.dead-letters__error {
+  display: block;
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dead-letters__skeleton-row {
+  grid-template-columns: 2rem 5rem 6rem 5rem 4rem 7rem 1fr 4rem 5rem;
+}
+
+.dead-letters__skips {
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.dead-letters__dialog-copy,
+.dead-letters__dialog-note {
+  margin: 0 0 12px;
+}
+
+.dead-letters__dialog-note {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.dead-letters__link-button {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--color-secondary-border);
+  border-radius: 6px;
+  color: var(--color-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.dead-letters__link-button:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.dead-letters__link-button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.dead-letters__link-button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}

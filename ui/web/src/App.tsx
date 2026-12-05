@@ -10,6 +10,7 @@ const OverviewPage = lazy(() => import("./pages/OverviewPage"));
 const EventsPage = lazy(() => import("./pages/EventsPage"));
 const JobsPage = lazy(() => import("./pages/JobsPage"));
 const QueuesPage = lazy(() => import("./pages/QueuesPage"));
+const DeadLettersPage = lazy(() => import("./pages/DeadLettersPage"));
 const EventDetailPage = lazy(() => import("./pages/EventDetailPage"));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
@@ -41,6 +42,7 @@ function App() {
               <Route path="/events" element={<EventsPage />} />
               <Route path="/jobs" element={<JobsPage />} />
               <Route path="/queues" element={<QueuesPage />} />
+              <Route path="/dead-letters" element={<DeadLettersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
