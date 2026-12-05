@@ -296,6 +296,9 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request, in source.Ingeste
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrInvalidInput):
+		s.log.Debug().Err(err).Msg("webhook ingest rejected: invalid input")
+		http.Error(w, "invalid input", http.StatusBadRequest)
 	case errors.Is(err, store.ErrBodyTooLarge), errors.Is(err, store.ErrHeadersTooLarge):
 		s.log.Debug().Err(err).Msg("webhook ingest rejected: too large")
 		http.Error(w, "body too large", http.StatusRequestEntityTooLarge)

@@ -36,6 +36,7 @@ func Run(t *testing.T, open OpenFunc) {
 		{"Notifier", notifierCases},
 		{"WithTx", txCases},
 		{"DeadLetter", deadLetterCases},
+		{"InvalidInput", invalidInputCases},
 	}
 	for _, g := range groups {
 		t.Run(g.name, func(t *testing.T) {

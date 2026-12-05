@@ -21,6 +21,9 @@ func (s *session) EnqueueJob(ctx context.Context, j store.NewJob) (store.Job, er
 	if j.Kind == "" {
 		return store.Job{}, errors.New("sqlite: enqueue job: kind is required")
 	}
+	if err := store.CheckJobTexts(j); err != nil {
+		return store.Job{}, fmt.Errorf("sqlite: enqueue job: %w", err)
+	}
 	now := s.now()
 	scheduled := j.ScheduledAt
 	if scheduled.IsZero() {
@@ -191,6 +194,7 @@ func bool01(v bool) int64 {
 // A missing or zero HTTP status is stored as NULL, never 0.
 func insertJobAttempt(ctx context.Context, q *Queries, j Job, now time.Time, errMsg string, meta store.AttemptMeta) error {
 	out, truncated, orig := store.BoundAttemptOutput(meta.Output, meta.OutputTruncated)
+	errMsg = store.SanitizeText(errMsg)
 	params := InsertAttemptParams{
 		JobID:           j.ID,
 		Number:          j.Attempt,
@@ -253,6 +257,7 @@ func (s *session) CompleteJob(ctx context.Context, opts store.CompleteOpts) (sto
 // store.MaxAttemptOutputBytes (64 KiB). The attempt row and state change
 // are written in one transaction; a stale lease matches no row and rolls back.
 func (s *session) FailJob(ctx context.Context, opts store.FailOpts) (store.Job, error) {
+	opts.Error = store.SanitizeText(opts.Error)
 	now := s.now()
 	var out store.Job
 	err := s.write(ctx, func(q *Queries, wake *bool) error {
