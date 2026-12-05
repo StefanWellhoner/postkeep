@@ -276,6 +276,40 @@ func (c *Client) Retry(ctx context.Context, id int64) (store.Job, error) {
 	return j, nil
 }
 
+// ListDeadLetters returns jobs in the dead letter queue (retries exhausted,
+// a permanent failure, or a lease that expired on the last attempt),
+// newest first with a keyset cursor. Each item includes a derived
+// failure reason; see store.DeadLetterReasonOf. See store.ListDeadLetters.
+func (c *Client) ListDeadLetters(ctx context.Context, opts store.DeadLetterOpts) ([]store.DeadLetter, error) {
+	js, err := store.ListDeadLetters(ctx, c.store, opts)
+	if err != nil {
+		return nil, fmt.Errorf("postkeep: %w", err)
+	}
+	return js, nil
+}
+
+// RequeueDeadLetters moves the selected dead letter jobs back to pending in
+// one transaction, each with a fresh attempt budget as Retry gives. Ids not
+// in the dead letter queue (including ones already requeued) or unknown are
+// reported in Skipped with a reason, so repeating it is a no-op. An empty
+// or oversized selection returns store.ErrInvalidRequeue (wrapped). Wakes
+// the claim loop when anything was requeued.
+func (c *Client) RequeueDeadLetters(ctx context.Context, ids []int64) (store.RequeueResult, error) {
+	res, err := store.RequeueDeadLetters(ctx, c.store, ids)
+	if err != nil {
+		return store.RequeueResult{}, fmt.Errorf("postkeep: %w", err)
+	}
+	if len(res.Requeued) > 0 {
+		requeued := make([]int64, len(res.Requeued))
+		for i, j := range res.Requeued {
+			requeued[i] = j.ID
+		}
+		c.log.Info().Ctx(ctx).Ints64("job_ids", requeued).Int("skipped", len(res.Skipped)).Msg("dead letters requeued")
+		c.wake()
+	}
+	return res, nil
+}
+
 // Cancel moves a pending or running job to JobStateCancelled. Finished jobs
 // return the store's ErrConflict (wrapped). Wakes the claim loop so a freed
 // worker slot can be reused promptly after a running job is cancelled.

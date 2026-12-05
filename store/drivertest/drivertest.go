@@ -35,6 +35,7 @@ func Run(t *testing.T, open OpenFunc) {
 		{"Lease", leaseCases},
 		{"Notifier", notifierCases},
 		{"WithTx", txCases},
+		{"DeadLetter", deadLetterCases},
 	}
 	for _, g := range groups {
 		t.Run(g.name, func(t *testing.T) {

@@ -106,6 +106,8 @@ func (h apiHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc(resumePattern, h.serveResume)
 	mux.HandleFunc(retryPattern, h.serveRetryJob)
 	mux.HandleFunc(cancelPattern, h.serveCancelJob)
+	mux.Handle(deadLettersPattern, withETag(http.HandlerFunc(h.serveDeadLetters)))
+	mux.HandleFunc(requeuePattern, h.serveRequeueDeadLetters)
 }
 
 // logAPIError records a 500 with the error, route and status only — never

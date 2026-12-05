@@ -14,10 +14,6 @@ import (
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
-// leaseExpiredError is recorded on the attempt (and job) when RescueExpired
-// reclaims a job whose worker stopped extending its lease.
-const leaseExpiredError = "lease expired"
-
 // defaultMaxAttempts replaces a non-positive NewJob.MaxAttempts.
 const defaultMaxAttempts = 1
 
@@ -512,13 +508,13 @@ func (s *session) RescueExpired(ctx context.Context, now time.Time) (int64, erro
 // rescueOne records the lease-expired attempt for j and either fails it (at
 // max attempts) or makes it claimable at at.
 func rescueOne(ctx context.Context, q *Queries, j PostkeepJob, at time.Time) error {
-	if err := insertJobAttempt(ctx, q, j, at, leaseExpiredError, store.AttemptMeta{}); err != nil {
+	if err := insertJobAttempt(ctx, q, j, at, store.LeaseExpiredError, store.AttemptMeta{}); err != nil {
 		return mapErr(fmt.Sprintf("rescue expired: job %d: record attempt", j.ID), err)
 	}
 	if j.Attempt >= j.MaxAttempts {
 		if _, err := q.FinishJob(ctx, FinishJobParams{
 			State:     string(store.JobStateFailed),
-			LastError: leaseExpiredError,
+			LastError: store.LeaseExpiredError,
 			Now:       at,
 			ID:        j.ID,
 			WorkerID:  j.LeaseOwner,
@@ -530,7 +526,7 @@ func rescueOne(ctx context.Context, q *Queries, j PostkeepJob, at time.Time) err
 	}
 	if _, err := q.RetryJob(ctx, RetryJobParams{
 		ScheduledAt: at,
-		LastError:   leaseExpiredError,
+		LastError:   store.LeaseExpiredError,
 		Now:         at,
 		ID:          j.ID,
 		WorkerID:    j.LeaseOwner,

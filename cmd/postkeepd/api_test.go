@@ -94,6 +94,8 @@ func TestAPIRequiresAuth(t *testing.T) {
 		{http.MethodPost, "/api/queues/default/resume"},
 		{http.MethodPost, "/api/jobs/1/retry"},
 		{http.MethodPost, "/api/jobs/1/cancel"},
+		{http.MethodGet, "/api/dead-letters"},
+		{http.MethodPost, "/api/dead-letters/requeue"},
 	}
 	for _, p := range paths {
 		t.Run(p.method+" "+p.path+" unauthenticated", func(t *testing.T) {
