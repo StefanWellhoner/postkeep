@@ -2,7 +2,6 @@ package sqlite_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -44,8 +43,5 @@ func TestReadsDoNotRevalidateLegacyText(t *testing.T) {
 	}
 	if len(listed) != 1 || listed[0].ID != id || listed[0].Source != ev.Source {
 		t.Fatalf("ListEvents = %+v", listed)
-	}
-	if errors.Is(err, store.ErrInvalidInput) {
-		t.Fatal("read path returned ErrInvalidInput")
 	}
 }
