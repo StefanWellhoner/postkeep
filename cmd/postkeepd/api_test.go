@@ -403,6 +403,36 @@ func TestAPIJobsDisplayStateAndLimit(t *testing.T) {
 	}
 }
 
+func TestAPIListFiltersRejectInvalidText(t *testing.T) {
+	s := openTestDB(t)
+	h := apiMux(s, nil, zerolog.Nop(), apiExtras{})
+	cases := []struct{ path, want string }{
+		{"/api/events?input=git%00hub", "invalid input"},
+		{"/api/events?input=git%FFhub", "invalid input"},
+		{"/api/jobs?queue=ord%00ers", "invalid queue"},
+		{"/api/jobs?queue=ord%FFers", "invalid queue"},
+		{"/api/jobs?kind=del%00iver", "invalid kind"},
+		{"/api/jobs?kind=del%FFiver", "invalid kind"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.path, func(t *testing.T) {
+			rr := doAPI(h, http.MethodGet, tt.path)
+			if rr.Code != http.StatusBadRequest || decodeError(t, rr) != tt.want {
+				t.Fatalf("status %d body %s, want 400 %q", rr.Code, rr.Body.Bytes(), tt.want)
+			}
+		})
+	}
+	// Clean filters still succeed, so the cases above did not break the handlers.
+	rr := doAPI(h, http.MethodGet, "/api/events?input=github")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("clean events: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	rr = doAPI(h, http.MethodGet, "/api/jobs?queue=orders&kind=deliver")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("clean jobs: %d %s", rr.Code, rr.Body.Bytes())
+	}
+}
+
 func TestAPIQueuesAndPauseResume(t *testing.T) {
 	ctx := context.Background()
 	s := openTestDB(t)

@@ -69,6 +69,9 @@ func (s *session) ClaimJobs(ctx context.Context, opts store.ClaimOpts) ([]store.
 	if opts.WorkerID == "" {
 		return nil, errors.New("sqlite: claim jobs: worker id is required")
 	}
+	if err := store.CheckText("worker id", opts.WorkerID); err != nil {
+		return nil, fmt.Errorf("sqlite: claim jobs: %w", err)
+	}
 	if opts.Lease <= 0 {
 		return nil, errors.New("sqlite: claim jobs: lease must be positive")
 	}

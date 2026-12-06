@@ -12,6 +12,7 @@ var invalidInputCases = []testCase{
 	{"RejectEventIdentifyingFields", testRejectEventIdentifyingFields},
 	{"RejectJobIdentifyingFields", testRejectJobIdentifyingFields},
 	{"RejectQueueName", testRejectQueueName},
+	{"RejectClaimWorkerID", testRejectClaimWorkerID},
 	{"AcceptBinaryByteFields", testAcceptBinaryByteFields},
 	{"SanitizeFailDiagnostics", testSanitizeFailDiagnostics},
 }
@@ -82,6 +83,30 @@ func testRejectQueueName(t *testing.T, s store.Store) {
 	}
 	if q := must(s.EnsureQueue(ctx(t), "orders")).get(t); q.Name != "orders" {
 		t.Fatalf("queue = %+v", q)
+	}
+}
+
+func testRejectClaimWorkerID(t *testing.T, s store.Store) {
+	must(s.EnsureQueue(ctx(t), "orders")).get(t)
+	j := must(s.EnqueueJob(ctx(t), store.NewJob{
+		Queue: "orders", Kind: "deliver", Args: []byte(`{}`), MaxAttempts: 1,
+	})).get(t)
+	for _, tt := range []struct{ name, worker string }{
+		{"NUL", "w\x00-1"},
+		{"invalid UTF-8", "w\xff-1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := s.ClaimJobs(ctx(t), store.ClaimOpts{
+				Queue: "orders", WorkerID: tt.worker, Lease: time.Minute, Limit: 1,
+			})
+			wantErr(t, err, store.ErrInvalidInput)
+		})
+	}
+	// A clean claim still works, so the cases above did not poison the store
+	// or take the job.
+	held := claimOne(t, s, "orders", "w1", time.Minute)
+	if held.ID != j.ID {
+		t.Fatalf("clean claim got %d, want %d", held.ID, j.ID)
 	}
 }
 

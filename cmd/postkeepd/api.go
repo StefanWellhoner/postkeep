@@ -211,6 +211,14 @@ func (h apiHandler) serveJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	opts := store.ListJobsOpts{Limit: limit, Queue: q.Get("queue"), Kind: q.Get("kind"), Now: h.clock()}
+	if err := store.CheckText("queue", opts.Queue); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid queue")
+		return
+	}
+	if err := store.CheckText("kind", opts.Kind); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid kind")
+		return
+	}
 	if raw := q.Get("state"); raw != "" {
 		st := store.JobState(raw)
 		if !validStoredJobState(st) {
@@ -431,6 +439,9 @@ func (h apiHandler) mutateJob(w http.ResponseWriter, r *http.Request, failOp, co
 
 func parseEventListFilters(q url.Values, opts *store.ListEventsOpts) string {
 	opts.Input = q.Get("input")
+	if err := store.CheckText("input", opts.Input); err != nil {
+		return "invalid input"
+	}
 	if raw := q.Get("received_after"); raw != "" {
 		t, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
