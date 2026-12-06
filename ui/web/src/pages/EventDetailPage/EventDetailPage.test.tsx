@@ -104,6 +104,23 @@ describe("EventDetailPage", () => {
     expect(screen.getByText("HTTP 502 from orders-svc")).toBeTruthy();
   });
 
+  it("shows Received Nx when the event was delivered more than once", async () => {
+    const base = timelineFixture();
+    stubApi({
+      timeline: { ...base, event: { ...base.event, duplicate_count: 2 } },
+    });
+    renderDetail("/events/21");
+    expect(await screen.findByText("Received 3x")).toBeTruthy();
+    expect(screen.getByText("Received 3 times")).toBeTruthy();
+  });
+
+  it("shows no Received Nx for a single delivery", async () => {
+    stubApi();
+    renderDetail("/events/21");
+    expect(await screen.findByText("github")).toBeTruthy();
+    expect(screen.queryByText(/^Received \d+x$/)).toBeNull();
+  });
+
   it("switches the body to raw text", async () => {
     stubApi();
     renderDetail("/events/21");

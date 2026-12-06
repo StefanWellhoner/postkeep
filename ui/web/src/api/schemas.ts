@@ -40,6 +40,7 @@ export const eventItemSchema = z.object({
   content_type: z.string().optional(),
   headers: z.record(z.string(), z.string()),
   dedupe_key: z.string().optional(),
+  duplicate_count: z.number().int().nonnegative().optional(),
   job_count: z.number().int().nonnegative(),
   outcome: eventOutcomeSchema,
 });
@@ -169,6 +170,7 @@ export const timelineEventSchema = z.object({
   headers: z.record(z.string(), z.string()),
   body: base64Schema,
   dedupe_key: z.string().optional(),
+  duplicate_count: z.number().int().nonnegative().optional(),
 });
 
 export const timelineRuleSchema = z.object({
