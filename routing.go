@@ -109,6 +109,7 @@ func (c *Client) Ingest(ctx context.Context, e store.NewEvent) (store.Event, []s
 		return store.Event{}, nil, fmt.Errorf("postkeep: ingest: %w", err)
 	}
 	if ev.DuplicateCount > 0 {
+		c.metrics.duplicates.Add(ctx, 1, metric.WithAttributes(attribute.String("source", ev.Source)))
 		c.log.Info().Ctx(ctx).Int64("event_id", ev.ID).Str("source", ev.Source).Str("endpoint", ev.Endpoint).
 			Int("duplicate_count", ev.DuplicateCount).Msg("duplicate delivery suppressed")
 		return ev, nil, nil

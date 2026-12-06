@@ -49,6 +49,7 @@ Logs are JSON via [zerolog](https://github.com/rs/zerolog); `log_level` / `POSTK
 `GET /metrics` is a Prometheus scrape endpoint, backed by the OpenTelemetry metrics API. The library records the series; postkeepd wires the Prometheus exporter. Names are prefixed `postkeep_`:
 
 - `postkeep_events_ingested_total` — ingested events, by `source`
+- `postkeep_events_duplicates_total` — redeliveries suppressed by dedupe key, by `source`
 - `postkeep_queue_depth` — jobs in a queue, by `queue` and `state` (`pending`, `running`, `failed`)
 - `postkeep_jobs_completed_total` — finished job attempts, by `queue`, `kind` and `outcome` (`completed`, `retry`, `failed`)
 - `postkeep_job_duration_seconds` — attempt duration, same attributes
