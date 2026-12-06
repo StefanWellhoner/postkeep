@@ -76,7 +76,10 @@ export const failureReasons = [
   "permanent",
   "lease_expired",
 ] as const;
-export const failureReasonSchema = z.enum(failureReasons);
+// A plain string so a later server can add a reason without failing the
+// whole list parse (PK-102). The UI shows a neutral "Failed" pill for
+// values outside failureReasons.
+export const failureReasonSchema = z.string().min(1);
 
 export const deadLetterItemSchema = jobItemSchema.extend({
   failure_reason: failureReasonSchema,

@@ -309,7 +309,7 @@ describe("fetchDeadLetters", () => {
     ).toBe(false);
   });
 
-  it("rejects an unknown failure_reason", async () => {
+  it("accepts an unknown failure_reason so the list can still load", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() =>
@@ -318,7 +318,8 @@ describe("fetchDeadLetters", () => {
         }),
       ),
     );
-    await expect(fetchDeadLetters()).rejects.toBeInstanceOf(APIValidationError);
+    const result = await fetchDeadLetters();
+    expect(result.jobs[0]?.failure_reason).toBe("mystery");
   });
 
   it("rejects an item without failure_reason", async () => {
