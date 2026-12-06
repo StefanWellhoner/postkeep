@@ -19,6 +19,9 @@ ALTER TABLE postkeep.events
     ADD COLUMN duplicate_count integer NOT NULL DEFAULT 0,
     ADD COLUMN duplicate_of bigint;
 
+-- Backfill uses a window function and a grouped count, not correlated
+-- subqueries, so it does not depend on the partial events_dedupe_idx
+-- the way the SQLite 0007 updates do.
 WITH grouped AS (
     SELECT id, min(id) OVER (PARTITION BY source, endpoint, dedupe_key) AS first_id
     FROM postkeep.events

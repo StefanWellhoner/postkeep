@@ -17,26 +17,21 @@
 ALTER TABLE events ADD COLUMN duplicate_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE events ADD COLUMN duplicate_of INTEGER;
 
-UPDATE events
-SET duplicate_of = (
-    SELECT MIN(f.id) FROM events AS f
-    WHERE f.source = events.source
-      AND f.endpoint = events.endpoint
-      AND f.dedupe_key = events.dedupe_key
-)
-WHERE dedupe_key <> ''
-  AND id > (
-    SELECT MIN(f.id) FROM events AS f
-    WHERE f.source = events.source
-      AND f.endpoint = events.endpoint
-      AND f.dedupe_key = events.dedupe_key
-  );
+-- The correlated subqueries must repeat f.dedupe_key <> '' so SQLite can
+-- use the still-present partial events_dedupe_idx (v0.1.0 / v6). Without
+-- that predicate the plan is a full scan per row. The count is computed
+-- from the group (COUNT(*)-1) rather than from unindexed duplicate_of.
+UPDATE events SET duplicate_of = (SELECT MIN(f.id) FROM events AS f
+    WHERE f.source = events.source AND f.endpoint = events.endpoint
+      AND f.dedupe_key = events.dedupe_key AND f.dedupe_key <> '')
+WHERE dedupe_key <> '' AND id > (SELECT MIN(f.id) FROM events AS f
+    WHERE f.source = events.source AND f.endpoint = events.endpoint
+      AND f.dedupe_key = events.dedupe_key AND f.dedupe_key <> '');
 
-UPDATE events
-SET duplicate_count = (SELECT COUNT(*) FROM events AS d WHERE d.duplicate_of = events.id)
-WHERE duplicate_of IS NULL
-  AND dedupe_key <> ''
-  AND EXISTS (SELECT 1 FROM events AS d WHERE d.duplicate_of = events.id);
+UPDATE events SET duplicate_count = (SELECT COUNT(*) - 1 FROM events AS f
+    WHERE f.source = events.source AND f.endpoint = events.endpoint
+      AND f.dedupe_key = events.dedupe_key AND f.dedupe_key <> '')
+WHERE dedupe_key <> '' AND duplicate_of IS NULL;
 
 DROP INDEX events_dedupe_idx;
 CREATE UNIQUE INDEX events_dedupe_idx ON events (source, endpoint, dedupe_key)
