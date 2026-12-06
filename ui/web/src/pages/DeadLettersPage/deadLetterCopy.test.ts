@@ -8,6 +8,9 @@ import {
   requeuedMessage,
   requeuedTitle,
   skipReasonLabel,
+  deadLetterCopy,
+  failureReasonColor,
+  failureReasonLabel,
 } from "./deadLetterCopy";
 import { deadLetterFixture } from "../../test/fixtures";
 
@@ -79,5 +82,32 @@ describe("copy helpers", () => {
     expect(skipReasonLabel("no_longer_failed")).toBe("no longer failed");
     expect(skipReasonLabel("not_found")).toBe("not found");
     expect(skipReasonLabel("something_new")).toBe("something_new");
+  });
+});
+
+describe("failureReason fallback", () => {
+  it("labels known reasons and falls back to a neutral Failed pill", () => {
+    expect(failureReasonLabel("exhausted")).toBe("Retries exhausted");
+    expect(failureReasonLabel("permanent")).toBe("Permanent");
+    expect(failureReasonLabel("lease_expired")).toBe("Lease expired");
+    expect(failureReasonLabel("mystery")).toBe("Failed");
+    expect(failureReasonColor("exhausted")).toBe("neutral");
+    expect(failureReasonColor("permanent")).toBe("danger");
+    expect(failureReasonColor("lease_expired")).toBe("warning");
+    expect(failureReasonColor("mystery")).toBe("neutral");
+  });
+});
+
+describe("page copy", () => {
+  it("names Permanent and Lease expired in the intro and empty body", () => {
+    expect(deadLetterCopy.intro).toContain(
+      "Jobs that failed for good: out of retries, a permanent error, or an expired lease",
+    );
+    expect(deadLetterCopy.intro).toContain(
+      "They also show under Failed in Jobs",
+    );
+    expect(deadLetterCopy.emptyBody).toContain(
+      "out of retries, a permanent error, or an expired lease",
+    );
   });
 });

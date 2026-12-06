@@ -52,6 +52,9 @@ describe("DeadLettersPage", () => {
     expect(screen.getByText("1/5")).toBeTruthy();
     expect(screen.getByText("HTTP 502 from orders-svc")).toBeTruthy();
     expect(
+      screen.getByText(/failed for good: out of retries, a permanent error, or an expired lease/),
+    ).toBeTruthy();
+    expect(
       screen.getByText(/They also show under Failed in Jobs/),
     ).toBeTruthy();
     expect(
@@ -290,6 +293,11 @@ describe("DeadLettersPage", () => {
     expect(screen.getByText("list dead letters")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Refresh now" })).toBeTruthy();
     expect(screen.queryByText("No dead jobs")).toBeNull();
+    expect(
+      screen.getByRole("table", { name: "Dead letter jobs" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Reason" })).toBeTruthy();
+    expect(document.querySelectorAll(".skeleton").length).toBeGreaterThan(0);
     await waitFor(() => {
       expect(liveChip().textContent).toContain("Offline");
     });
@@ -300,6 +308,11 @@ describe("DeadLettersPage", () => {
     renderWithProviders(<DeadLettersPage />, { route: "/dead-letters" });
 
     expect(await screen.findByText("No dead jobs")).toBeTruthy();
+    expect(
+      screen.getByText(
+        /fail for good — out of retries, a permanent error, or an expired lease/,
+      ),
+    ).toBeTruthy();
     const link = screen.getByRole("link", { name: "View jobs" });
     expect(link.getAttribute("href")).toBe("/jobs");
   });
@@ -317,5 +330,52 @@ describe("DeadLettersPage", () => {
         ),
       ).toBe(true);
     });
+  });
+
+  it("shows a neutral Failed pill for an unknown failure_reason and still lists the job", async () => {
+    stubApi({
+      deadLetters: {
+        jobs: [deadLetterFixture(7, { failure_reason: "mystery" })],
+      },
+    });
+    renderWithProviders(<DeadLettersPage />, { route: "/dead-letters" });
+
+    expect(await screen.findByText("job 7")).toBeTruthy();
+    const pill = screen.getByText("Failed");
+    expect(pill.className).toContain("status-badge--color-neutral");
+    expect(screen.queryByText("mystery")).toBeNull();
+  });
+
+  it("drops selected ids when their rows leave the page", async () => {
+    const data = { deadLetters: { jobs: rows } };
+    stubApi(data);
+    const { queryClient } = renderWithProviders(<DeadLettersPage />, {
+      route: "/dead-letters",
+    });
+    await screen.findByText("job 7");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select job 7" }));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", { name: "Select job 7" })
+        .checked,
+    ).toBe(true);
+
+    data.deadLetters = { jobs: rows.filter((job) => job.id !== 7) };
+    await queryClient.invalidateQueries({ queryKey: ["dead-letters"] });
+    await waitFor(() => {
+      expect(screen.queryByText("job 7")).toBeNull();
+    });
+    expect(screen.queryByText("1 selected")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Queue" })).toBeTruthy();
+
+    data.deadLetters = { jobs: rows };
+    await queryClient.invalidateQueries({ queryKey: ["dead-letters"] });
+    await screen.findByText("job 7");
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", { name: "Select job 7" })
+        .checked,
+    ).toBe(false);
+    expect(screen.queryByText("1 selected")).toBeNull();
   });
 });

@@ -168,12 +168,25 @@ export function useRetryJobMutation() {
   });
 }
 
+// Re-queue only changes dead-letter, job, count and queue views. Invalidating
+// just those prefixes avoids refetching events and timelines (PK-102).
+const requeueInvalidatePrefixes = [
+  ["dead-letters"],
+  ["jobs"],
+  queryKeys.counts,
+  ["queues"],
+] as const;
+
 export function useRequeueDeadLettersMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: requeueDeadLetters,
     onSuccess: async () => {
-      await queryClient.invalidateQueries();
+      await Promise.all(
+        requeueInvalidatePrefixes.map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      );
     },
   });
 }

@@ -1,17 +1,28 @@
 import type { StatusBadgeColor } from "../../components";
-import type { DeadLetterItem, FailureReason } from "../../api/schemas";
+import type { DeadLetterItem } from "../../api/schemas";
 
-export const failureReasonLabels: Record<FailureReason, string> = {
+export const failureReasonLabels: Record<string, string> = {
   exhausted: "Retries exhausted",
   permanent: "Permanent",
   lease_expired: "Lease expired",
 };
 
-export const failureReasonColors: Record<FailureReason, StatusBadgeColor> = {
+export const failureReasonColors: Record<string, StatusBadgeColor> = {
   exhausted: "neutral",
   permanent: "danger",
   lease_expired: "warning",
 };
+
+const unknownReasonLabel = "Failed";
+
+/** Known reasons keep their labels; anything else is a neutral "Failed" pill. */
+export function failureReasonLabel(reason: string): string {
+  return failureReasonLabels[reason] ?? unknownReasonLabel;
+}
+
+export function failureReasonColor(reason: string): StatusBadgeColor {
+  return failureReasonColors[reason] ?? "neutral";
+}
 
 const skipReasonLabels: Record<string, string> = {
   no_longer_failed: "no longer failed",
@@ -25,7 +36,7 @@ export function skipReasonLabel(reason: string): string {
 export const deadLetterCopy = {
   title: "Dead letter",
   intro:
-    "Jobs that failed their final retry. They also show under Failed in Jobs. Re-queue runs them again.",
+    "Jobs that failed for good: out of retries, a permanent error, or an expired lease. They also show under Failed in Jobs. Re-queue runs them again.",
   bulkHint: "Selection applies to this page only",
   clearSelection: "Clear selection",
   requeue: "Re-queue",
@@ -33,7 +44,8 @@ export const deadLetterCopy = {
   requestFailedTitle: "Couldn't re-queue jobs",
   requestFailedFallback: "Please try again. Your selection was kept.",
   emptyTitle: "No dead jobs",
-  emptyBody: "Jobs that fail their final retry will appear here.",
+  emptyBody:
+    "Jobs that fail for good — out of retries, a permanent error, or an expired lease — will appear here.",
   viewJobs: "View jobs",
   confirmBody:
     "They'll run again on their original queue with a fresh set of retries. Attempt history stays on each job.",

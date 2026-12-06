@@ -36,8 +36,8 @@ import { useCursorPages } from "../../lib/useCursorPages";
 import {
   confirmTitle,
   deadLetterCopy,
-  failureReasonColors,
-  failureReasonLabels,
+  failureReasonColor,
+  failureReasonLabel,
   nextRunsNote,
   partialTitle,
   requeueLabel,
@@ -89,11 +89,32 @@ function DeadLettersPage() {
   const staleError = isPollFailing(query) && Boolean(query.data);
   const pending = requeue.isPending;
 
+  // Drop ids that left this page so a later reappearance (re-failed after
+  // a re-queue elsewhere) does not come back already checked (PK-102).
+  // Adjust during render rather than in an effect, so the prune is applied
+  // before paint and does not trip set-state-in-effect.
+  const visibleIds = useMemo(
+    () => new Set(items.map((job) => job.id)),
+    [items],
+  );
+  const prunedSelectedIds = useMemo(() => {
+    let changed = false;
+    const next = new Set<number>();
+    for (const id of selectedIds) {
+      if (visibleIds.has(id)) next.add(id);
+      else changed = true;
+    }
+    return changed ? next : selectedIds;
+  }, [selectedIds, visibleIds]);
+  if (prunedSelectedIds !== selectedIds) {
+    setSelectedIds(prunedSelectedIds);
+  }
+
   // Selection only counts rows still on this page: a job that left the list
   // (re-queued elsewhere, purged) drops out of it.
   const selected = useMemo(
-    () => items.filter((job) => selectedIds.has(job.id)),
-    [items, selectedIds],
+    () => items.filter((job) => prunedSelectedIds.has(job.id)),
+    [items, prunedSelectedIds],
   );
   const allSelected = items.length > 0 && selected.length === items.length;
   const someSelected = selected.length > 0 && !allSelected;
@@ -315,6 +336,47 @@ function DeadLettersPage() {
           </div>
         ) : null}
 
+        {loadError ? (
+          <Table
+            caption="Dead letter jobs"
+            size="small"
+            className="list-table"
+          >
+            <TableHeader>
+              <TableRow>
+                <TableHead className="dead-letters__check">
+                  <Checkbox
+                    aria-label="Select all jobs on this page"
+                    checked={false}
+                    disabled
+                  />
+                </TableHead>
+                <TableHead>Job</TableHead>
+                <TableHead>Kind</TableHead>
+                <TableHead>Queue</TableHead>
+                <TableHead>Attempts</TableHead>
+                <TableHead>Reason</TableHead>
+                <TableHead>Last error</TableHead>
+                <TableHead>Died</TableHead>
+                <TableHead>
+                  <span className="visually-hidden">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {Array.from({ length: 8 }, (_, index) => (
+                <TableRow key={index} aria-hidden="true">
+                  {Array.from({ length: 9 }, (_, cell) => (
+                    <TableCell key={cell}>
+                      <Skeleton width="100%" height={12} />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : null}
+
         {!isLoading && !loadError && !query.isError && items.length === 0 ? (
           <div className="list-page__empty">
             <h2>{deadLetterCopy.emptyTitle}</h2>
@@ -389,9 +451,9 @@ function DeadLettersPage() {
                       </TableCell>
                       <TableCell>
                         <StatusBadge
-                          color={failureReasonColors[job.failure_reason]}
+                          color={failureReasonColor(job.failure_reason)}
                         >
-                          {failureReasonLabels[job.failure_reason]}
+                          {failureReasonLabel(job.failure_reason)}
                         </StatusBadge>
                       </TableCell>
                       <TableCell>
