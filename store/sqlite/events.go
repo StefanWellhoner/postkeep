@@ -78,7 +78,7 @@ func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]
 		}
 		out := make([]store.Event, 0, len(rs))
 		for _, r := range rs {
-			e, err := toListedEvent(r.ID, r.CreatedAt, r.Source, r.Endpoint, r.ContentType, r.Headers, r.DedupeKey)
+			e, err := toListedEvent(r.ID, r.CreatedAt, r.Source, r.Endpoint, r.ContentType, r.Headers, r.DedupeKey, r.DuplicateCount)
 			if err != nil {
 				return nil, err
 			}
@@ -98,7 +98,7 @@ func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]
 	}
 	out := make([]store.Event, 0, len(rs))
 	for _, r := range rs {
-		e, err := toListedEvent(r.ID, r.CreatedAt, r.Source, r.Endpoint, r.ContentType, r.Headers, r.DedupeKey)
+		e, err := toListedEvent(r.ID, r.CreatedAt, r.Source, r.Endpoint, r.ContentType, r.Headers, r.DedupeKey, r.DuplicateCount)
 		if err != nil {
 			return nil, err
 		}

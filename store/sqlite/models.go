@@ -9,14 +9,16 @@ import (
 )
 
 type Event struct {
-	ID          int64
-	CreatedAt   int64
-	Source      string
-	Endpoint    string
-	ContentType string
-	Headers     string
-	Body        []byte
-	DedupeKey   string
+	ID             int64
+	CreatedAt      int64
+	Source         string
+	Endpoint       string
+	ContentType    string
+	Headers        string
+	Body           []byte
+	DedupeKey      string
+	DuplicateCount int64
+	DuplicateOf    sql.NullInt64
 }
 
 type Job struct {

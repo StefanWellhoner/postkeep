@@ -72,7 +72,7 @@ func (q *Queries) DeleteLockedEvents(ctx context.Context, ids []int64) (int64, e
 }
 
 const getEvent = `-- name: GetEvent :one
-SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key FROM postkeep.events WHERE id = $1
+SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key, duplicate_count, duplicate_of FROM postkeep.events WHERE id = $1
 `
 
 func (q *Queries) GetEvent(ctx context.Context, id int64) (PostkeepEvent, error) {
@@ -87,6 +87,8 @@ func (q *Queries) GetEvent(ctx context.Context, id int64) (PostkeepEvent, error)
 		&i.Headers,
 		&i.Body,
 		&i.DedupeKey,
+		&i.DuplicateCount,
+		&i.DuplicateOf,
 	)
 	return i, err
 }
@@ -95,7 +97,9 @@ const insertEvent = `-- name: InsertEvent :one
 
 INSERT INTO postkeep.events (created_at, source, endpoint, content_type, headers, body, dedupe_key)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, created_at, source, endpoint, content_type, headers, body, dedupe_key
+ON CONFLICT (source, endpoint, dedupe_key) WHERE dedupe_key <> '' AND duplicate_of IS NULL
+DO UPDATE SET duplicate_count = events.duplicate_count + 1
+RETURNING id, created_at, source, endpoint, content_type, headers, body, dedupe_key, duplicate_count, duplicate_of
 `
 
 type InsertEventParams struct {
@@ -110,6 +114,9 @@ type InsertEventParams struct {
 
 // Event queries for the Postgres driver. Every name is schema-qualified
 // because a bound transaction runs with the caller's search_path.
+// A redelivery of a live event (same non-empty source, endpoint, dedupe_key)
+// bumps duplicate_count and returns the original row; duplicate_count = 0
+// means a new row was stored (ADR-0007).
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (PostkeepEvent, error) {
 	row := q.db.QueryRow(ctx, insertEvent,
 		arg.CreatedAt,
@@ -130,6 +137,8 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Postk
 		&i.Headers,
 		&i.Body,
 		&i.DedupeKey,
+		&i.DuplicateCount,
+		&i.DuplicateOf,
 	)
 	return i, err
 }
@@ -161,7 +170,7 @@ func (q *Queries) ListEventEndpoints(ctx context.Context) ([]string, error) {
 }
 
 const listEvents = `-- name: ListEvents :many
-SELECT e.id, e.created_at, e.source, e.endpoint, e.content_type, e.headers, e.dedupe_key
+SELECT e.id, e.created_at, e.source, e.endpoint, e.content_type, e.headers, e.dedupe_key, e.duplicate_count
 FROM postkeep.events AS e
 WHERE ($1::text = '' OR e.endpoint = $1::text)
   AND ($2::timestamptz IS NULL OR e.created_at >= $2::timestamptz)
@@ -186,13 +195,14 @@ type ListEventsParams struct {
 }
 
 type ListEventsRow struct {
-	ID          int64
-	CreatedAt   time.Time
-	Source      string
-	Endpoint    string
-	ContentType string
-	Headers     []byte
-	DedupeKey   string
+	ID             int64
+	CreatedAt      time.Time
+	Source         string
+	Endpoint       string
+	ContentType    string
+	Headers        []byte
+	DedupeKey      string
+	DuplicateCount int32
 }
 
 // Filters are optional: an empty input, a NULL time bound, or a false
@@ -224,6 +234,7 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ListE
 			&i.ContentType,
 			&i.Headers,
 			&i.DedupeKey,
+			&i.DuplicateCount,
 		); err != nil {
 			return nil, err
 		}

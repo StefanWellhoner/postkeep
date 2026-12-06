@@ -57,22 +57,24 @@ func toEvent(r Event) (store.Event, error) {
 		}
 	}
 	return store.Event{
-		ID:          r.ID,
-		CreatedAt:   fromNanos(r.CreatedAt),
-		Source:      r.Source,
-		Endpoint:    r.Endpoint,
-		ContentType: r.ContentType,
-		Headers:     h,
-		Body:        nilIfEmpty(r.Body),
-		DedupeKey:   r.DedupeKey,
+		ID:             r.ID,
+		CreatedAt:      fromNanos(r.CreatedAt),
+		Source:         r.Source,
+		Endpoint:       r.Endpoint,
+		ContentType:    r.ContentType,
+		Headers:        h,
+		Body:           nilIfEmpty(r.Body),
+		DedupeKey:      r.DedupeKey,
+		DuplicateCount: int(r.DuplicateCount),
 	}, nil
 }
 
 // toListedEvent maps a list-query row, which deliberately omits body.
-func toListedEvent(id, createdAt int64, source, endpoint, contentType, headers, dedupeKey string) (store.Event, error) {
+func toListedEvent(id, createdAt int64, source, endpoint, contentType, headers, dedupeKey string, duplicateCount int64) (store.Event, error) {
 	return toEvent(Event{
 		ID: id, CreatedAt: createdAt, Source: source, Endpoint: endpoint,
 		ContentType: contentType, Headers: headers, DedupeKey: dedupeKey,
+		DuplicateCount: duplicateCount,
 	})
 }
 

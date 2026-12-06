@@ -1,6 +1,11 @@
 -- name: InsertEvent :one
+-- A redelivery of a live event (same non-empty source, endpoint, dedupe_key)
+-- bumps duplicate_count and returns the original row; duplicate_count = 0
+-- means a new row was stored (ADR-0007).
 INSERT INTO events (created_at, source, endpoint, content_type, headers, body, dedupe_key)
 VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (source, endpoint, dedupe_key) WHERE dedupe_key <> '' AND duplicate_of IS NULL
+DO UPDATE SET duplicate_count = events.duplicate_count + 1
 RETURNING *;
 
 -- name: GetEvent :one
@@ -9,7 +14,7 @@ SELECT * FROM events WHERE id = ?;
 -- name: ListEvents :many
 -- Empty input / zero time bounds / empty has_failed_jobs match everything.
 SELECT events.id, events.created_at, events.source, events.endpoint,
-       events.content_type, events.headers, events.dedupe_key
+       events.content_type, events.headers, events.dedupe_key, events.duplicate_count
 FROM events
 WHERE (CAST(sqlc.arg(input) AS TEXT) = '' OR events.endpoint = sqlc.arg(input))
   AND (sqlc.arg(received_after) = 0 OR events.created_at >= sqlc.arg(received_after))
@@ -26,7 +31,7 @@ LIMIT sqlc.arg(limit);
 
 -- name: ListEventsBefore :many
 SELECT events.id, events.created_at, events.source, events.endpoint,
-       events.content_type, events.headers, events.dedupe_key
+       events.content_type, events.headers, events.dedupe_key, events.duplicate_count
 FROM events
 WHERE (CAST(sqlc.arg(input) AS TEXT) = '' OR events.endpoint = sqlc.arg(input))
   AND (sqlc.arg(received_after) = 0 OR events.created_at >= sqlc.arg(received_after))
