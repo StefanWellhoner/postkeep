@@ -69,8 +69,8 @@ func TestMigrateFromEmpty(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open %d: %v", i, err)
 		}
-		if got := appliedVersions(t, db.Pool()); !slices.Equal(got, []int64{1}) {
-			t.Fatalf("open %d: applied = %v, want [1]", i, got)
+		if got := appliedVersions(t, db.Pool()); !slices.Equal(got, []int64{1, 2}) {
+			t.Fatalf("open %d: applied = %v, want [1 2]", i, got)
 		}
 		var public int
 		if err := db.Pool().QueryRow(t.Context(),
@@ -109,8 +109,8 @@ func TestMigrateConcurrent(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	if got := appliedVersions(t, dbs[0].Pool()); !slices.Equal(got, []int64{1}) {
-		t.Fatalf("applied = %v, want [1]", got)
+	if got := appliedVersions(t, dbs[0].Pool()); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("applied = %v, want [1 2]", got)
 	}
 }
 
@@ -192,8 +192,8 @@ func TestOpenLowPrivilegeRole(t *testing.T) {
 				t.Fatalf("OpenDB as schema owner: %v", err)
 			}
 			defer func() { _ = db.Close() }()
-			if got := appliedVersions(t, pool); !slices.Equal(got, []int64{1}) {
-				t.Fatalf("applied = %v, want [1]", got)
+			if got := appliedVersions(t, pool); !slices.Equal(got, []int64{1, 2}) {
+				t.Fatalf("applied = %v, want [1 2]", got)
 			}
 		})
 	}

@@ -14,7 +14,6 @@ var eventCases = []testCase{
 	{"InsertGetRoundTrip", testEventRoundTrip},
 	{"InsertDefaultsCreatedAt", testEventDefaultCreatedAt},
 	{"GetMissingIsNotFound", testEventGetMissing},
-	{"DedupeKeyStoredWithoutSuppress", testEventDedupeNoSuppress},
 	{"ListKeysetCursor", testEventListCursor},
 	{"CountEvents", testEventCounts},
 	{"ListOmitsBody", testEventListOmitsBody},
@@ -93,23 +92,6 @@ func testEventDefaultCreatedAt(t *testing.T, s store.Store) {
 func testEventGetMissing(t *testing.T, s store.Store) {
 	_, err := s.GetEvent(ctx(t), 424242)
 	wantErr(t, err, store.ErrNotFound)
-}
-
-// Dedupe is storage only until a later ticket adds suppression: two events
-// with the same key must both insert and keep the key.
-func testEventDedupeNoSuppress(t *testing.T, s store.Store) {
-	in := newEvent("dedupe")
-	in.DedupeKey = "same-key"
-	a := must(s.InsertEvent(ctx(t), in)).get(t)
-	b := must(s.InsertEvent(ctx(t), in)).get(t)
-	if a.ID == b.ID {
-		t.Fatalf("both inserts returned ID %d, want distinct events", a.ID)
-	}
-	for _, id := range []int64{a.ID, b.ID} {
-		if got := must(s.GetEvent(ctx(t), id)).get(t); got.DedupeKey != "same-key" {
-			t.Fatalf("event %d DedupeKey = %q, want %q", id, got.DedupeKey, "same-key")
-		}
-	}
 }
 
 func testEventListCursor(t *testing.T, s store.Store) {

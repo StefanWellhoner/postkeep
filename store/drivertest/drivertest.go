@@ -29,6 +29,7 @@ func Run(t *testing.T, open OpenFunc) {
 		cases []testCase
 	}{
 		{"Events", eventCases},
+		{"Duplicates", duplicateCases},
 		{"Purge", purgeCases},
 		{"Queues", queueCases},
 		{"Jobs", jobCases},

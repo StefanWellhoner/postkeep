@@ -280,6 +280,38 @@ func TestSignatureRejectionLogged(t *testing.T) {
 	}
 }
 
+// A redelivery with the same Delivery-Id gets the same 202 and the original
+// event id, and no new event is stored (ADR-0007).
+func TestRedeliverySameStatusAndEventID(t *testing.T) {
+	e := setup(t, 0, cfg)
+	first := []byte(`{"order":1}`)
+	again := []byte(`{"order":1,"retry":true}`)
+	var ids []int64
+	for _, body := range [][]byte{first, again, again} {
+		resp := post(t, e.srv.URL+"/in/signed", body, map[string]string{
+			webhook.SignatureHeader: sign("s3cret", body),
+			"Delivery-Id":           "d-dup",
+		})
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("status = %d", resp.StatusCode)
+		}
+		ids = append(ids, eventID(t, resp))
+	}
+	if ids[0] != ids[1] || ids[1] != ids[2] {
+		t.Fatalf("event ids = %v, want one id", ids)
+	}
+	if n := countEvents(t, e.db); n != 1 {
+		t.Fatalf("events = %d, want 1", n)
+	}
+	ev, err := e.db.GetEvent(context.Background(), ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.DuplicateCount != 2 || !bytes.Equal(ev.Body, first) {
+		t.Fatalf("event = count %d body %q, want count 2 and the first body", ev.DuplicateCount, ev.Body)
+	}
+}
+
 func TestOpenEndpointNoDedupe(t *testing.T) {
 	e := setup(t, 0, cfg)
 	resp := post(t, e.srv.URL+"/in/open", []byte("hi"), map[string]string{"Delivery-Id": "ignored"})

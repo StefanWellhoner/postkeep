@@ -453,13 +453,42 @@ func TestIngestRoundTripsDedupeKey(t *testing.T) {
 	if got.DedupeKey != "delivery-42" {
 		t.Fatalf("stored DedupeKey = %q", got.DedupeKey)
 	}
-	// Duplicates are stored, not suppressed (suppression is later work).
-	dup, _, err := c.Ingest(ctx, in)
+}
+
+// A redelivery returns the original event, bumps DuplicateCount and enqueues
+// no jobs; an empty key is never coalesced (ADR-0007).
+func TestIngestSuppressesRedelivery(t *testing.T) {
+	db := openDB(t)
+	c := newClient(t, db, postkeep.Options{})
+	if err := c.AddRule(postkeep.Rule{Name: "all", Source: "webhook", Kind: "deliver"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	in := store.NewEvent{Source: "webhook", Endpoint: "github", ContentType: "application/json",
+		Body: []byte(`{"n":1}`), DedupeKey: "delivery-42"}
+	ev, jobs, err := c.Ingest(ctx, in)
+	if err != nil || len(jobs) != 1 || ev.DuplicateCount != 0 {
+		t.Fatalf("first: count=%d jobs=%d err=%v", ev.DuplicateCount, len(jobs), err)
+	}
+	in.Body = []byte(`{"n":2}`)
+	dup, jobs, err := c.Ingest(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dup.ID == ev.ID || dup.DedupeKey != "delivery-42" {
-		t.Fatalf("duplicate = %+v", dup)
+	if dup.ID != ev.ID || dup.DuplicateCount != 1 || len(jobs) != 0 || string(dup.Body) != `{"n":1}` {
+		t.Fatalf("redelivery = id %d count %d jobs %d body %q", dup.ID, dup.DuplicateCount, len(jobs), dup.Body)
+	}
+	in.DedupeKey = ""
+	a, ja, err := c.Ingest(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, jb, err := c.Ingest(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ID == b.ID || len(ja) != 1 || len(jb) != 1 {
+		t.Fatalf("empty key: ids %d/%d jobs %d/%d, want distinct events with one job each", a.ID, b.ID, len(ja), len(jb))
 	}
 }
 

@@ -204,9 +204,10 @@ func TestTimelineHandlerJSONShape(t *testing.T) {
 	orig := int64(4)
 	ev := store.Event{
 		ID: eid, CreatedAt: t0, Source: "webhook", Endpoint: "open",
-		ContentType: "application/json",
-		Headers:     map[string]string{":method": "POST", ":path": "/in/open"},
-		Body:        []byte(`{"hello":"world"}`),
+		ContentType:    "application/json",
+		Headers:        map[string]string{":method": "POST", ":path": "/in/open"},
+		Body:           []byte(`{"hello":"world"}`),
+		DuplicateCount: 2,
 	}
 	job := store.Job{
 		ID: 11, Queue: postkeep.DefaultQueue, Kind: "forward.sink",
@@ -233,7 +234,7 @@ func TestTimelineHandlerJSONShape(t *testing.T) {
 		t.Fatalf("status = %d: %s", rr.Code, rr.Body.Bytes())
 	}
 	got := decodeTimeline(t, rr)
-	if got.Event.ID != 7 || string(got.Event.Body) != `{"hello":"world"}` || got.Event.Endpoint != "open" {
+	if got.Event.ID != 7 || string(got.Event.Body) != `{"hello":"world"}` || got.Event.Endpoint != "open" || got.Event.DuplicateCount != 2 {
 		t.Fatalf("event = %+v", got.Event)
 	}
 	if got.Truncated || len(got.Matches) != 1 || got.Matches[0].Name != "to-sink" {
