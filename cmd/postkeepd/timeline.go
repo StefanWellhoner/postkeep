@@ -123,6 +123,9 @@ type timelineEventJSON struct {
 	Headers     map[string]string `json:"headers"`
 	Body        []byte            `json:"body"`
 	DedupeKey   string            `json:"dedupe_key,omitempty"`
+	// DuplicateCount is how many redeliveries were folded into this event
+	// (ADR-0007); the delivery count is DuplicateCount + 1.
+	DuplicateCount int `json:"duplicate_count"`
 }
 
 type timelineRuleJSON struct {
@@ -213,6 +216,7 @@ func encodeTimelineEvent(rd *redact.Redactor, ev store.Event) timelineEventJSON 
 	return timelineEventJSON{
 		ID: ev.ID, CreatedAt: ev.CreatedAt, Source: ev.Source, Endpoint: ev.Endpoint,
 		ContentType: ev.ContentType, Headers: rd.Headers(ev.Headers), Body: body, DedupeKey: ev.DedupeKey,
+		DuplicateCount: ev.DuplicateCount,
 	}
 }
 

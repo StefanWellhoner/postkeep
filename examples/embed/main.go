@@ -52,8 +52,9 @@ func run() error {
 		return err
 	}
 
-	// DedupeKey is optional: it is stored and indexed with the event (for
-	// example a sender's delivery ID), but duplicates are not suppressed yet.
+	// DedupeKey is optional (for example a sender's delivery ID). A second
+	// Ingest with the same key on the same source and endpoint returns this
+	// event with DuplicateCount bumped and enqueues no jobs (ADR-0007).
 	ev, _, err := client.Ingest(ctx, store.NewEvent{
 		Source:      "manual",
 		ContentType: "application/json",
