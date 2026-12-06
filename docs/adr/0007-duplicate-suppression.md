@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-06
 decision-makers: Parker, Stefan (one-way doors)
 consulted: Eli, Paige, Dana
@@ -56,6 +56,7 @@ Chosen option: "unique partial index plus `INSERT … ON CONFLICT DO UPDATE`", b
 * Bad, because a sender that reuses a dedupe key for a genuinely different payload now loses the second payload. This is a behaviour change from v0.1.0 and is called out in the CHANGELOG.
 * Bad, because validation and size caps run before the conflict check, so a redelivery that is now oversized or invalid is refused (413/400) even though the original exists.
 * Neutral, because there is no per-delivery history: only the count, not the redeliveries' times, headers or bodies.
+* Neutral, because the UI does not get a push when a redelivery is folded in. Ingest correctly skips `Client.wake` (that signal is for workers). The Events list and event detail page poll `GET /api/events` and `GET /api/events/{id}/timeline` every 5 seconds (and on window focus), and both payloads include `duplicate_count`. The ETag is a hash of the response body, so the next poll returns 200 with the updated "Received Nx" (or shows it for the first time) rather than 304. The count will not change until that poll.
 
 ### Confirmation
 
