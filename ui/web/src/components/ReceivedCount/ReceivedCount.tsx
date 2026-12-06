@@ -1,4 +1,4 @@
-import "./ReceivedCount.css";
+import StatusBadge from "../StatusBadge";
 
 export type ReceivedCountProps = {
   /** Redeliveries folded into the event; the delivery count is this + 1. */
@@ -6,8 +6,12 @@ export type ReceivedCountProps = {
   className?: string;
 };
 
+function formatDeliveries(count: number): string {
+  return count.toLocaleString("en-US");
+}
+
 /**
- * "Received Nx" for an event delivered more than once. Renders nothing for a
+ * "Received N×" for an event delivered more than once. Renders nothing for a
  * single delivery, so there is no flag and no empty placeholder.
  */
 export default function ReceivedCount({
@@ -16,11 +20,17 @@ export default function ReceivedCount({
 }: ReceivedCountProps) {
   const deliveries = duplicateCount + 1;
   if (deliveries <= 1) return null;
-  const classes = ["received-count", className].filter(Boolean).join(" ");
+  const formatted = formatDeliveries(deliveries);
+  const label = `Received ${formatted} times`;
   return (
-    <span className={classes}>
-      <span aria-hidden="true">Received {deliveries}x</span>
-      <span className="visually-hidden">Received {deliveries} times</span>
-    </span>
+    <StatusBadge
+      color="neutral"
+      icon="none"
+      className={className}
+      title={label}
+    >
+      <span aria-hidden="true">Received {formatted}×</span>
+      <span className="visually-hidden">{label}</span>
+    </StatusBadge>
   );
 }

@@ -24,9 +24,9 @@ function StatusBadge({
           <span className="status-badge__pause-bar" />
           <span className="status-badge__pause-bar" />
         </span>
-      ) : (
+      ) : icon === "dot" ? (
         <span className="status-badge__dot" aria-hidden="true" />
-      )}
+      ) : null}
       {children}
     </span>
   );

@@ -45,10 +45,10 @@ describe("EventsPage", () => {
       },
     });
     renderWithProviders(<EventsPage />, { route: "/events" });
-    expect(await screen.findByText("Received 3x")).toBeTruthy();
-    expect(screen.getAllByText(/^Received \d+x$/)).toHaveLength(1);
+    expect(await screen.findByText("Received 3×")).toBeTruthy();
+    expect(screen.getAllByText(/^Received [\d,]+×$/)).toHaveLength(1);
     expect(screen.getByText("Received 3 times")).toBeTruthy();
-    expect(screen.queryByText("Received 1x")).toBeNull();
+    expect(screen.queryByText("Received 1×")).toBeNull();
   });
 
   it("shows a new event after a refetch when the list was empty", async () => {

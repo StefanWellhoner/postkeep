@@ -18,6 +18,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The Received Nx chip on the event list and event detail uses StatusBadge metrics (neutral, no dot), the × character, and a "Received N times" title; a single delivery still shows no chip (PK-103).
+
 - Dead letter page polish (PK-102): the intro and empty copy name Permanent and Lease expired as well as out of retries; a first-load error shows the table header and skeleton rows under the banner; an unknown `failure_reason` still loads the list with a neutral **Failed** pill; re-queue invalidates only dead-letter, job, count and queue queries; selected ids are dropped when their rows leave the page.
 
 - The SQLite 0007 backfill that marks pre-existing duplicate keys now repeats `dedupe_key <> ''` in every subquery and counts from the group, so it uses `events_dedupe_idx` instead of a scan per row (PK-53 review).
