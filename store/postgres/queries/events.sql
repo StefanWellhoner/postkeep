@@ -2,8 +2,13 @@
 -- because a bound transaction runs with the caller's search_path.
 
 -- name: InsertEvent :one
+-- A redelivery of a live event (same non-empty source, endpoint, dedupe_key)
+-- bumps duplicate_count and returns the original row; duplicate_count = 0
+-- means a new row was stored (ADR-0007).
 INSERT INTO postkeep.events (created_at, source, endpoint, content_type, headers, body, dedupe_key)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (source, endpoint, dedupe_key) WHERE dedupe_key <> '' AND duplicate_of IS NULL
+DO UPDATE SET duplicate_count = events.duplicate_count + 1
 RETURNING *;
 
 -- name: GetEvent :one
@@ -14,7 +19,7 @@ SELECT * FROM postkeep.events WHERE id = $1;
 -- has_failed_jobs matches every row. The optional cursor continues strictly
 -- after (cursor_created_at, cursor_id) in newest-first order. Body is not
 -- selected so listings never read TOASTed payloads.
-SELECT e.id, e.created_at, e.source, e.endpoint, e.content_type, e.headers, e.dedupe_key
+SELECT e.id, e.created_at, e.source, e.endpoint, e.content_type, e.headers, e.dedupe_key, e.duplicate_count
 FROM postkeep.events AS e
 WHERE (sqlc.arg(input)::text = '' OR e.endpoint = sqlc.arg(input)::text)
   AND (sqlc.narg(received_after)::timestamptz IS NULL OR e.created_at >= sqlc.narg(received_after)::timestamptz)

@@ -1,6 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Banner, Button, Skeleton, StatusBadge } from "../../components";
+import {
+  Banner,
+  Button,
+  ReceivedCount,
+  Skeleton,
+  StatusBadge,
+} from "../../components";
 import { isPollFailing } from "../../components/LiveIndicator";
 import { Page } from "../../containers";
 import { APIError } from "../../api/client";
@@ -186,7 +192,8 @@ function EventDetailPage() {
                   {formatAbsoluteTimestamp(event.created_at, {
                     milliseconds: true,
                     timeZoneName: true,
-                  })}
+                  })}{" "}
+                  <ReceivedCount duplicateCount={event.duplicate_count} />
                 </dd>
               </div>
               <div>

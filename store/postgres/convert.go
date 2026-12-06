@@ -88,14 +88,15 @@ func toEvent(r PostkeepEvent) (store.Event, error) {
 		return store.Event{}, err
 	}
 	return store.Event{
-		ID:          r.ID,
-		CreatedAt:   r.CreatedAt.UTC(),
-		Source:      r.Source,
-		Endpoint:    r.Endpoint,
-		ContentType: r.ContentType,
-		Headers:     h,
-		Body:        nilIfEmpty(r.Body),
-		DedupeKey:   r.DedupeKey,
+		ID:             r.ID,
+		CreatedAt:      r.CreatedAt.UTC(),
+		Source:         r.Source,
+		Endpoint:       r.Endpoint,
+		ContentType:    r.ContentType,
+		Headers:        h,
+		Body:           nilIfEmpty(r.Body),
+		DedupeKey:      r.DedupeKey,
+		DuplicateCount: int(r.DuplicateCount),
 	}, nil
 }
 
@@ -104,6 +105,7 @@ func toListedEvent(r ListEventsRow) (store.Event, error) {
 	return toEvent(PostkeepEvent{
 		ID: r.ID, CreatedAt: r.CreatedAt, Source: r.Source, Endpoint: r.Endpoint,
 		ContentType: r.ContentType, Headers: r.Headers, DedupeKey: r.DedupeKey,
+		DuplicateCount: r.DuplicateCount,
 	})
 }
 

@@ -21,7 +21,10 @@
 //
 // Retries mean a sender may deliver the same event more than once. Sources
 // should set [store.NewEvent.DedupeKey] when the sender provides a delivery ID;
-// duplicate suppression is not part of the MVP.
+// a redelivery with the same key, source and endpoint is then folded into the
+// original event (no new event, no new jobs) and Ingest returns the original
+// event, so the source can answer it exactly like the first delivery
+// (ADR-0007).
 //
 // Sink (outbound delivery) is not defined yet; it comes with outbound targets
 // (PK-33).

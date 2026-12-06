@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import {
   Banner,
   Button,
+  ReceivedCount,
   Select,
   Skeleton,
   StatusBadge,
@@ -358,7 +359,8 @@ function EventsPage() {
                     <TableCell className="list-page__mono">
                       {formatTimestamp(event.created_at, {
                         milliseconds: true,
-                      })}
+                      })}{" "}
+                      <ReceivedCount duplicateCount={event.duplicate_count} />
                     </TableCell>
                     <TableCell className="list-page__input">
                       {event.endpoint || "—"}

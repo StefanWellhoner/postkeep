@@ -526,15 +526,18 @@ type eventsListJSON struct {
 }
 
 type eventListItemJSON struct {
-	ID          int64              `json:"id"`
-	CreatedAt   time.Time          `json:"created_at"`
-	Source      string             `json:"source"`
-	Endpoint    string             `json:"endpoint"`
-	ContentType string             `json:"content_type,omitempty"`
-	Headers     map[string]string  `json:"headers"`
-	DedupeKey   string             `json:"dedupe_key,omitempty"`
-	JobCount    int64              `json:"job_count"`
-	Outcome     store.EventOutcome `json:"outcome"`
+	ID          int64             `json:"id"`
+	CreatedAt   time.Time         `json:"created_at"`
+	Source      string            `json:"source"`
+	Endpoint    string            `json:"endpoint"`
+	ContentType string            `json:"content_type,omitempty"`
+	Headers     map[string]string `json:"headers"`
+	DedupeKey   string            `json:"dedupe_key,omitempty"`
+	// DuplicateCount is how many redeliveries were folded into this event
+	// (ADR-0007); the delivery count is DuplicateCount + 1.
+	DuplicateCount int                `json:"duplicate_count"`
+	JobCount       int64              `json:"job_count"`
+	Outcome        store.EventOutcome `json:"outcome"`
 }
 
 type jobsListJSON struct {
@@ -609,7 +612,7 @@ func encodeEventListItem(rd *redact.Redactor, ev store.Event, c store.EventJobCo
 	return eventListItemJSON{
 		ID: ev.ID, CreatedAt: ev.CreatedAt, Source: ev.Source, Endpoint: ev.Endpoint,
 		ContentType: ev.ContentType, Headers: rd.Headers(ev.Headers), DedupeKey: ev.DedupeKey,
-		JobCount: c.Total, Outcome: store.OutcomeForEventJobs(c),
+		DuplicateCount: ev.DuplicateCount, JobCount: c.Total, Outcome: store.OutcomeForEventJobs(c),
 	}
 }
 

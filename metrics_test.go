@@ -123,6 +123,27 @@ func TestIngestIncrementsEventsBySource(t *testing.T) {
 	}
 }
 
+func TestIngestIncrementsDuplicatesBySource(t *testing.T) {
+	c, reader := meterClient(t, openDB(t))
+	in := store.NewEvent{Source: "webhook", Endpoint: "orders", Body: []byte("x"), DedupeKey: "d-1"}
+	if _, _, err := c.Ingest(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Ingest(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Ingest(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	rm := collect(t, reader)
+	if got := sumByAttr(t, rm, postkeep.MetricEventsIngested, "source", "webhook"); got != 1 {
+		t.Fatalf("ingested = %d, want 1", got)
+	}
+	if got := sumByAttr(t, rm, postkeep.MetricEventsDuplicates, "source", "webhook"); got != 2 {
+		t.Fatalf("duplicates = %d, want 2", got)
+	}
+}
+
 func TestQueueDepthByQueueAndState(t *testing.T) {
 	db := openDB(t)
 	c, reader := meterClient(t, db)

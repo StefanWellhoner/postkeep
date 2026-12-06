@@ -65,7 +65,7 @@ func (q *Queries) CountEventsSince(ctx context.Context, since int64) (int64, err
 }
 
 const getEvent = `-- name: GetEvent :one
-SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key FROM events WHERE id = ?
+SELECT id, created_at, source, endpoint, content_type, headers, body, dedupe_key, duplicate_count, duplicate_of FROM events WHERE id = ?
 `
 
 func (q *Queries) GetEvent(ctx context.Context, id int64) (Event, error) {
@@ -80,6 +80,8 @@ func (q *Queries) GetEvent(ctx context.Context, id int64) (Event, error) {
 		&i.Headers,
 		&i.Body,
 		&i.DedupeKey,
+		&i.DuplicateCount,
+		&i.DuplicateOf,
 	)
 	return i, err
 }
@@ -87,7 +89,9 @@ func (q *Queries) GetEvent(ctx context.Context, id int64) (Event, error) {
 const insertEvent = `-- name: InsertEvent :one
 INSERT INTO events (created_at, source, endpoint, content_type, headers, body, dedupe_key)
 VALUES (?, ?, ?, ?, ?, ?, ?)
-RETURNING id, created_at, source, endpoint, content_type, headers, body, dedupe_key
+ON CONFLICT (source, endpoint, dedupe_key) WHERE dedupe_key <> '' AND duplicate_of IS NULL
+DO UPDATE SET duplicate_count = events.duplicate_count + 1
+RETURNING id, created_at, source, endpoint, content_type, headers, body, dedupe_key, duplicate_count, duplicate_of
 `
 
 type InsertEventParams struct {
@@ -100,6 +104,9 @@ type InsertEventParams struct {
 	DedupeKey   string
 }
 
+// A redelivery of a live event (same non-empty source, endpoint, dedupe_key)
+// bumps duplicate_count and returns the original row; duplicate_count = 0
+// means a new row was stored (ADR-0007).
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event, error) {
 	row := q.db.QueryRowContext(ctx, insertEvent,
 		arg.CreatedAt,
@@ -120,6 +127,8 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 		&i.Headers,
 		&i.Body,
 		&i.DedupeKey,
+		&i.DuplicateCount,
+		&i.DuplicateOf,
 	)
 	return i, err
 }
@@ -155,7 +164,7 @@ func (q *Queries) ListEventEndpoints(ctx context.Context) ([]string, error) {
 
 const listEvents = `-- name: ListEvents :many
 SELECT events.id, events.created_at, events.source, events.endpoint,
-       events.content_type, events.headers, events.dedupe_key
+       events.content_type, events.headers, events.dedupe_key, events.duplicate_count
 FROM events
 WHERE (CAST(?1 AS TEXT) = '' OR events.endpoint = ?1)
   AND (?2 = 0 OR events.created_at >= ?2)
@@ -180,13 +189,14 @@ type ListEventsParams struct {
 }
 
 type ListEventsRow struct {
-	ID          int64
-	CreatedAt   int64
-	Source      string
-	Endpoint    string
-	ContentType string
-	Headers     string
-	DedupeKey   string
+	ID             int64
+	CreatedAt      int64
+	Source         string
+	Endpoint       string
+	ContentType    string
+	Headers        string
+	DedupeKey      string
+	DuplicateCount int64
 }
 
 // Empty input / zero time bounds / empty has_failed_jobs match everything.
@@ -213,6 +223,7 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ListE
 			&i.ContentType,
 			&i.Headers,
 			&i.DedupeKey,
+			&i.DuplicateCount,
 		); err != nil {
 			return nil, err
 		}
@@ -229,7 +240,7 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ListE
 
 const listEventsBefore = `-- name: ListEventsBefore :many
 SELECT events.id, events.created_at, events.source, events.endpoint,
-       events.content_type, events.headers, events.dedupe_key
+       events.content_type, events.headers, events.dedupe_key, events.duplicate_count
 FROM events
 WHERE (CAST(?1 AS TEXT) = '' OR events.endpoint = ?1)
   AND (?2 = 0 OR events.created_at >= ?2)
@@ -258,13 +269,14 @@ type ListEventsBeforeParams struct {
 }
 
 type ListEventsBeforeRow struct {
-	ID          int64
-	CreatedAt   int64
-	Source      string
-	Endpoint    string
-	ContentType string
-	Headers     string
-	DedupeKey   string
+	ID             int64
+	CreatedAt      int64
+	Source         string
+	Endpoint       string
+	ContentType    string
+	Headers        string
+	DedupeKey      string
+	DuplicateCount int64
 }
 
 func (q *Queries) ListEventsBefore(ctx context.Context, arg ListEventsBeforeParams) ([]ListEventsBeforeRow, error) {
@@ -292,6 +304,7 @@ func (q *Queries) ListEventsBefore(ctx context.Context, arg ListEventsBeforePara
 			&i.ContentType,
 			&i.Headers,
 			&i.DedupeKey,
+			&i.DuplicateCount,
 		); err != nil {
 			return nil, err
 		}

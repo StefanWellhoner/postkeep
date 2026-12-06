@@ -11,14 +11,16 @@ import (
 )
 
 type PostkeepEvent struct {
-	ID          int64
-	CreatedAt   time.Time
-	Source      string
-	Endpoint    string
-	ContentType string
-	Headers     []byte
-	Body        []byte
-	DedupeKey   string
+	ID             int64
+	CreatedAt      time.Time
+	Source         string
+	Endpoint       string
+	ContentType    string
+	Headers        []byte
+	Body           []byte
+	DedupeKey      string
+	DuplicateCount int32
+	DuplicateOf    pgtype.Int8
 }
 
 type PostkeepJob struct {

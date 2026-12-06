@@ -8,6 +8,11 @@ import (
 // EventStore persists the retained event log.
 type EventStore interface {
 	// InsertEvent stores a new event and returns the persisted record (with ID and CreatedAt).
+	// When e has a non-empty DedupeKey and a live event already has the same
+	// (Source, Endpoint, DedupeKey), nothing new is stored: that event's
+	// DuplicateCount is incremented and the original event (its body and
+	// headers) is returned. A returned DuplicateCount of 0 means e was stored
+	// as a new event (ADR-0007).
 	// Returns ErrBodyTooLarge when Body exceeds the driver body-size cap,
 	// or ErrHeadersTooLarge when the encoded headers exceed the header cap.
 	InsertEvent(ctx context.Context, e NewEvent) (Event, error)

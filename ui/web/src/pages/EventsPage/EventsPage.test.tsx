@@ -34,6 +34,23 @@ describe("EventsPage", () => {
     expect(failedJobs.getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("shows Received Nx only on events delivered more than once", async () => {
+    stubApi({
+      events: {
+        events: [
+          eventFixture(21, { duplicate_count: 2 }),
+          eventFixture(20, { duplicate_count: 0 }),
+          eventFixture(19),
+        ],
+      },
+    });
+    renderWithProviders(<EventsPage />, { route: "/events" });
+    expect(await screen.findByText("Received 3x")).toBeTruthy();
+    expect(screen.getAllByText(/^Received \d+x$/)).toHaveLength(1);
+    expect(screen.getByText("Received 3 times")).toBeTruthy();
+    expect(screen.queryByText("Received 1x")).toBeNull();
+  });
+
   it("shows a new event after a refetch when the list was empty", async () => {
     const fetchMock = stubApi({ events: { events: [] } });
     const { queryClient } = renderWithProviders(<EventsPage />, {

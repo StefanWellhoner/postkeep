@@ -984,3 +984,44 @@ func TestAPIJobActionsUseClient(t *testing.T) {
 		}
 	})
 }
+
+// The list API reports duplicate_count for every event: 0 for a single
+// delivery, N-1 after N deliveries with the same dedupe key (ADR-0007).
+func TestAPIEventsDuplicateCount(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	in := store.NewEvent{Source: "webhook", Endpoint: "github", Body: []byte(`{}`), DedupeKey: "d-1", CreatedAt: now}
+	var dupID int64
+	for range 3 {
+		ev, err := s.InsertEvent(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dupID = ev.ID
+	}
+	single, err := s.InsertEvent(ctx, store.NewEvent{Source: "webhook", Endpoint: "github", Body: []byte(`{}`), CreatedAt: now.Add(time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := apiMux(s, func() time.Time { return now }, zerolog.Nop(), apiExtras{})
+	rr := doAPI(h, http.MethodGet, "/api/events")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.Bytes())
+	}
+	var got eventsListJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[int64]int{}
+	for _, e := range got.Events {
+		counts[e.ID] = e.DuplicateCount
+	}
+	if len(got.Events) != 2 || counts[dupID] != 2 || counts[single.ID] != 0 {
+		t.Fatalf("duplicate counts = %v, want %d:2 %d:0", counts, dupID, single.ID)
+	}
+	if !strings.Contains(rr.Body.String(), `"duplicate_count":0`) {
+		t.Fatalf("duplicate_count must be present even when 0: %s", rr.Body.String())
+	}
+}

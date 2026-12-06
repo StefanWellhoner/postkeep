@@ -22,7 +22,11 @@ type Event struct {
 	ContentType string
 	Headers     map[string]string // flattened; multi-value headers joined by the source
 	Body        []byte
-	DedupeKey   string // optional; stored only — no suppress until Next
+	DedupeKey   string // optional; a non-empty key suppresses redeliveries (ADR-0007)
+	// DuplicateCount is how many redeliveries with the same non-empty
+	// (Source, Endpoint, DedupeKey) were folded into this event instead of
+	// being stored. The delivery count is DuplicateCount + 1.
+	DuplicateCount int
 }
 
 // NewEvent is the insert payload for EventStore.Insert.

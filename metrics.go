@@ -17,6 +17,10 @@ const (
 	// MetricEventsIngested counts successfully ingested events, by source.
 	MetricEventsIngested = "postkeep_events_ingested_total"
 
+	// MetricEventsDuplicates counts redeliveries folded into a live event
+	// by non-empty dedupe key, by source (ADR-0007).
+	MetricEventsDuplicates = "postkeep_events_duplicates_total"
+
 	// MetricQueueDepth is the current number of jobs in a queue, by
 	// queue and stored state (pending, running, failed).
 	MetricQueueDepth = "postkeep_queue_depth"
@@ -40,10 +44,11 @@ const (
 const queueDepthPage = 200
 
 type clientMetrics struct {
-	ingested  metric.Int64Counter
-	completed metric.Int64Counter
-	duration  metric.Float64Histogram
-	depth     metric.Int64ObservableGauge
+	ingested   metric.Int64Counter
+	duplicates metric.Int64Counter
+	completed  metric.Int64Counter
+	duration   metric.Float64Histogram
+	depth      metric.Int64ObservableGauge
 }
 
 func newClientMetrics(meter metric.Meter) (clientMetrics, error) {
@@ -56,6 +61,12 @@ func newClientMetrics(meter metric.Meter) (clientMetrics, error) {
 		metric.WithUnit("{event}"))
 	if err != nil {
 		return clientMetrics{}, fmt.Errorf("postkeep: create %s: %w", MetricEventsIngested, err)
+	}
+	m.duplicates, err = meter.Int64Counter(MetricEventsDuplicates,
+		metric.WithDescription("Suppressed redeliveries by source."),
+		metric.WithUnit("{event}"))
+	if err != nil {
+		return clientMetrics{}, fmt.Errorf("postkeep: create %s: %w", MetricEventsDuplicates, err)
 	}
 	m.completed, err = meter.Int64Counter(MetricJobsCompleted,
 		metric.WithDescription("Finished job attempts by queue, kind and outcome."),

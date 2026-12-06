@@ -1,6 +1,13 @@
 package postgres
 
-import "github.com/jackc/pgx/v5/pgxpool"
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/migrate"
+)
 
 // Pool exposes the driver's pool so tests can seed rows directly and run
 // statements on other connections.
@@ -42,4 +49,24 @@ func SetRescueBatchSize(n int) (restore func()) {
 	prev := rescueBatchSize
 	rescueBatchSize = n
 	return func() { rescueBatchSize = prev }
+}
+
+// ApplyMigrationsThroughForTest creates the postkeep schema on conn and
+// applies migrations up to and including version through, so tests can seed a
+// database at an older schema before OpenDB migrates it the rest of the way.
+func ApplyMigrationsThroughForTest(ctx context.Context, conn *pgx.Conn, through int64) error {
+	migs, err := migrate.FromFS(migrationsFS, "migrations")
+	if err != nil {
+		return err
+	}
+	var keep []migrate.Migration
+	for _, m := range migs {
+		if m.Version <= through {
+			keep = append(keep, m)
+		}
+	}
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schemaName); err != nil {
+		return err
+	}
+	return migrate.ApplySession(ctx, pgxSession{conn}, keep, migrate.WithDollarPlaceholders(), migrate.WithSchema(schemaName))
 }

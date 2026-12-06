@@ -116,7 +116,7 @@ func TestOpenMigratesAndSetsPragmas(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6}) {
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6, 7}) {
 		t.Fatalf("schema versions = %v", versions)
 	}
 	for _, tbl := range []string{"events", "jobs", "job_attempts", "queues"} {
@@ -166,7 +166,7 @@ func TestEventsCRUD(t *testing.T) {
 			ContentType: "application/json",
 			Headers:     map[string]string{"X-Seq": fmt.Sprint(i)},
 			Body:        []byte(fmt.Sprintf(`{"n":%d}`, i)),
-			DedupeKey:   "same", // duplicates are stored, not suppressed
+			DedupeKey:   fmt.Sprintf("d-%d", i),
 		})).get(t)
 		ids = append(ids, e.ID)
 		if i%2 == 0 {
@@ -175,7 +175,7 @@ func TestEventsCRUD(t *testing.T) {
 	}
 
 	got := must(db.GetEvent(ctx, ids[2])).get(t)
-	if got.Headers["X-Seq"] != "2" || !bytes.Equal(got.Body, []byte(`{"n":2}`)) || got.DedupeKey != "same" {
+	if got.Headers["X-Seq"] != "2" || !bytes.Equal(got.Body, []byte(`{"n":2}`)) || got.DedupeKey != "d-2" {
 		t.Fatalf("GetEvent = %+v", got)
 	}
 	if _, err := db.GetEvent(ctx, 9999); !errors.Is(err, store.ErrNotFound) {

@@ -72,8 +72,8 @@ func TestMigrateAttemptMetadataFromV1(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6}) {
-		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6, 7}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6 7]", versions)
 	}
 
 	job := must(db.GetJob(ctx, 1)).get(t)
@@ -193,8 +193,8 @@ func TestMigrateOriginalMaxAttemptsFromV3(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6}) {
-		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6, 7}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6 7]", versions)
 	}
 
 	job := must(db.GetJob(ctx, 1)).get(t)
@@ -353,8 +353,8 @@ func TestMigrateEventsEndpointIndexFromV5(t *testing.T) {
 		versions = append(versions, v)
 	}
 	rows.Close()
-	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6}) {
-		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6]", versions)
+	if !slices.Equal(versions, []int64{1, 2, 3, 4, 5, 6, 7}) {
+		t.Fatalf("schema versions = %v, want [1 2 3 4 5 6 7]", versions)
 	}
 
 	var name string

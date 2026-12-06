@@ -85,6 +85,10 @@ func (c *Client) AddRule(r Rule) error {
 // Ingest stores e and enqueues one job per matching rule, in a single store
 // transaction. It returns the stored event and the jobs it produced (empty
 // when no rule matches).
+//
+// A redelivery (non-empty DedupeKey matching a live event on the same Source
+// and Endpoint) stores nothing and enqueues nothing: Ingest returns the
+// original event, with DuplicateCount > 0, and no jobs (ADR-0007).
 func (c *Client) Ingest(ctx context.Context, e store.NewEvent) (store.Event, []store.Job, error) {
 	var (
 		ev   store.Event
@@ -95,11 +99,20 @@ func (c *Client) Ingest(ctx context.Context, e store.NewEvent) (store.Event, []s
 		if ev, err = tx.InsertEvent(ctx, e); err != nil {
 			return err
 		}
+		if ev.DuplicateCount > 0 {
+			return nil
+		}
 		jobs, err = c.route(ctx, tx, ev)
 		return err
 	})
 	if err != nil {
 		return store.Event{}, nil, fmt.Errorf("postkeep: ingest: %w", err)
+	}
+	if ev.DuplicateCount > 0 {
+		c.metrics.duplicates.Add(ctx, 1, metric.WithAttributes(attribute.String("source", ev.Source)))
+		c.log.Info().Ctx(ctx).Int64("event_id", ev.ID).Str("source", ev.Source).Str("endpoint", ev.Endpoint).
+			Int("duplicate_count", ev.DuplicateCount).Msg("duplicate delivery suppressed")
+		return ev, nil, nil
 	}
 	c.wake()
 	c.metrics.ingested.Add(ctx, 1, metric.WithAttributes(attribute.String("source", ev.Source)))

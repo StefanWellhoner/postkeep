@@ -82,3 +82,5 @@ export { useToast } from "../hooks/useToast";
 
 export { default as LiveIndicator, liveStatusFromQuery } from "./LiveIndicator";
 export type { LiveIndicatorProps, LiveStatus } from "./LiveIndicator";
+export { default as ReceivedCount } from "./ReceivedCount";
+export type { ReceivedCountProps } from "./ReceivedCount";

@@ -47,7 +47,9 @@
 // the endpoint name. Request headers are flattened (multiple values joined
 // with ", "); the request method and path are kept under the reserved keys
 // ":method" and ":path", which cannot collide with real header names. If an
-// Endpoint sets DedupeHeader, that header's value becomes Event.DedupeKey.
+// Endpoint sets DedupeHeader, that header's value becomes Event.DedupeKey,
+// and a redelivery with the same value gets the same 202 and the original
+// event_id without storing a new event or enqueuing jobs (ADR-0007).
 //
 // Register the Source with Client.RegisterSource, or mount [Source.Handler]
 // on your own server. Mounting it in postkeepd comes with PK-27.
