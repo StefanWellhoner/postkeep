@@ -45,6 +45,13 @@ export type ApiStub = {
   retryWait?: Promise<void>;
   retryNetworkError?: boolean;
   onRetry?: () => void;
+  deadLetters?: unknown;
+  deadLettersStatus?: number;
+  requeue?: unknown;
+  requeueStatus?: number;
+  requeueWait?: Promise<void>;
+  requeueNetworkError?: boolean;
+  onRequeue?: (body: unknown) => void;
   replay?: unknown;
   replayStatus?: number;
   replayWait?: Promise<void>;
@@ -118,6 +125,27 @@ export function stubApi(data: ApiStub = {}): ReturnType<typeof vi.fn> {
         );
       };
       return data.replayWait ? data.replayWait.then(respond) : respond();
+    }
+    if (url.startsWith("/api/dead-letters/requeue")) {
+      data.onRequeue?.(
+        typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      );
+      const respond = () => {
+        if (data.requeueNetworkError) {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        return jsonResponse(
+          data.requeue ?? { requeued: [], skipped: [] },
+          data.requeueStatus ?? 200,
+        );
+      };
+      return data.requeueWait ? data.requeueWait.then(respond) : respond();
+    }
+    if (url.startsWith("/api/dead-letters")) {
+      return jsonResponse(
+        data.deadLetters ?? { jobs: [] },
+        data.deadLettersStatus ?? 200,
+      );
     }
     if (url.startsWith("/api/events")) return jsonResponse(resolved.events);
     if (method === "POST" && /\/api\/jobs\/\d+\/retry(?:\?|$)/.test(url)) {

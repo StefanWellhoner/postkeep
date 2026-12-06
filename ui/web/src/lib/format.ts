@@ -177,3 +177,28 @@ export function isWithinRetention(
   const until = replayableUntil(createdAt);
   return until !== undefined && Date.parse(until) > now;
 }
+
+/** Short relative time such as "just now", "5m ago" or "3d ago". Falls back
+ * to the input when it is not a date; a future time reads "just now". */
+export function formatRelative(
+  value: string,
+  now: number = Date.now(),
+): string {
+  const then = Date.parse(value);
+  if (Number.isNaN(then)) {
+    return value;
+  }
+  const seconds = Math.floor((now - then) / 1000);
+  if (seconds < 60) {
+    return "just now";
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes}m ago`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return `${hours}h ago`;
+  }
+  return `${Math.floor(hours / 24)}d ago`;
+}

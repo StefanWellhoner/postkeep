@@ -70,6 +70,33 @@ export const jobsListSchema = z.object({
   jobs: z.array(jobItemSchema),
 });
 
+export const failureReasons = [
+  "exhausted",
+  "permanent",
+  "lease_expired",
+] as const;
+export const failureReasonSchema = z.enum(failureReasons);
+
+export const deadLetterItemSchema = jobItemSchema.extend({
+  failure_reason: failureReasonSchema,
+});
+
+export const deadLettersListSchema = z.object({
+  jobs: z.array(deadLetterItemSchema),
+});
+
+// The skip reason stays a plain string so a reason added by a newer server
+// cannot turn a successful re-queue into a validation error.
+export const requeueSkipSchema = z.object({
+  id: z.number().int().positive(),
+  reason: z.string(),
+});
+
+export const requeueResultSchema = z.object({
+  requeued: z.array(jobItemSchema),
+  skipped: z.array(requeueSkipSchema),
+});
+
 export const queueListItemSchema = z.object({
   id: z.number().int().positive(),
   name: z.string(),
@@ -216,6 +243,11 @@ export type EventItem = z.infer<typeof eventItemSchema>;
 export type EventsList = z.infer<typeof eventsListSchema>;
 export type JobItem = z.infer<typeof jobItemSchema>;
 export type JobsList = z.infer<typeof jobsListSchema>;
+export type FailureReason = z.infer<typeof failureReasonSchema>;
+export type DeadLetterItem = z.infer<typeof deadLetterItemSchema>;
+export type DeadLettersList = z.infer<typeof deadLettersListSchema>;
+export type RequeueSkip = z.infer<typeof requeueSkipSchema>;
+export type RequeueResult = z.infer<typeof requeueResultSchema>;
 export type QueueListItem = z.infer<typeof queueListItemSchema>;
 export type QueuesList = z.infer<typeof queuesListSchema>;
 export type Queue = z.infer<typeof queueSchema>;

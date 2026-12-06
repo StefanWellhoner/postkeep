@@ -1,5 +1,6 @@
 import type {
   Counts,
+  DeadLetterItem,
   EventItem,
   EventTimeline,
   JobItem,
@@ -61,6 +62,24 @@ export function jobFixture(
     scheduled_at: isoNow,
     created_at: isoNow,
     updated_at: isoNow,
+    ...overrides,
+  };
+}
+
+export function deadLetterFixture(
+  id: number,
+  overrides: Partial<DeadLetterItem> = {},
+): DeadLetterItem {
+  return {
+    ...jobFixture(id, {
+      state: "failed",
+      display_state: "failed",
+      attempt: 5,
+      max_attempts: 5,
+      original_max_attempts: 5,
+      last_error: "HTTP 502 from orders-svc",
+    }),
+    failure_reason: "exhausted",
     ...overrides,
   };
 }

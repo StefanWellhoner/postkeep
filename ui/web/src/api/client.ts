@@ -1,13 +1,16 @@
 import type { z } from "zod";
 import {
   countsSchema,
+  deadLettersListSchema,
   eventTimelineSchema,
   eventsListSchema,
   jobItemSchema,
   jobsListSchema,
   queueSchema,
   queuesListSchema,
+  requeueResultSchema,
   type Counts,
+  type DeadLettersList,
   type DisplayState,
   type EventTimeline,
   type EventsList,
@@ -15,6 +18,7 @@ import {
   type JobsList,
   type Queue,
   type QueuesList,
+  type RequeueResult,
 } from "./schemas";
 
 export const csrfRequestHeader = "X-Postkeep-Request";
@@ -138,6 +142,13 @@ export type JobsQuery = {
   kind?: string;
 };
 
+export type DeadLettersQuery = {
+  limit?: number;
+  before?: string;
+  queue?: string;
+  kind?: string;
+};
+
 export type QueuesQuery = {
   limit?: number;
   after?: string;
@@ -181,6 +192,33 @@ export async function fetchJobs(query: JobsQuery = {}): Promise<JobsList> {
     kind: query.kind,
   });
   return parse(jobsListSchema, await request(path), path);
+}
+
+export async function fetchDeadLetters(
+  query: DeadLettersQuery = {},
+): Promise<DeadLettersList> {
+  const path = withParams("/api/dead-letters", {
+    limit: String(query.limit ?? defaultListLimit),
+    before: query.before,
+    queue: query.queue,
+    kind: query.kind,
+  });
+  return parse(deadLettersListSchema, await request(path), path);
+}
+
+/** Server cap on ids per re-queue request. */
+export const maxRequeueIds = 1000;
+
+export async function requeueDeadLetters(
+  ids: readonly number[],
+): Promise<RequeueResult> {
+  const path = "/api/dead-letters/requeue";
+  const result = await request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  return parse(requeueResultSchema, result, path);
 }
 
 export async function fetchQueues(
