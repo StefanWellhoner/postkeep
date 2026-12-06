@@ -110,7 +110,7 @@ describe("EventDetailPage", () => {
       timeline: { ...base, event: { ...base.event, duplicate_count: 2 } },
     });
     renderDetail("/events/21");
-    expect(await screen.findByText("Received 3x")).toBeTruthy();
+    expect(await screen.findByText("Received 3×")).toBeTruthy();
     expect(screen.getByText("Received 3 times")).toBeTruthy();
   });
 
@@ -118,7 +118,7 @@ describe("EventDetailPage", () => {
     stubApi();
     renderDetail("/events/21");
     expect(await screen.findByText("github")).toBeTruthy();
-    expect(screen.queryByText(/^Received \d+x$/)).toBeNull();
+    expect(screen.queryByText(/^Received [\d,]+×$/)).toBeNull();
   });
 
   it("switches the body to raw text", async () => {
