@@ -108,8 +108,9 @@ func TestConfigRedactorIsAddOnly(t *testing.T) {
 }
 
 // TestPostkeepdRedactHeadersEnvEndToEnd runs postkeepd with
-// POSTKEEP_REDACT_HEADERS set and checks both the event list and timeline
-// responses for a configured header, a default, and a normal header.
+// POSTKEEP_REDACT_HEADERS set and checks the timeline for a configured
+// header, a default, and a normal header. The event list must omit headers
+// and must not leak secrets (PK-87).
 func TestPostkeepdRedactHeadersEnvEndToEnd(t *testing.T) {
 	const leak = "pk74-e2e-secret"
 	t.Setenv("POSTKEEP_REDACT_HEADERS", "x-custom-secret, X-Other-Secret")
@@ -127,41 +128,61 @@ func TestPostkeepdRedactHeadersEnvEndToEnd(t *testing.T) {
 		t.Fatalf("ingest status = %d", resp)
 	}
 
-	for _, path := range []string{"/api/events", "/api/events/1/timeline"} {
-		t.Run(path, func(t *testing.T) {
-			resp, err := http.Get(base + path)
-			if err != nil {
-				t.Fatal(err)
+	// The event list (PK-87) omits headers entirely; the timeline still
+	// returns redacted headers (PK-74). Neither body may leak secrets.
+	t.Run("/api/events", func(t *testing.T) {
+		resp, err := http.Get(base + "/api/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d err = %v: %s", resp.StatusCode, err, raw)
+		}
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("secret leaked from /api/events:\n%s", raw)
+		}
+		if _, hasHeaders := jsonRawField(t, raw, "headers"); hasHeaders {
+			t.Fatalf("list payload included a headers field: %s", raw)
+		}
+		var list eventsListJSON
+		if err := json.Unmarshal(raw, &list); err != nil || len(list.Events) != 1 {
+			t.Fatalf("decode list: %v %s", err, raw)
+		}
+		if list.Events[0].Method != http.MethodPost || list.Events[0].Path != "/in/gh" {
+			t.Fatalf("method/path = %q %q, want POST /in/gh", list.Events[0].Method, list.Events[0].Path)
+		}
+	})
+	t.Run("/api/events/1/timeline", func(t *testing.T) {
+		resp, err := http.Get(base + "/api/events/1/timeline")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d err = %v: %s", resp.StatusCode, err, raw)
+		}
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("secret leaked from timeline:\n%s", raw)
+		}
+		var doc struct {
+			Event struct{ Headers map[string]string }
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		hdrs := doc.Event.Headers
+		for _, h := range []string{"X-Custom-Secret", "X-Other-Secret", "X-Gitlab-Token"} {
+			if hdrs[h] != redact.HeaderValue {
+				t.Errorf("%s = %q, want %q (headers %v)", h, hdrs[h], redact.HeaderValue, hdrs)
 			}
-			defer func() { _ = resp.Body.Close() }()
-			raw, err := io.ReadAll(resp.Body)
-			if err != nil || resp.StatusCode != http.StatusOK {
-				t.Fatalf("status = %d err = %v: %s", resp.StatusCode, err, raw)
-			}
-			if strings.Contains(string(raw), leak) {
-				t.Fatalf("secret leaked from %s:\n%s", path, raw)
-			}
-			var doc struct {
-				Event  struct{ Headers map[string]string }
-				Events []struct{ Headers map[string]string }
-			}
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				t.Fatal(err)
-			}
-			hdrs := doc.Event.Headers
-			if len(doc.Events) > 0 {
-				hdrs = doc.Events[0].Headers
-			}
-			for _, h := range []string{"X-Custom-Secret", "X-Other-Secret", "X-Gitlab-Token"} {
-				if hdrs[h] != redact.HeaderValue {
-					t.Errorf("%s = %q, want %q (headers %v)", h, hdrs[h], redact.HeaderValue, hdrs)
-				}
-			}
-			if hdrs["X-Public"] != "visible" {
-				t.Errorf("X-Public = %q, want visible", hdrs["X-Public"])
-			}
-		})
-	}
+		}
+		if hdrs["X-Public"] != "visible" {
+			t.Errorf("X-Public = %q, want visible", hdrs["X-Public"])
+		}
+	})
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}

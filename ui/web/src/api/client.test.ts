@@ -82,6 +82,58 @@ describe("API client", () => {
     await expect(fetchEvents()).rejects.toBeInstanceOf(APIValidationError);
   });
 
+  it("parses list items with method and path and does not require headers", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        jsonResponse({
+          events: [
+            {
+              id: 21,
+              created_at: "2026-11-11T12:02:11.204Z",
+              source: "webhook",
+              endpoint: "github",
+              method: "POST",
+              path: "/in/github",
+              job_count: 1,
+              outcome: "jobs_pending",
+            },
+          ],
+          total: 1,
+        }),
+      ),
+    );
+    const list = await fetchEvents();
+    expect(list.events[0]).toMatchObject({
+      id: 21,
+      method: "POST",
+      path: "/in/github",
+    });
+    expect(list.events[0]).not.toHaveProperty("headers");
+  });
+
+  it("rejects list items that still only have headers", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        jsonResponse({
+          events: [
+            {
+              id: 21,
+              created_at: "2026-11-11T12:02:11.204Z",
+              source: "webhook",
+              endpoint: "github",
+              headers: { ":method": "POST", ":path": "/in/github" },
+              job_count: 1,
+              outcome: "jobs_pending",
+            },
+          ],
+        }),
+      ),
+    );
+    await expect(fetchEvents()).rejects.toBeInstanceOf(APIValidationError);
+  });
+
   it("sends X-Postkeep-Request on pause and resume", async () => {
     const fetchMock = vi.fn<typeof fetch>(() =>
       jsonResponse({

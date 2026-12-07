@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+
+- `GET /api/events` list items now include first-class `method` and `path` (the stored `:method` and `:path` request-line values) and no longer include `headers`. The `headers` field is omitted entirely (absent, not `{}`). Event detail (`GET /api/events/{id}/timeline`) is unchanged and still returns redacted headers (PK-87). This is a pre-1.0 wire-format change: clients that read `headers` from the list must switch to `method` and `path`. The Events and Overview pages already do. See [Configuration](docs/configuration.md).
+
 ### Added
 
 - Dead letter queue UI, second PK-57 slice. A new **Dead letter** page (sidebar, under Processing, with a count that is hidden at zero) lists failed jobs from `GET /api/dead-letters` with Kind, Queue, Attempts, a **Reason** pill (Retries exhausted, Permanent, Lease expired), the last error and a relative Died time, filtered by queue and kind. Re-queue one job from its row or a selection from the current page (no select-all; that is PK-52) through a confirm dialog that says the job runs again with a fresh set of retries and shows its next attempt number (the attempt counter is not reset, for example 2/2 becomes 3 of 4). `POST /api/dead-letters/requeue` results show a success toast, or a warning banner "N re-queued, M skipped" that lists each skipped id and reason; a failed request shows "Couldn't re-queue jobs" with the server's error and keeps the selection. A failed load shows "Couldn't load dead letters" with the `error` string. Dead jobs still show under Failed on the Jobs page. There is no discard or cancel. Adds a `Checkbox` component. Design: `docs/design/pk-57/`.

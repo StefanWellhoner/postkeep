@@ -82,7 +82,8 @@ func TestEncodeTimelineRuleRedactsHeaders(t *testing.T) {
 
 // TestTimelineAndListRedactEverySecretSurface drives the HTTP handlers and
 // checks every response surface that carries headers: the timeline event,
-// the arrival entry, the matches array, the match entry, and the event list.
+// the arrival entry, the matches array, and the match entry. The event list
+// (PK-87) no longer includes headers; it must still not leak secrets.
 func TestTimelineAndListRedactEverySecretSurface(t *testing.T) {
 	const leak = "pk74-surface-secret"
 	tests := []struct {
@@ -156,7 +157,7 @@ func TestTimelineAndListRedactEverySecretSurface(t *testing.T) {
 				t.Fatal(err)
 			}
 			mux := http.NewServeMux()
-			apiHandler{store: s, log: zerolog.Nop(), redact: tt.rd}.register(mux)
+			apiHandler{store: s, log: zerolog.Nop()}.register(mux)
 			lr := doAPI(mux, http.MethodGet, "/api/events")
 			if lr.Code != http.StatusOK {
 				t.Fatalf("list status = %d: %s", lr.Code, lr.Body.Bytes())
@@ -164,18 +165,12 @@ func TestTimelineAndListRedactEverySecretSurface(t *testing.T) {
 			if strings.Contains(lr.Body.String(), leak) {
 				t.Fatalf("secret leaked in list JSON:\n%s", lr.Body.String())
 			}
+			if _, hasHeaders := jsonRawField(t, lr.Body.Bytes(), "headers"); hasHeaders {
+				t.Fatalf("list payload included a headers field: %s", lr.Body.String())
+			}
 			var list eventsListJSON
 			if err := json.Unmarshal(lr.Body.Bytes(), &list); err != nil || len(list.Events) != 1 {
 				t.Fatalf("decode list: %v %s", err, lr.Body.Bytes())
-			}
-			for h := range hdrs {
-				want := redact.HeaderValue
-				if h == "X-GitHub-Event" {
-					want = "push"
-				}
-				if got := list.Events[0].Headers[h]; got != want {
-					t.Errorf("list: %s = %q, want %q", h, got, want)
-				}
 			}
 		})
 	}

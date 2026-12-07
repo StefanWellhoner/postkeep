@@ -16,7 +16,6 @@ import (
 	"github.com/rs/zerolog"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
-	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/redact"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
@@ -172,11 +171,17 @@ func TestAPIEventsShapeLimitAndRedaction(t *testing.T) {
 	if first.ID != ids[4] || first.Endpoint != "github" || first.JobCount != 2 || first.Outcome != store.EventOutcomeSomeFailed {
 		t.Fatalf("first = %+v", first)
 	}
-	if first.Headers["Authorization"] != redact.HeaderValue || first.Headers["X-Request-Id"] != "r1" || first.Headers["X-Hub-Signature-256"] != "sha256=****" {
-		t.Fatalf("headers = %+v", first.Headers)
+	if first.Method != "POST" || first.Path != "/in/github" {
+		t.Fatalf("method/path = %q %q, want POST /in/github", first.Method, first.Path)
 	}
-	if strings.Contains(rr.Body.String(), "list-hub-secret") {
-		t.Fatalf("hub signature leaked in list JSON: %s", rr.Body.String())
+	// PK-87: list items carry method and path, never headers (absent, not {}).
+	if _, hasHeaders := jsonRawField(t, rr.Body.Bytes(), "headers"); hasHeaders {
+		t.Fatalf("list payload included a headers field: %s", rr.Body.String())
+	}
+	for _, leak := range []string{"list-hub-secret", "secret-token", "X-Request-Id", "Authorization"} {
+		if strings.Contains(rr.Body.String(), leak) {
+			t.Fatalf("%q leaked in list JSON: %s", leak, rr.Body.String())
+		}
 	}
 	if _, hasBody := jsonRawField(t, rr.Body.Bytes(), "body"); hasBody {
 		t.Fatal("list payload included a body field")
@@ -1023,5 +1028,50 @@ func TestAPIEventsDuplicateCount(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), `"duplicate_count":0`) {
 		t.Fatalf("duplicate_count must be present even when 0: %s", rr.Body.String())
+	}
+}
+
+func TestEncodeEventListItemMethodPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		headers    map[string]string
+		wantMethod string
+		wantPath   string
+	}{
+		{
+			name:       "webhook request line",
+			headers:    map[string]string{":method": "POST", ":path": "/in/github", "Authorization": "Bearer x"},
+			wantMethod: "POST", wantPath: "/in/github",
+		},
+		{name: "no headers", headers: nil},
+		{name: "only method", headers: map[string]string{":method": "PUT"}, wantMethod: "PUT"},
+		{name: "only path", headers: map[string]string{":path": "/in/e?x=1"}, wantPath: "/in/e?x=1"},
+		{name: "case-sensitive pseudo keys", headers: map[string]string{":METHOD": "POST", "Method": "GET", "Path": "/p"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ev := store.Event{ID: 1, Source: "webhook", Endpoint: "e", Headers: tt.headers}
+			got := encodeEventListItem(ev, store.EventJobCounts{})
+			if got.Method != tt.wantMethod || got.Path != tt.wantPath {
+				t.Fatalf("method/path = %q %q, want %q %q", got.Method, got.Path, tt.wantMethod, tt.wantPath)
+			}
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := fields["headers"]; ok {
+				t.Fatalf("encoded list item has headers: %s", raw)
+			}
+			if _, ok := fields["method"]; !ok {
+				t.Fatalf("encoded list item missing method: %s", raw)
+			}
+			if _, ok := fields["path"]; !ok {
+				t.Fatalf("encoded list item missing path: %s", raw)
+			}
+		})
 	}
 }
