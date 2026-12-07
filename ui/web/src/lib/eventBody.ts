@@ -66,7 +66,7 @@ export function buildCurlCommand(origin: string, event: CurlEvent): string {
   const parts = [
     `curl -X ${method === "—" ? "POST" : method} ${shellSingleQuote(url)}`,
   ];
-  const headers = redactHeaders(event.headers);
+  const headers = redactHeaders(event.headers ?? {});
   for (const [name, value] of Object.entries(headers)) {
     if (name.startsWith(":")) {
       continue;
