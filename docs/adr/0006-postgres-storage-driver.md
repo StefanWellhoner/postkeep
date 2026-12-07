@@ -3,6 +3,7 @@ status: accepted
 date: 2026-12-01
 decision-date: 2026-12-01 (decided by Stefan Wellhoner)
 decision-makers: Parker, Stefan (one-way doors)
+amended-by: ADR-0008 (postkeepd on Postgres in v0.3, configurable schema, migration lock, minimum Postgres version)
 consulted: Eli, Percy
 informed: Paige, Dana
 ---
@@ -252,3 +253,12 @@ PK-57 and PK-53 follow and use the hooks above.
 This ADR was written from Postkeep's own code, its tickets, and the Postgres and pgx documentation. No other job library's code, schema or documentation was consulted.
 
 Revisit if pgx v6 ships, if the binary-size budget in Confirmation is exceeded, or if a later release needs SQLite transactional enqueue.
+
+### Amendments
+
+[ADR-0008](0008-postgres-packaging-and-operations.md) (PK-101) amends this ADR. The text above is left as it was accepted. Where they differ, ADR-0008 wins:
+
+* `postkeepd` gains Postgres in v0.3, behind a `postgres` build tag. The library is unchanged. (D1)
+* D3's fixed `postkeep` schema name becomes a setting, with `postkeep` as the default.
+* The migration lock becomes a transaction-level advisory lock instead of a session-level one. The key for the default schema is unchanged.
+* The minimum Postgres version moves from 16 to 15, and from then on follows upstream support.
