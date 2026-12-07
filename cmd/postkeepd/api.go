@@ -10,7 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/redact"
+	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 )
 
@@ -74,9 +74,6 @@ type apiHandler struct {
 	log    zerolog.Logger
 	now    func() time.Time
 	extras apiExtras
-	// redact masks secret header values in event list items; nil means
-	// the built-in defaults only.
-	redact *redact.Redactor
 }
 
 func (h apiHandler) clock() time.Time {
@@ -190,7 +187,7 @@ func (h apiHandler) serveEvents(w http.ResponseWriter, r *http.Request) {
 	out := make([]eventListItemJSON, 0, len(events))
 	for _, ev := range events {
 		c := byID[ev.ID]
-		out = append(out, encodeEventListItem(h.redact, ev, c))
+		out = append(out, encodeEventListItem(ev, c))
 	}
 	if inputs == nil {
 		inputs = []string{}
@@ -526,13 +523,17 @@ type eventsListJSON struct {
 }
 
 type eventListItemJSON struct {
-	ID          int64             `json:"id"`
-	CreatedAt   time.Time         `json:"created_at"`
-	Source      string            `json:"source"`
-	Endpoint    string            `json:"endpoint"`
-	ContentType string            `json:"content_type,omitempty"`
-	Headers     map[string]string `json:"headers"`
-	DedupeKey   string            `json:"dedupe_key,omitempty"`
+	ID          int64     `json:"id"`
+	CreatedAt   time.Time `json:"created_at"`
+	Source      string    `json:"source"`
+	Endpoint    string    `json:"endpoint"`
+	ContentType string    `json:"content_type,omitempty"`
+	// Method and Path are the stored :method / :path request-line
+	// values (PK-87). They are always present; an event ingested
+	// without those pseudo-headers yields empty strings.
+	Method    string `json:"method"`
+	Path      string `json:"path"`
+	DedupeKey string `json:"dedupe_key,omitempty"`
 	// DuplicateCount is how many redeliveries were folded into this event
 	// (ADR-0007); the delivery count is DuplicateCount + 1.
 	DuplicateCount int                `json:"duplicate_count"`
@@ -608,10 +609,11 @@ type jobCountsJSON struct {
 	Total     int64 `json:"total"`
 }
 
-func encodeEventListItem(rd *redact.Redactor, ev store.Event, c store.EventJobCounts) eventListItemJSON {
+func encodeEventListItem(ev store.Event, c store.EventJobCounts) eventListItemJSON {
 	return eventListItemJSON{
 		ID: ev.ID, CreatedAt: ev.CreatedAt, Source: ev.Source, Endpoint: ev.Endpoint,
-		ContentType: ev.ContentType, Headers: rd.Headers(ev.Headers), DedupeKey: ev.DedupeKey,
+		ContentType: ev.ContentType, Method: ev.Headers[webhook.MethodKey],
+		Path: ev.Headers[webhook.PathKey], DedupeKey: ev.DedupeKey,
 		DuplicateCount: ev.DuplicateCount, JobCount: c.Total, Outcome: store.OutcomeForEventJobs(c),
 	}
 }

@@ -105,7 +105,7 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 	}
 	mux.Handle(timelinePattern, withETag(timelineHandler{load: s.tl, log: s.log, redact: s.redact}))
 	mux.Handle(replayPattern, replayHandler{replay: s.replay, log: s.log, now: s.now})
-	apiHandler{store: s.store, jobs: s.jobs, log: s.log, now: s.now, extras: s.extras, redact: s.redact}.register(mux)
+	apiHandler{store: s.store, jobs: s.jobs, log: s.log, now: s.now, extras: s.extras}.register(mux)
 	uih, err := ui.Handler()
 	if err != nil {
 		// The UI is go:embed'd at compile time; a failure here is a broken binary.
