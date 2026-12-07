@@ -1,0 +1,1 @@
+function e(e){return e.method||e.headers?.[`:method`]||`—`}function t(e){return e.path||e.headers?.[`:path`]||(e.endpoint?`/in/${e.endpoint}`:`—`)}export{t as n,e as t};
