@@ -9,11 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// notifyChannel is the LISTEN/NOTIFY channel shared by every Postkeep
-// process on a database. The payload is always empty: Postgres folds
+// The LISTEN/NOTIFY channel is "<schema>_jobs" ("postkeep_jobs" by default,
+// see notifyChannelForSchema). The payload is always empty: Postgres folds
 // identical notifications sent in one transaction into one, so a batch
 // enqueue sends a single wake-up.
-const notifyChannel = "postkeep_jobs"
 
 // Listener reconnect backoff bounds, and the rollback timeout used after a
 // cancelled context.
@@ -75,6 +74,7 @@ type listener struct {
 	cfg     *pgx.ConnConfig
 	notify  *notifier
 	onError func(error)
+	channel string
 
 	once   sync.Once
 	mu     sync.Mutex
@@ -83,8 +83,8 @@ type listener struct {
 	closed bool
 }
 
-func newListener(cfg *pgx.ConnConfig, n *notifier, onError func(error)) *listener {
-	return &listener{cfg: cfg.Copy(), notify: n, onError: onError}
+func newListener(cfg *pgx.ConnConfig, n *notifier, onError func(error), channel string) *listener {
+	return &listener{cfg: cfg.Copy(), notify: n, onError: onError, channel: channel}
 }
 
 // afterListen, if set, runs each time a LISTEN connection is ready. Tests
@@ -156,7 +156,7 @@ func (l *listener) listenOnce(ctx context.Context, reconnect bool) (listened boo
 		defer cancel()
 		_ = conn.Close(cctx)
 	}()
-	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
+	if _, err := conn.Exec(ctx, "LISTEN "+quoteIdent(l.channel)); err != nil {
 		return false, fmt.Errorf("postgres: listen: %w", err)
 	}
 	if hook := afterListen; hook != nil {
@@ -190,7 +190,7 @@ func (s *session) Notify(ctx context.Context) error {
 		*s.wake = true
 		return nil
 	}
-	if err := s.q.Notify(ctx, notifyChannel); err != nil {
+	if err := s.q.Notify(ctx, s.c.channel); err != nil {
 		return fmt.Errorf("postgres: notify: %w", err)
 	}
 	s.c.notify.broadcast()

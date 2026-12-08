@@ -46,6 +46,11 @@ type config struct {
 	schema string
 	dollar bool
 	now    func() time.Time
+
+	skipCreate bool
+	quote      bool
+	beforeTx   func(ctx context.Context, tx Session) error
+	onApplied  func(m Migration)
 }
 
 // DB is the subset of database/sql that the migrator needs. *sql.DB and
@@ -69,6 +74,30 @@ func WithSchema(name string) Option { return func(c *config) { c.schema = name }
 // WithDollarPlaceholders switches bind parameters from "?" to "$1, $2…"
 // (Postgres-style drivers).
 func WithDollarPlaceholders() Option { return func(c *config) { c.dollar = true } }
+
+// WithSkipVersionTableCreate stops ApplySession from creating the version
+// table. The caller creates it first, for example store/postgres in its
+// bootstrap transaction under the migration lock, so a runtime role without
+// CREATE never runs CREATE TABLE IF NOT EXISTS (Postgres checks the privilege
+// even when the table exists).
+func WithSkipVersionTableCreate() Option { return func(c *config) { c.skipCreate = true } }
+
+// WithBeforeTx runs fn at the start of each migration's transaction, before
+// the applied-version re-check. store/postgres uses it to set lock_timeout
+// and take the transaction-level migration lock.
+func WithBeforeTx(fn func(ctx context.Context, tx Session) error) Option {
+	return func(c *config) { c.beforeTx = fn }
+}
+
+// WithQuotedIdentifiers writes the version table and its schema as
+// double-quoted identifiers, so a schema named like a reserved word (for
+// example "user") works. store/postgres always passes it.
+func WithQuotedIdentifiers() Option { return func(c *config) { c.quote = true } }
+
+// WithOnApplied calls fn for each migration that this ApplySession call
+// applied and committed. Migrations another concurrent caller applied are not
+// reported.
+func WithOnApplied(fn func(m Migration)) Option { return func(c *config) { c.onApplied = fn } }
 
 var identRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -103,13 +132,10 @@ func ApplySession(ctx context.Context, s Session, migrations []Migration, opts .
 		return err
 	}
 
-	create := "CREATE TABLE IF NOT EXISTS " + cfg.qualified() + ` (
-	version    BIGINT PRIMARY KEY,
-	name       TEXT   NOT NULL,
-	applied_at BIGINT NOT NULL
-)`
-	if err := s.Exec(ctx, create); err != nil {
-		return fmt.Errorf("migrate: create %s: %w", cfg.qualified(), err)
+	if !cfg.skipCreate {
+		if err := CreateVersionTable(ctx, s, opts...); err != nil {
+			return err
+		}
 	}
 
 	applied, err := appliedVersions(ctx, s, cfg)
@@ -144,6 +170,23 @@ func Applied(ctx context.Context, db DB, opts ...Option) ([]int64, error) {
 	return appliedVersions(ctx, sqlSession{db}, cfg)
 }
 
+// CreateVersionTable creates the version table if it does not exist.
+func CreateVersionTable(ctx context.Context, s Session, opts ...Option) error {
+	cfg, err := newConfig(opts)
+	if err != nil {
+		return err
+	}
+	create := "CREATE TABLE IF NOT EXISTS " + cfg.qualified() + ` (
+	version    BIGINT PRIMARY KEY,
+	name       TEXT   NOT NULL,
+	applied_at BIGINT NOT NULL
+)`
+	if err := s.Exec(ctx, create); err != nil {
+		return fmt.Errorf("migrate: create %s: %w", cfg.qualified(), err)
+	}
+	return nil
+}
+
 func appliedVersions(ctx context.Context, s Session, cfg config) ([]int64, error) {
 	out, err := s.Int64s(ctx, "SELECT version FROM "+cfg.qualified()+" ORDER BY version")
 	if err != nil {
@@ -168,14 +211,30 @@ func newConfig(opts []Option) (config, error) {
 
 // qualified is the version table name, schema-qualified when WithSchema is set.
 func (c config) qualified() string {
+	table := c.ident(c.table)
 	if c.schema == "" {
-		return c.table
+		return table
 	}
-	return c.schema + "." + c.table
+	return c.ident(c.schema) + "." + table
+}
+
+// ident quotes name as a SQL identifier when WithQuotedIdentifiers is set.
+// Names are validated as plain identifiers, so they never contain a quote.
+func (c config) ident(name string) string {
+	if !c.quote {
+		return name
+	}
+	return `"` + name + `"`
 }
 
 func applyOne(ctx context.Context, s Session, cfg config, m Migration) error {
-	return s.InTx(ctx, func(tx Session) error {
+	applied := false
+	err := s.InTx(ctx, func(tx Session) error {
+		if cfg.beforeTx != nil {
+			if err := cfg.beforeTx(ctx, tx); err != nil {
+				return fmt.Errorf("migrate: before %d_%s: %w", m.Version, m.Name, err)
+			}
+		}
 		// Re-check under the transaction so concurrent starters do not
 		// double-apply (SQLite drivers begin write transactions IMMEDIATE,
 		// serializing this; Postgres callers hold an advisory lock).
@@ -195,8 +254,13 @@ func applyOne(ctx context.Context, s Session, cfg config, m Migration) error {
 		if err := tx.Exec(ctx, ins, m.Version, m.Name, cfg.now().UTC().UnixNano()); err != nil {
 			return fmt.Errorf("migrate: record %d_%s: %w", m.Version, m.Name, err)
 		}
+		applied = true
 		return nil
 	})
+	if err == nil && applied && cfg.onApplied != nil {
+		cfg.onApplied(m)
+	}
+	return err
 }
 
 func errOneRow(n int) error {
