@@ -337,11 +337,7 @@ function DeadLettersPage() {
         ) : null}
 
         {loadError ? (
-          <Table
-            caption="Dead letter jobs"
-            size="small"
-            className="list-table"
-          >
+          <Table caption="Dead letter jobs" size="small" className="list-table">
             <TableHeader>
               <TableRow>
                 <TableHead className="dead-letters__check">

@@ -213,8 +213,12 @@ describe("EventDetailPage", () => {
       max_attempts: 3,
       last_error: undefined,
     };
+    const baseAttempt = job.attempts[0];
+    if (!baseAttempt) {
+      throw new Error("expected an attempt in the fixture");
+    }
     const completedAttempt = {
-      ...job.attempts[0]!,
+      ...baseAttempt,
       id: 21,
       job_id: 8,
       number: 1,
@@ -222,7 +226,7 @@ describe("EventDetailPage", () => {
       http_status: 200,
     };
     const runningAttempt = {
-      ...job.attempts[0]!,
+      ...baseAttempt,
       id: 22,
       job_id: 9,
       number: 1,

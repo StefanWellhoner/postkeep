@@ -18,7 +18,9 @@ describe("QueuesPage", () => {
     expect(screen.getAllByText("Paused").length).toBeGreaterThan(0);
     expect(screen.getByText("mail is paused")).toBeTruthy();
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Pause" })[0]!);
+    const [firstPause] = screen.getAllByRole("button", { name: "Pause" });
+    if (!firstPause) throw new Error("expected a Pause button");
+    fireEvent.click(firstPause);
     expect(
       await screen.findByRole("heading", { name: "Pause queue “default”?" }),
     ).toBeTruthy();
@@ -43,7 +45,9 @@ describe("QueuesPage", () => {
     });
     renderWithProviders(<QueuesPage />, { route: "/queues" });
     expect(await screen.findByText("mail is paused")).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: "Resume" })[0]!);
+    const [firstResume] = screen.getAllByRole("button", { name: "Resume" });
+    if (!firstResume) throw new Error("expected a Resume button");
+    fireEvent.click(firstResume);
     expect(
       await screen.findByRole("heading", { name: "Resume queue “mail”?" }),
     ).toBeTruthy();

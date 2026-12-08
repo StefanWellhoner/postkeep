@@ -41,9 +41,10 @@ function useTabs(component: string) {
 
 function encodeId(value: string) {
   return Array.from(value, (character) => {
-    return /[A-Za-z0-9_-]/.test(character)
+    const codePoint = character.codePointAt(0);
+    return /[A-Za-z0-9_-]/.test(character) || codePoint === undefined
       ? character
-      : `_${character.codePointAt(0)!.toString(16)}_`;
+      : `_${codePoint.toString(16)}_`;
   }).join("");
 }
 

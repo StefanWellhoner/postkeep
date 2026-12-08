@@ -28,48 +28,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Require UI scaffold
-        id: scaffold
-        run: |
-          if [ ! -f ui/web/package.json ]; then
-            echo "ui/web/package.json missing — UI not scaffolded yet; nothing to check."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Set up pnpm
-        if: steps.scaffold.outputs.ready == 'true'
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10
 
       - name: Set up Node
-        if: steps.scaffold.outputs.ready == 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
           cache: pnpm
           cache-dependency-path: ui/web/pnpm-lock.yaml
 
-      - name: Install, lint, typecheck, test, build
-        if: steps.scaffold.outputs.ready == 'true'
+      - name: Install, lint, typecheck, test, format, build
         working-directory: ui/web
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile
-          # Run optional scripts when present (UI scaffold may add them later).
-          for script in lint typecheck test; do
-            if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts['$script'] ? 0 : 1)"; then
-              pnpm run "$script"
-            else
-              echo "skip: no '$script' script in package.json"
-            fi
-          done
+          pnpm run lint
+          pnpm run typecheck
+          pnpm run test
+          pnpm run format:check
           pnpm run build
 
       - name: Committed dist matches build
-        if: steps.scaffold.outputs.ready == 'true'
         run: |
           set -euo pipefail
           git add -A -- ui/web/dist
