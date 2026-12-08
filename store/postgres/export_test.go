@@ -65,8 +65,8 @@ func ApplyMigrationsThroughForTest(ctx context.Context, conn *pgx.Conn, through 
 			keep = append(keep, m)
 		}
 	}
-	if _, err := conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schemaName); err != nil {
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+DefaultSchema); err != nil {
 		return err
 	}
-	return migrate.ApplySession(ctx, pgxSession{conn}, keep, migrate.WithDollarPlaceholders(), migrate.WithSchema(schemaName))
+	return migrate.ApplySession(ctx, pgxSession{conn}, keep, migrate.WithDollarPlaceholders(), migrate.WithSchema(DefaultSchema))
 }

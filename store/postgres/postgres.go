@@ -18,15 +18,6 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
-// schemaName is the fixed Postgres schema that holds every Postkeep object,
-// including the migrator's version table (ADR-0006, D3).
-const schemaName = "postkeep"
-
-// migrationLockKey is the pg_advisory_lock key held while migrating, so
-// several processes starting at once apply each migration exactly once.
-// The value is arbitrary but fixed; it spells "pkmigrat" in ASCII.
-const migrationLockKey int64 = 0x706b6d6967726174
-
 // Defaults applied by OpenDB when the matching Options field is zero.
 const (
 	DefaultMaxConns       int32 = 4
@@ -65,6 +56,21 @@ type Options struct {
 	// Callers must bound every Wait (for example with a poll-interval
 	// timeout, as the Client does), because nothing else will end it.
 	DisableListen bool
+	// Schema is the Postgres schema that holds every Postkeep object,
+	// including the version table (<schema>.schema_migrations). Empty means
+	// DefaultSchema ("postkeep"). Names are lower-case
+	// [a-z_][a-z0-9_]*, at most MaxSchemaNameBytes bytes, and not "public",
+	// "information_schema" or a name starting with "pg_". The driver never
+	// changes search_path: every statement is schema-qualified, and a
+	// non-default schema is substituted for the literal "postkeep."
+	// qualifier at the sqlc DBTX seam (ADR-0008 D4). The LISTEN/NOTIFY
+	// channel is "<schema>_jobs".
+	Schema string
+	// SkipMigrate stops OpenDB from running migrations or any other DDL.
+	// Use it when a separate migrate step (Migrate) runs as an owner role
+	// and the runtime role has no CREATE anywhere. OpenDB then does not
+	// check the schema version; call MigrationStatus for that (ADR-0008 D6).
+	SkipMigrate bool
 	// OnListenError, if set, receives each error from the LISTEN
 	// connection (connect, LISTEN or a dropped connection), so the caller
 	// can log it. It runs on its own goroutine, so a slow callback never
@@ -117,6 +123,21 @@ type core struct {
 	// pg_notify sent by any process. listen is nil with DisableListen.
 	notify notifier
 	listen *listener
+	// schema is the validated schema name; rw rewrites the "postkeep."
+	// qualifier for a non-default schema and is nil for the default.
+	schema string
+	rw     *schemaRewriter
+	// channel is the LISTEN/NOTIFY channel, "<schema>_jobs".
+	channel string
+}
+
+// queries returns sqlc queries on db, wrapped so a non-default schema is
+// substituted. Every *Queries in the driver is built here.
+func (c *core) queries(db DBTX) *Queries {
+	if c.rw == nil {
+		return New(db)
+	}
+	return New(schemaDBTX{db: db, rw: c.rw})
 }
 
 // session is the method set behind the store interfaces. For the root handle
@@ -139,7 +160,7 @@ type session struct {
 // ended, every call fails with the pgx error, wrapped. Do not call Wait on
 // it, and do not use it after tx ends.
 func (db *DB) BindTx(tx pgx.Tx) store.Store {
-	return &session{c: db.c, q: New(tx), tx: tx, wake: new(bool), external: true}
+	return &session{c: db.c, q: db.c.queries(tx), tx: tx, wake: new(bool), external: true}
 }
 
 // OpenDB connects to Postgres, applies pending migrations under an advisory
@@ -154,6 +175,10 @@ func OpenDB(ctx context.Context, dsn string, opts Options) (*DB, error) {
 		return nil, errors.New("postgres: open: a DSN or Options.Pool is required")
 	}
 	opts = opts.withDefaults()
+	schema, err := normalizeSchema(opts.Schema)
+	if err != nil {
+		return nil, err
+	}
 
 	pool, own := opts.Pool, false
 	if pool == nil {
@@ -168,19 +193,21 @@ func OpenDB(ctx context.Context, dsn string, opts Options) (*DB, error) {
 		}
 		own = true
 	}
-	c := &core{pool: pool, ownPool: own, opts: opts}
+	c := &core{pool: pool, ownPool: own, opts: opts, schema: schema, rw: newSchemaRewriter(schema), channel: notifyChannelForSchema(schema)}
 	c.notify.init()
 	if !opts.DisableListen {
-		c.listen = newListener(pool.Config().ConnConfig, &c.notify, opts.OnListenError)
+		c.listen = newListener(pool.Config().ConnConfig, &c.notify, opts.OnListenError, c.channel)
 	}
-	db := &DB{session: session{c: c, q: New(pool)}}
+	db := &DB{session: session{c: c, q: c.queries(pool)}}
 	if err := pool.Ping(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("postgres: open: ping: %w", err)
 	}
-	if err := applyMigrations(ctx, pool); err != nil {
-		_ = db.Close()
-		return nil, err
+	if !opts.SkipMigrate {
+		if _, err := migratePool(ctx, pool, schema); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	return db, nil
 }
@@ -193,63 +220,6 @@ func (db *DB) Close() error {
 	}
 	if db.c.ownPool {
 		db.c.pool.Close()
-	}
-	return nil
-}
-
-// applyMigrations runs internal/migrate on one connection borrowed from
-// pool. It holds a session-level advisory lock for the whole run, creates the
-// postkeep schema if it is missing, and keeps the version table in that
-// schema. Every name is schema-qualified, so the connection's search_path is
-// never changed and nothing leaks back into a shared application pool. It
-// talks to pgx directly rather than through pgx's database/sql adapter, whose
-// driver registration would link all of pgx into every program that imports
-// the root package (see ADR-0006's binary-size cap).
-func applyMigrations(ctx context.Context, pool *pgxpool.Pool) (err error) {
-	migs, err := migrate.FromFS(migrationsFS, "migrations")
-	if err != nil {
-		return fmt.Errorf("postgres: load migrations: %w", err)
-	}
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("postgres: migrate: acquire connection: %w", err)
-	}
-	defer conn.Release()
-
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
-		return fmt.Errorf("postgres: migrate: lock: %w", err)
-	}
-	defer func() {
-		// Use a fresh context so a cancelled ctx still releases the lock.
-		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if _, uerr := conn.Exec(uctx, "SELECT pg_advisory_unlock($1)", migrationLockKey); uerr != nil {
-			err = errors.Join(err, fmt.Errorf("postgres: migrate: unlock: %w", uerr))
-		}
-	}()
-
-	// CREATE SCHEMA needs CREATE on the database even with IF NOT EXISTS, so
-	// look first: a DBA may have created the schema for a less privileged role.
-	var exists bool
-	if err := conn.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1)", schemaName,
-	).Scan(&exists); err != nil {
-		return fmt.Errorf("postgres: migrate: look up schema: %w", err)
-	}
-	if !exists {
-		if _, err := conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schemaName); err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == pgInsufficientPrivilege {
-				return fmt.Errorf("postgres: migrate: schema %s is missing and this role may not create it; "+
-					"ask a DBA to create it with this role as owner (CREATE SCHEMA %s AUTHORIZATION <role>), "+
-					"see docs/postgres.md: %w", schemaName, schemaName, err)
-			}
-			return fmt.Errorf("postgres: migrate: create schema %s: %w", schemaName, err)
-		}
-	}
-	sess := pgxSession{conn.Conn()}
-	if err := migrate.ApplySession(ctx, sess, migs, migrate.WithDollarPlaceholders(), migrate.WithSchema(schemaName)); err != nil {
-		return fmt.Errorf("postgres: migrate: %w", err)
 	}
 	return nil
 }
