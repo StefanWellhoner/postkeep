@@ -70,3 +70,12 @@ func ApplyMigrationsThroughForTest(ctx context.Context, conn *pgx.Conn, through 
 	}
 	return migrate.ApplySession(ctx, pgxSession{conn}, keep, migrate.WithDollarPlaceholders(), migrate.WithSchema(DefaultSchema))
 }
+
+// SetLockTimeout overrides the SET LOCAL lock_timeout of migration
+// transactions (a Postgres interval literal such as "2s") and returns a
+// restore func.
+func SetLockTimeout(d string) (restore func()) {
+	prev := lockTimeout
+	lockTimeout = d
+	return func() { lockTimeout = prev }
+}

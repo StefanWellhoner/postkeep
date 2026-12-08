@@ -287,6 +287,10 @@ func prevIsIdent(sql string, i int) bool {
 
 // schemaDBTX wraps the sqlc DBTX seam and rewrites the schema qualifier in
 // every statement.
+//
+// It implements only Exec, Query and QueryRow. If sqlc ever generates
+// CopyFrom or batch queries, the build fails here, which is the safe
+// direction: such statements would otherwise skip the rewrite.
 type schemaDBTX struct {
 	db DBTX
 	rw *schemaRewriter

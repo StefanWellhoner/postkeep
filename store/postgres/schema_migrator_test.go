@@ -216,8 +216,9 @@ func TestMigrationLockTimeout(t *testing.T) {
 	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock($1)", int64(0x706b6d6967726174)); err != nil {
 		t.Fatal(err)
 	}
+	defer postgres.SetLockTimeout("2s")()
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	_, err = postgres.Migrate(ctx, dsn, postgres.Options{})
 	if err == nil {
@@ -227,8 +228,8 @@ func TestMigrationLockTimeout(t *testing.T) {
 	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
 		t.Fatalf("Migrate error %v, want lock timeout (55P03)", err)
 	}
-	if el := time.Since(start); el < 25*time.Second || el > 50*time.Second {
-		t.Errorf("Migrate failed after %s, want about 30s", el)
+	if el := time.Since(start); el < 1500*time.Millisecond || el > 15*time.Second {
+		t.Errorf("Migrate failed after %s, want about 2s", el)
 	}
 }
 

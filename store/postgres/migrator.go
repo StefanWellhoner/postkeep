@@ -20,8 +20,9 @@ var ErrSchemaTooNew = migrate.ErrUnknownVersion
 
 // lockTimeout is SET LOCAL lock_timeout in every migration transaction, so
 // DDL blocked behind another team's long transaction fails with a clear
-// error that can be retried instead of queueing (ADR-0008 D6).
-const lockTimeout = "30s"
+// error that can be retried instead of queueing (ADR-0008 D6). It is a var
+// only so tests can shorten it.
+var lockTimeout = "30s"
 
 // pgLockNotAvailable is raised when lock_timeout expires.
 const pgLockNotAvailable = "55P03"
@@ -59,7 +60,10 @@ type SchemaStatus struct {
 }
 
 // UpToDate reports whether every known migration is applied and the database
-// is not ahead of this binary.
+// is not ahead of this binary. A status returned by MigrationStatus is never
+// ahead, because that case is an error there; the Ahead() term matters for
+// statuses from CheckSchemaVersion, which returns them, and for values built
+// by hand.
 func (s SchemaStatus) UpToDate() bool {
 	return s.SchemaExists && len(s.Pending) == 0 && !s.Ahead()
 }
@@ -96,6 +100,10 @@ func Migrate(ctx context.Context, dsn string, opts Options) (MigrationReport, er
 // schema or version table means nothing is applied: Current is 0 and every
 // known migration is pending. It returns a wrapped ErrSchemaTooNew
 // when the database records a version newer than this binary knows.
+//
+// It only sees recorded versions above Latest as ahead: a recorded version
+// at or below Latest that this binary does not know (for example from a
+// branch build) is silently ignored and does not appear in Pending.
 func MigrationStatus(ctx context.Context, dsn string, opts Options) (SchemaStatus, error) {
 	schema, pool, release, err := migrationPool(ctx, dsn, opts)
 	if err != nil {
