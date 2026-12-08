@@ -1,0 +1,35 @@
+---
+description: Postgres driver (pgx/v5), postkeep schema, SKIP LOCKED claims, LISTEN/NOTIFY, sqlc, and drivertest wiring
+globs: store/postgres/**/*.go,store/postgres/**/*.sql,store/postgres/sqlc.yaml
+alwaysApply: false
+---
+
+# Postgres driver (`store/postgres`)
+
+Implements `store.Store` using native `pgx/v5` + `pgxpool` (`sql_package: pgx/v5`), plus optional `WithReadTx` (`REPEATABLE READ READ ONLY`). Only `postgres.go`, `cmd/postkeepd`, or direct embedders should import this package.
+
+## Schema and migrations
+
+- All tables live in the fixed `postkeep` schema (`schemaName = "postkeep"`). Every query must be schema-qualified — never depend on a connection's `search_path`.
+- Migrations (`migrations/*.sql`) are embedded and serialized via `pg_advisory_lock` (`migrationLockKey`).
+
+## Transactions, timestamps, and claims
+
+- `WithTx` uses `READ COMMITTED` with savepoints on nested calls.
+- Timestamps are `timestamptz` (microsecond precision): truncate written timestamps to µs and use Go's clock (`Options.Now`), not server `now()`.
+- Claims run in one short transaction using `FOR UPDATE SKIP LOCKED`.
+- Wake-ups use `pg_notify` on `postkeep_jobs` inside the tx plus a dedicated LISTEN connection (`Options.DisableListen` disables LISTEN behind transaction-mode poolers).
+
+## sqlc and migrations
+
+- Schema: `migrations/*.sql`; queries: `queries/*.sql`.
+- After SQL changes: run `make generate` before testing, commit generated Go, and pass `make generate-check`.
+- Hand-written wrappers map sqlc rows to `store` domain types — do not leak sqlc or pgx types outside this package unless part of its public options/pool API.
+
+## Conformance
+
+- Shared behavior lives in `store/drivertest/`; reserve driver-local tests for Postgres locking, savepoints, LISTEN/NOTIFY, and schema edge cases.
+
+## Verify
+
+`POSTKEEP_TEST_POSTGRES_URL='postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable' POSTKEEP_REQUIRE_POSTGRES=1 go test -race -v ./store/postgres/`
