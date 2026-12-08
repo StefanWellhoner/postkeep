@@ -2,6 +2,7 @@ package drivertest
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 
@@ -106,7 +107,7 @@ func testJobAttemptFinalizeRollback(t *testing.T, s store.Store) {
 		}
 		return errRollback
 	})
-	if err != errRollback {
+	if !errors.Is(err, errRollback) {
 		t.Fatalf("WithTx error = %v, want rollback", err)
 	}
 	wantState(t, must(s.GetJob(ctx(t), j.ID)).get(t), store.JobStateRunning)

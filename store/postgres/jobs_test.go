@@ -274,8 +274,11 @@ func TestNestedWithTxSavepoint(t *testing.T) {
 			}
 			return errInner
 		})
+		if ierr == nil {
+			return errors.New("nested WithTx = nil, want errInner")
+		}
 		if !errors.Is(ierr, errInner) {
-			return fmt.Errorf("nested WithTx = %v, want errInner", ierr)
+			return fmt.Errorf("nested WithTx = %w, want errInner", ierr)
 		}
 		return nil
 	})

@@ -6,7 +6,11 @@ run:
 linters:
   default: none
   enable:
+    - containedctx
+    - depguard
     - errcheck
+    - errorlint
+    - fatcontext
     - govet
     - ineffassign
     - staticcheck
@@ -14,6 +18,21 @@ linters:
     - misspell
     - revive
   settings:
+    depguard:
+      rules:
+        driver-isolation:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/cmd/postkeepd/**"
+            - "!**/examples/**"
+            - "!**/store/sqlite/**"
+            - "!**/store/postgres/**"
+          deny:
+            - pkg: "gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
+              desc: "library packages must depend on store interfaces, not concrete drivers"
+            - pkg: "gitea.wellhoner.com/stefan.wellhoner/postkeep/store/postgres"
+              desc: "library packages must depend on store interfaces, not concrete drivers"
     revive:
       rules:
         - name: blank-imports
@@ -48,6 +67,10 @@ linters:
       - common-false-positives
       - legacy
       - std-error-handling
+    rules:
+      - path: ^(sqlite|postgres)\.go$
+        linters:
+          - depguard
 
 formatters:
   enable:
