@@ -1,12 +1,14 @@
 package postgres_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/drivertest"
@@ -259,16 +263,31 @@ func TestMigrationStatus(t *testing.T) {
 	}
 }
 
-// TestSkipMigrateEmpty checks that OpenDB with SkipMigrate runs no DDL.
+// TestSkipMigrateEmpty checks that OpenDB with SkipMigrate runs no DDL. An
+// empty database is behind this binary, so the open is refused with
+// ErrMigrationsPending.
 func TestSkipMigrateEmpty(t *testing.T) {
 	dsn := emptyDB(t)
 	db, err := postgres.OpenDB(t.Context(), dsn, postgres.Options{SkipMigrate: true})
-	if err != nil {
-		t.Fatalf("OpenDB SkipMigrate: %v", err)
+	if err == nil {
+		_ = db.Close()
+		t.Fatal("OpenDB SkipMigrate succeeded on an empty database")
 	}
-	defer func() { _ = db.Close() }()
-	if got := schemas(t, db.Pool()); !slices.Equal(got, []string{"public"}) {
-		t.Fatalf("schemas = %v, want [public]: SkipMigrate created a schema", got)
+	if !errors.Is(err, postgres.ErrMigrationsPending) {
+		t.Fatalf("OpenDB SkipMigrate error = %v, want ErrMigrationsPending", err)
+	}
+	conn, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	var n int
+	if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM pg_catalog.pg_namespace
+		WHERE nspname NOT LIKE 'pg\_%' AND nspname NOT IN ('information_schema', 'public')`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("%d non-default schemas exist: SkipMigrate created a schema", n)
 	}
 }
 
@@ -446,4 +465,127 @@ func TestSchemasDoNotWakeEachOther(t *testing.T) {
 	if !<-woke {
 		t.Fatal("pk_a waiter did not wake on a pk_a notification")
 	}
+}
+
+// TestSkipMigrateSchemaVersion covers the schema version check OpenDB runs
+// with SkipMigrate, and CheckSchemaVersion, which slice 3's postkeepd startup
+// check reuses: behind is refused with ErrMigrationsPending, equal opens, and
+// ahead opens with a warning so rolling deploys keep working.
+func TestSkipMigrateSchemaVersion(t *testing.T) {
+	for _, schema := range []string{"postkeep", "app_pk"} {
+		t.Run("schema="+schema, func(t *testing.T) {
+			qs := pgx.Identifier{schema}.Sanitize()
+			tests := []struct {
+				name    string
+				setup   func(t *testing.T, dsn string) // prepares the database
+				pending bool                           // want ErrMigrationsPending
+				ahead   bool                           // want the ahead warning
+			}{
+				{
+					name:    "behind: empty database",
+					setup:   func(t *testing.T, dsn string) {},
+					pending: true,
+				},
+				{
+					name: "behind: schema exists without a version table",
+					setup: func(t *testing.T, dsn string) {
+						execSQL(t, dsn, "CREATE SCHEMA "+qs)
+					},
+					pending: true,
+				},
+				{
+					name: "behind: a migration not recorded",
+					setup: func(t *testing.T, dsn string) {
+						if _, err := postgres.Migrate(t.Context(), dsn, postgres.Options{Schema: schema}); err != nil {
+							t.Fatal(err)
+						}
+						// Forget the newest version, so the recorded version is 1.
+						execSQL(t, dsn, "DELETE FROM "+qs+".schema_migrations WHERE version = 2")
+					},
+					pending: true,
+				},
+				{
+					name: "equal: fully migrated",
+					setup: func(t *testing.T, dsn string) {
+						if _, err := postgres.Migrate(t.Context(), dsn, postgres.Options{Schema: schema}); err != nil {
+							t.Fatal(err)
+						}
+					},
+				},
+				{
+					name: "ahead: newer version recorded",
+					setup: func(t *testing.T, dsn string) {
+						if _, err := postgres.Migrate(t.Context(), dsn, postgres.Options{Schema: schema}); err != nil {
+							t.Fatal(err)
+						}
+						execSQL(t, dsn, "INSERT INTO "+qs+".schema_migrations (version, name, applied_at) VALUES (999, 'future', 0)")
+					},
+					ahead: true,
+				},
+			}
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					dsn := emptyDB(t)
+					tt.setup(t, dsn)
+					logs := captureGlobalLog(t)
+
+					// CheckSchemaVersion: the reusable check.
+					st, err := postgres.CheckSchemaVersion(t.Context(), dsn, postgres.Options{Schema: schema})
+					switch {
+					case tt.pending:
+						if !errors.Is(err, postgres.ErrMigrationsPending) {
+							t.Fatalf("CheckSchemaVersion error = %v, want ErrMigrationsPending", err)
+						}
+					case err != nil:
+						t.Fatalf("CheckSchemaVersion: %v", err)
+					}
+					if st.Ahead() != tt.ahead {
+						t.Errorf("CheckSchemaVersion Ahead() = %v, want %v (status %+v)", st.Ahead(), tt.ahead, st)
+					}
+
+					// OpenDB with SkipMigrate runs the same check.
+					db, err := postgres.OpenDB(t.Context(), dsn, postgres.Options{Schema: schema, SkipMigrate: true, DisableListen: true})
+					if db != nil {
+						defer func() { _ = db.Close() }()
+					}
+					switch {
+					case tt.pending:
+						if !errors.Is(err, postgres.ErrMigrationsPending) {
+							t.Fatalf("OpenDB SkipMigrate error = %v, want ErrMigrationsPending", err)
+						}
+					case err != nil:
+						t.Fatalf("OpenDB SkipMigrate: %v", err)
+					}
+					warned := strings.Contains(logs.String(), "database schema is newer than this binary knows")
+					if warned != tt.ahead {
+						t.Errorf("ahead warning logged = %v, want %v; logs: %s", warned, tt.ahead, logs.String())
+					}
+				})
+			}
+		})
+	}
+}
+
+// execSQL runs one statement on dsn.
+func execSQL(t *testing.T, dsn, sql string) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	if _, err := conn.Exec(t.Context(), sql); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// captureGlobalLog redirects the global zerolog logger to a buffer for the
+// test and restores it afterwards.
+func captureGlobalLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	prev := log.Logger
+	buf := &bytes.Buffer{}
+	log.Logger = zerolog.New(buf)
+	t.Cleanup(func() { log.Logger = prev })
+	return buf
 }

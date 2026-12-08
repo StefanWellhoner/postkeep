@@ -68,8 +68,11 @@ type Options struct {
 	Schema string
 	// SkipMigrate stops OpenDB from running migrations or any other DDL.
 	// Use it when a separate migrate step (Migrate) runs as an owner role
-	// and the runtime role has no CREATE anywhere. OpenDB then does not
-	// check the schema version; call MigrationStatus for that (ADR-0008 D6).
+	// and the runtime role has no CREATE anywhere. OpenDB then checks the
+	// schema version without DDL (CheckSchemaVersion): it fails with a
+	// wrapped ErrMigrationsPending when the schema is behind this binary,
+	// and logs a warning and continues when the schema is ahead, so an
+	// older replica keeps running during a rolling deploy (ADR-0008 D6).
 	SkipMigrate bool
 	// OnListenError, if set, receives each error from the LISTEN
 	// connection (connect, LISTEN or a dropped connection), so the caller
@@ -164,7 +167,10 @@ func (db *DB) BindTx(tx pgx.Tx) store.Store {
 }
 
 // OpenDB connects to Postgres, applies pending migrations under an advisory
-// lock, and returns the driver handle. Pass either a DSN (the driver opens
+// lock, and returns the driver handle. With Options.SkipMigrate it runs no
+// DDL and instead checks the schema version (CheckSchemaVersion): it returns
+// a wrapped ErrMigrationsPending when the schema is behind this binary, and
+// logs a warning and continues when the schema is ahead. Pass either a DSN (the driver opens
 // and owns a pool of Options.MaxConns connections) or an empty DSN with
 // Options.Pool set (the driver shares the application's pool).
 func OpenDB(ctx context.Context, dsn string, opts Options) (*DB, error) {
@@ -207,6 +213,15 @@ func OpenDB(ctx context.Context, dsn string, opts Options) (*DB, error) {
 		if _, err := migratePool(ctx, pool, schema); err != nil {
 			_ = db.Close()
 			return nil, err
+		}
+	} else {
+		st, err := checkSchemaVersion(ctx, pool, schema)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		if st.Ahead() {
+			logSchemaAhead(st)
 		}
 	}
 	return db, nil

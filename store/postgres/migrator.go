@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog/log"
 
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/internal/migrate"
 )
@@ -60,7 +61,15 @@ type SchemaStatus struct {
 // UpToDate reports whether every known migration is applied and the database
 // is not ahead of this binary.
 func (s SchemaStatus) UpToDate() bool {
-	return s.SchemaExists && len(s.Pending) == 0 && s.Current <= s.Latest
+	return s.SchemaExists && len(s.Pending) == 0 && !s.Ahead()
+}
+
+// Ahead reports whether the database records a version newer than this
+// binary knows, i.e. it was migrated by a newer release. MigrationStatus
+// returns a wrapped ErrSchemaTooNew in this case; CheckSchemaVersion and
+// OpenDB with SkipMigrate allow it.
+func (s SchemaStatus) Ahead() bool {
+	return s.Current > s.Latest
 }
 
 // Migrate applies every pending Postgres migration in Options.Schema (the
@@ -93,7 +102,69 @@ func MigrationStatus(ctx context.Context, dsn string, opts Options) (SchemaStatu
 		return SchemaStatus{}, err
 	}
 	defer release()
+	st, err := readSchemaStatus(ctx, pool, schema)
+	if err != nil {
+		return SchemaStatus{}, err
+	}
+	if st.Ahead() {
+		return SchemaStatus{}, fmt.Errorf("postgres: migration status: database at version %d: %w", st.Current, ErrSchemaTooNew)
+	}
+	return st, nil
+}
 
+// ErrMigrationsPending means the database schema is behind this binary: the
+// schema or its version table is missing, or a known migration is not
+// applied. OpenDB returns it, wrapped with the schema and the current and
+// wanted versions, when Options.SkipMigrate is set. Match it with errors.Is.
+var ErrMigrationsPending = errors.New("postgres: migrations pending")
+
+// CheckSchemaVersion reads the schema version in Options.Schema without
+// running DDL and reports whether the schema is behind this binary. It is the
+// check OpenDB runs when Options.SkipMigrate is set, and the one postkeepd's
+// startup check (PK-101 slice 3) should call instead of reading the version
+// itself. Pass a DSN, or an empty DSN with Options.Pool.
+//
+//   - Behind (the schema or version table is missing, or a known migration is
+//     not applied): it returns the status and an error that wraps
+//     ErrMigrationsPending and names the schema and the current and wanted
+//     versions.
+//   - Ahead (the database records a version newer than this binary knows):
+//     it returns the status, with Ahead() true, and a nil error, so an older
+//     replica keeps running during an expand/contract rolling deploy. OpenDB
+//     logs a warning in this case.
+//   - Equal: it returns the status and a nil error.
+//
+// Like MigrationStatus, it only sees recorded versions above Latest as ahead:
+// a recorded version at or below Latest that this binary does not know (for
+// example from a branch build) is ignored.
+func CheckSchemaVersion(ctx context.Context, dsn string, opts Options) (SchemaStatus, error) {
+	schema, pool, release, err := migrationPool(ctx, dsn, opts)
+	if err != nil {
+		return SchemaStatus{}, err
+	}
+	defer release()
+	return checkSchemaVersion(ctx, pool, schema)
+}
+
+// checkSchemaVersion is CheckSchemaVersion on an open pool and a validated
+// schema.
+func checkSchemaVersion(ctx context.Context, pool *pgxpool.Pool, schema string) (SchemaStatus, error) {
+	st, err := readSchemaStatus(ctx, pool, schema)
+	if err != nil {
+		return SchemaStatus{}, err
+	}
+	if !st.Ahead() && !st.UpToDate() {
+		return st, fmt.Errorf("postgres: schema %s is at version %d, this binary needs %d; "+
+			"apply the migrations (postgres.Migrate) before opening with SkipMigrate: %w",
+			st.Schema, st.Current, st.Latest, ErrMigrationsPending)
+	}
+	return st, nil
+}
+
+// readSchemaStatus reads the schema version in schema from pool without
+// running DDL. Unlike MigrationStatus, it does not fail when the database is
+// ahead of this binary: it returns the status with Current > Latest.
+func readSchemaStatus(ctx context.Context, pool *pgxpool.Pool, schema string) (SchemaStatus, error) {
 	migs, err := loadMigrations(schema)
 	if err != nil {
 		return SchemaStatus{}, err
@@ -127,9 +198,6 @@ func MigrationStatus(ctx context.Context, dsn string, opts Options) (SchemaStatu
 	}
 	if len(applied) > 0 {
 		st.Current = applied[len(applied)-1]
-	}
-	if st.Current > st.Latest {
-		return SchemaStatus{}, fmt.Errorf("postgres: migration status: database at version %d: %w", st.Current, ErrSchemaTooNew)
 	}
 	for _, m := range migs {
 		if _, ok := slices.BinarySearch(applied, m.Version); !ok {
@@ -294,4 +362,16 @@ func bootstrap(ctx context.Context, conn *pgx.Conn, schema string) error {
 		return err
 	}
 	return nil
+}
+
+// logSchemaAhead warns that the database schema is newer than this binary.
+// It uses the global zerolog logger, as the root package does for LISTEN
+// errors.
+func logSchemaAhead(st SchemaStatus) {
+	log.Warn().
+		Str("schema", st.Schema).
+		Int64("database_version", st.Current).
+		Int64("binary_version", st.Latest).
+		Msg("postgres: database schema is newer than this binary knows; continuing, " +
+			"so an older replica keeps running during a rolling deploy")
 }

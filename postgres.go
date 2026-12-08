@@ -124,8 +124,12 @@ func WithPostgresSchema(name string) PostgresOption {
 
 // WithPostgresMigrate turns migrations on NewPostgres on (the default) or
 // off. Off, NewPostgres runs no DDL, for setups where MigratePostgres runs
-// separately as an owner role and the runtime role has no CREATE. It does
-// not check the schema version; call PostgresMigrationStatus (ADR-0008 D6).
+// separately as an owner role and the runtime role has no CREATE. It then
+// checks the schema version without DDL: NewPostgres fails with a wrapped
+// ErrPostgresMigrationsPending when the schema is behind this binary, and
+// logs a warning through the global zerolog logger and continues when the
+// schema is ahead, so an older replica keeps running during a rolling deploy
+// (ADR-0008 D6).
 func WithPostgresMigrate(on bool) PostgresOption {
 	return func(c *postgresConfig) { c.skipMigrate = !on }
 }
@@ -162,6 +166,12 @@ func PostgresMigrationStatus(ctx context.Context, dsn string, opts ...PostgresOp
 // ErrPostgresSchemaTooNew means the database records a migration version
 // newer than any this binary knows, i.e. it was migrated by a newer release.
 var ErrPostgresSchemaTooNew = postgres.ErrSchemaTooNew
+
+// ErrPostgresMigrationsPending means the database schema is behind this
+// binary: the schema or its version table is missing, or a known migration is
+// not applied. NewPostgres returns it, wrapped, when
+// WithPostgresMigrate(false) is set. Match it with errors.Is.
+var ErrPostgresMigrationsPending = postgres.ErrMigrationsPending
 
 // PostgresMigration names one embedded Postgres migration.
 type PostgresMigration struct {
