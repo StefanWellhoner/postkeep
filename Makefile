@@ -98,13 +98,13 @@ help:
 		'test               go test -race ./...' \
 		'test-norace         go test ./... (no race detector)' \
 		'run                build and run postkeepd' \
-		'generate           go tool sqlc generate (skips until queries exist)' \
+		'generate           go tool sqlc generate for store/sqlite and store/postgres' \
 		'ui                 pnpm install && build in ui/web → ui/web/dist' \
 		'lint               golangci-lint run ./...' \
 		'fmt-check          fail if gofmt -l is non-empty' \
 		'vet                go vet ./...' \
 		'vuln               govulncheck ./...' \
-		'generate-check     make generate and fail on store/sqlite drift' \
+		'generate-check     make generate and fail on store/sqlite or store/postgres drift' \
 		'check / ci         fmt-check vet lint test vuln generate-check' \
 		'build-linux        cross-build linux/amd64 and linux/arm64' \
 		'build-linux-amd64  cross-build linux/amd64' \
