@@ -13,10 +13,11 @@ linters:
     - fatcontext
     - govet
     - ineffassign
+    - misspell
+    - nolintlint
+    - revive
     - staticcheck
     - unused
-    - misspell
-    - revive
   settings:
     depguard:
       rules:
@@ -33,6 +34,9 @@ linters:
               desc: "library packages must depend on store interfaces, not concrete drivers"
             - pkg: "gitea.wellhoner.com/stefan.wellhoner/postkeep/store/postgres"
               desc: "library packages must depend on store interfaces, not concrete drivers"
+    nolintlint:
+      require-explanation: true
+      require-specific: true
     revive:
       rules:
         - name: blank-imports
