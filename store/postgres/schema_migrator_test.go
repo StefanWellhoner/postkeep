@@ -232,7 +232,7 @@ func TestMigrationLockTimeout(t *testing.T) {
 // SkipMigrate.
 func TestMigrationStatus(t *testing.T) {
 	dsn := emptyDB(t)
-	st, err := postgres.GetMigrationStatus(t.Context(), dsn, postgres.Options{Schema: "app_pk"})
+	st, err := postgres.MigrationStatus(t.Context(), dsn, postgres.Options{Schema: "app_pk"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestMigrationStatus(t *testing.T) {
 	if len(rep.Applied) != 2 || rep.Schema != "app_pk" {
 		t.Fatalf("migrate report = %+v", rep)
 	}
-	st, err = postgres.GetMigrationStatus(t.Context(), dsn, postgres.Options{Schema: "app_pk"})
+	st, err = postgres.MigrationStatus(t.Context(), dsn, postgres.Options{Schema: "app_pk"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestRuntimeRoleWithoutCreate(t *testing.T) {
 				t.Fatal("runtime role could CREATE TABLE in the schema")
 			}
 
-			st, err := postgres.GetMigrationStatus(t.Context(), "", postgres.Options{Pool: appPool, Schema: schema})
+			st, err := postgres.MigrationStatus(t.Context(), "", postgres.Options{Pool: appPool, Schema: schema})
 			if err != nil || !st.UpToDate() {
 				t.Fatalf("status as runtime role = %+v, %v", st, err)
 			}
@@ -387,7 +387,7 @@ func TestStatusUnknownNewerVersion(t *testing.T) {
 	if _, err := conn.Exec(t.Context(), "INSERT INTO postkeep.schema_migrations (version, name, applied_at) VALUES (999, 'future', 0)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := postgres.GetMigrationStatus(t.Context(), dsn, postgres.Options{}); !errors.Is(err, postgres.ErrSchemaTooNew) {
+	if _, err := postgres.MigrationStatus(t.Context(), dsn, postgres.Options{}); !errors.Is(err, postgres.ErrSchemaTooNew) {
 		t.Errorf("status error = %v, want ErrUnknownVersion", err)
 	}
 	if _, err := postgres.Migrate(t.Context(), dsn, postgres.Options{}); !errors.Is(err, postgres.ErrSchemaTooNew) {

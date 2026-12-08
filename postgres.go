@@ -146,7 +146,7 @@ func MigratePostgres(ctx context.Context, dsn string, opts ...PostgresOption) (P
 // WithPostgresSchema without running DDL. A missing schema or version table
 // means every known migration is pending.
 func PostgresMigrationStatus(ctx context.Context, dsn string, opts ...PostgresOption) (PostgresSchemaStatus, error) {
-	st, err := postgres.GetMigrationStatus(ctx, dsn, applyPostgresOptions(opts).options())
+	st, err := postgres.MigrationStatus(ctx, dsn, applyPostgresOptions(opts).options())
 	if err != nil {
 		return PostgresSchemaStatus{}, err
 	}

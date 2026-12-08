@@ -41,9 +41,9 @@ type MigrationReport struct {
 	Applied []MigrationInfo
 }
 
-// MigrationStatus reports the schema version in the database against the
+// SchemaStatus reports the schema version in the database against the
 // migrations this binary knows.
-type MigrationStatus struct {
+type SchemaStatus struct {
 	// Schema is the schema that was checked.
 	Schema string
 	// SchemaExists reports whether Schema exists.
@@ -59,7 +59,7 @@ type MigrationStatus struct {
 
 // UpToDate reports whether every known migration is applied and the database
 // is not ahead of this binary.
-func (s MigrationStatus) UpToDate() bool {
+func (s SchemaStatus) UpToDate() bool {
 	return s.SchemaExists && len(s.Pending) == 0 && s.Current <= s.Latest
 }
 
@@ -82,29 +82,29 @@ func Migrate(ctx context.Context, dsn string, opts Options) (MigrationReport, er
 	return MigrationReport{Schema: schema, Applied: applied}, nil
 }
 
-// GetMigrationStatus reads the schema version in Options.Schema without
+// MigrationStatus reads the schema version in Options.Schema without
 // running any DDL, so a runtime role without CREATE can call it. A missing
 // schema or version table means nothing is applied: Current is 0 and every
 // known migration is pending. It returns a wrapped ErrSchemaTooNew
 // when the database records a version newer than this binary knows.
-func GetMigrationStatus(ctx context.Context, dsn string, opts Options) (MigrationStatus, error) {
+func MigrationStatus(ctx context.Context, dsn string, opts Options) (SchemaStatus, error) {
 	schema, pool, release, err := migrationPool(ctx, dsn, opts)
 	if err != nil {
-		return MigrationStatus{}, err
+		return SchemaStatus{}, err
 	}
 	defer release()
 
 	migs, err := loadMigrations(schema)
 	if err != nil {
-		return MigrationStatus{}, err
+		return SchemaStatus{}, err
 	}
-	st := MigrationStatus{Schema: schema}
+	st := SchemaStatus{Schema: schema}
 	if len(migs) > 0 {
 		st.Latest = migs[len(migs)-1].Version
 	}
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return MigrationStatus{}, fmt.Errorf("postgres: migration status: acquire connection: %w", err)
+		return SchemaStatus{}, fmt.Errorf("postgres: migration status: acquire connection: %w", err)
 	}
 	defer conn.Release()
 
@@ -115,21 +115,21 @@ func GetMigrationStatus(ctx context.Context, dsn string, opts Options) (Migratio
 		               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		               WHERE n.nspname = $1 AND c.relname = 'schema_migrations' AND c.relkind IN ('r', 'p'))`,
 		schema).Scan(&st.SchemaExists, &tableExists); err != nil {
-		return MigrationStatus{}, fmt.Errorf("postgres: migration status: look up schema: %w", err)
+		return SchemaStatus{}, fmt.Errorf("postgres: migration status: look up schema: %w", err)
 	}
 	var applied []int64
 	if tableExists {
 		applied, err = pgxSession{conn.Conn()}.Int64s(ctx,
 			"SELECT version FROM "+quoteIdent(schema)+`.schema_migrations ORDER BY version`)
 		if err != nil {
-			return MigrationStatus{}, fmt.Errorf("postgres: migration status: read versions: %w", err)
+			return SchemaStatus{}, fmt.Errorf("postgres: migration status: read versions: %w", err)
 		}
 	}
 	if len(applied) > 0 {
 		st.Current = applied[len(applied)-1]
 	}
 	if st.Current > st.Latest {
-		return MigrationStatus{}, fmt.Errorf("postgres: migration status: database at version %d: %w", st.Current, ErrSchemaTooNew)
+		return SchemaStatus{}, fmt.Errorf("postgres: migration status: database at version %d: %w", st.Current, ErrSchemaTooNew)
 	}
 	for _, m := range migs {
 		if _, ok := slices.BinarySearch(applied, m.Version); !ok {
