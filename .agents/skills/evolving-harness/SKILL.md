@@ -41,7 +41,7 @@ Inspect the workspace root first before proposing:
 
 ## Audit Dispatch
 
-- **Antigravity:** Invoke read-only `harness-steward` (`invoke_subagent`, `TypeName: "harness-steward"`) for multi-file audits or branch diff sweeps. Handle single-rule directives inline.
+- **Antigravity:** Invoke `harness-steward` (`invoke_subagent`, `TypeName: "harness-steward"`, read-only by convention) for multi-file audits or branch diff sweeps. Handle single-rule directives inline.
 - **Other runtimes:** Apply this rubric directly.
 
 ## Proposal Format
