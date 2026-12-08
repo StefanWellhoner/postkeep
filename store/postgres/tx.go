@@ -29,7 +29,7 @@ func (s *session) write(ctx context.Context, fn func(q *Queries, wake *bool) err
 		return fn(s.q, s.wake)
 	}
 	return s.c.inTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx, wake *bool) error {
-		return fn(New(tx), wake)
+		return fn(s.c.queries(tx), wake)
 	})
 }
 
@@ -59,7 +59,7 @@ func (c *core) inTx(ctx context.Context, opts pgx.TxOptions, fn func(tx pgx.Tx, 
 		return err
 	}
 	if wake {
-		if err := New(tx).Notify(ctx, notifyChannel); err != nil {
+		if err := c.queries(tx).Notify(ctx, c.channel); err != nil {
 			return fmt.Errorf("postgres: notify: %w", err)
 		}
 	}
@@ -84,7 +84,7 @@ func (s *session) WithTx(ctx context.Context, fn func(store.Store) error) error 
 		return s.savepoint(ctx, fn)
 	}
 	return s.c.inTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx, wake *bool) error {
-		return fn(&session{c: s.c, q: New(tx), tx: tx, wake: wake})
+		return fn(&session{c: s.c, q: s.c.queries(tx), tx: tx, wake: wake})
 	})
 }
 
@@ -104,7 +104,7 @@ func (s *session) savepoint(ctx context.Context, fn func(store.Store) error) (er
 	// The savepoint keeps its own wake flag and hands it to the parent only
 	// on release, so work undone by a rolled-back savepoint wakes nobody.
 	var wake bool
-	if err := fn(&session{c: s.c, q: New(sp), tx: sp, wake: &wake}); err != nil {
+	if err := fn(&session{c: s.c, q: s.c.queries(sp), tx: sp, wake: &wake}); err != nil {
 		return err
 	}
 	if err := sp.Commit(ctx); err != nil {
@@ -123,7 +123,7 @@ func (s *session) savepoint(ctx context.Context, fn func(store.Store) error) (er
 // sendNotify runs pg_notify on the session's transaction (or the pool for
 // the root handle). Postgres delivers it when that transaction commits.
 func (s *session) sendNotify(ctx context.Context) error {
-	if err := s.q.Notify(ctx, notifyChannel); err != nil {
+	if err := s.q.Notify(ctx, s.c.channel); err != nil {
 		return fmt.Errorf("postgres: notify: %w", err)
 	}
 	return nil
@@ -142,6 +142,6 @@ func (s *session) WithReadTx(ctx context.Context, fn func(store.Store) error) er
 	return s.c.inTx(ctx, opts, func(tx pgx.Tx, _ *bool) error {
 		// Notify inside a read transaction has nothing to announce, so its
 		// wake flag is never sent.
-		return fn(&session{c: s.c, q: New(tx), tx: tx, wake: new(bool)})
+		return fn(&session{c: s.c, q: s.c.queries(tx), tx: tx, wake: new(bool)})
 	})
 }
