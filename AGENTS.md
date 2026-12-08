@@ -26,6 +26,7 @@ Independent clean-room project: do not copy, translate, or paraphrase code, sche
 ## Config & Commits
 
 - Keep daemon/config changes aligned with `postkeepd.example.yaml`.
+- Never commit built binaries; build into `bin/` (gitignored) and stage files by path.
 - Every commit must carry a DCO `Signed-off-by` line (`git commit -s`).
 
 ## Verify

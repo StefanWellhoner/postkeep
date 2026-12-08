@@ -19,7 +19,7 @@ alwaysApply: false
 
 ## Daemon (`cmd/postkeepd`)
 
-- `postkeepd` currently wires `store/sqlite` (`store/postgres` is library-only in v0.2 per ADR-0006) and injects `store.Store` into the SDK.
+- `postkeepd` wires the concrete store driver (see ADR-0006 and ADR-0008 for supported drivers) and injects `store.Store` into the SDK.
 - Config loading must stay compatible with `postkeepd.example.yaml`.
 - Keep `internal/` helpers unexported and free of public API commitments.
 

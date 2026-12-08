@@ -6,11 +6,11 @@ alwaysApply: false
 
 # Postgres driver (`store/postgres`)
 
-Implements `store.Store` using native `pgx/v5` + `pgxpool` (`sql_package: pgx/v5`), plus optional `WithReadTx` (`REPEATABLE READ READ ONLY`). Only `postgres.go`, `cmd/postkeepd`, or direct embedders should import this package.
+Implements `store.Store` using native `pgx/v5` + `pgxpool` (`sql_package: pgx/v5`), plus optional `WithReadTx` (`REPEATABLE READ READ ONLY`). Only driver wiring (root `postgres.go` or direct embedders; see ADR-0008 for daemon wiring) should import this package.
 
 ## Schema and migrations
 
-- All tables live in the fixed `postkeep` schema (`schemaName = "postkeep"`). Every query must be schema-qualified — never depend on a connection's `search_path`.
+- Tables live in one Postgres schema, `postkeep` by default. Every query must be schema-qualified — never depend on a connection's `search_path`. See ADR-0006 and ADR-0008.
 - Migrations (`migrations/*.sql`) are embedded and serialized via `pg_advisory_lock` (`migrationLockKey`).
 
 ## Transactions, timestamps, and claims
