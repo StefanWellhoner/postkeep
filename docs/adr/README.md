@@ -15,3 +15,4 @@ Product and public API decisions are made for the product and its consumers firs
 * [0005](0005-expose-a-top-level-sqlite-store-constructor.md): Expose a top-level SQLite store constructor (accepted)
 * [0006](0006-postgres-storage-driver.md): Postgres storage driver and transactional enqueue (accepted)
 * [0007](0007-duplicate-suppression.md): Duplicate event suppression by dedupe key (accepted)
+* [0008](0008-postgres-packaging-and-operations.md): Postgres packaging and operations for postkeepd, amends 0006 (proposed)
