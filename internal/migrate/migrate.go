@@ -419,7 +419,7 @@ func EnsureApplied(ctx context.Context, db DB, migrations []Migration, opts ...O
 	}
 	applied, err := Applied(ctx, db, opts...)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrPending, err)
+		return fmt.Errorf("%w: %w", ErrPending, err)
 	}
 	if len(applied) > 0 && (len(migs) == 0 || applied[len(applied)-1] > migs[len(migs)-1].Version) {
 		return fmt.Errorf("migrate: database at version %d: %w", applied[len(applied)-1], ErrUnknownVersion)

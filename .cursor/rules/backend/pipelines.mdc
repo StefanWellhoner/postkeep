@@ -10,11 +10,10 @@ alwaysApply: false
 
 ## Boundaries
 
-- Program against `store` interfaces only — never import `store/sqlite` or sqlc-generated types.
+- Program against `store` interfaces only (enforced by `depguard` in `.golangci.yml`) — never reference sqlc-generated or driver-specific types.
 - Prefer the narrow interface an operation needs (`store.EventStore`, `store.JobStore`, `store.QueueStore`, `store.Notifier`). Use `store.Store` when the call site needs the full facade (e.g. `WithTx`).
 - `store.Queue` is a domain struct in `store/types.go`, not an interface. The queue contract is `store.QueueStore` (`store/queue.go`), embedded by `store.Store`.
 - Take `ctx context.Context` as the first argument on blocking / I/O methods.
-- Do not embed `context.Context` in structs.
 
 ## Concurrency and shutdown
 
@@ -25,7 +24,6 @@ alwaysApply: false
 ## Errors and safety
 
 - Wrap crossing errors with `%w` and package context (`forward:`, `source:`, `retention:`).
-- Inspect with `errors.Is` / `errors.As` only.
 - Do not `panic` for expected runtime failures; return errors to the worker/client.
 
 ## Verify

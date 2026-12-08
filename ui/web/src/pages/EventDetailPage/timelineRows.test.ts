@@ -82,7 +82,11 @@ describe("isManualRetryQueued", () => {
     }
     expect(isManualRetryQueued(retried)).toBe(true);
 
-    const notRetried = { ...retried, max_attempts: 3, original_max_attempts: 3 };
+    const notRetried = {
+      ...retried,
+      max_attempts: 3,
+      original_max_attempts: 3,
+    };
     expect(isManualRetryQueued(notRetried)).toBe(false);
   });
 });

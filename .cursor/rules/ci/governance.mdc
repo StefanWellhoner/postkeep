@@ -1,30 +1,32 @@
 ---
-description: CI/CD workflows (.gitea/), golangci config, Makefile targets, and example YAML sync
+description: CI/CD workflows (.gitea/), golangci config, Makefile targets, deploy tests, and example YAML sync
 alwaysApply: false
 ---
 
 # CI and tooling governance
 
-Load when changing workflows, linters, Make targets, or daemon example config.
+Load when changing workflows, linters, Make targets, deploy manifests, or daemon example config.
 
 ## Sources of truth
 
 - Local CI parity: `make check` / `make ci` (`fmt-check`, `vet`, `lint`, `test`, `vuln`, `generate-check`).
-- Workflows: `.gitea/workflows/ci.yml`, `.gitea/workflows/ui.yml`.
-- Go lint: `.golangci.yml` (v2). Prefer enabling linters here over restating style in Cursor rules.
+- Workflows: `.gitea/workflows/ci.yml`, `.gitea/workflows/ui.yml`, `.gitea/workflows/publish.yml`.
+- Go lint: `.golangci.yml` (v2). Prefer enabling linters here over restating style in agent rules.
 - Example daemon config: `postkeepd.example.yaml` — keep in sync with `cmd/postkeepd` flags/struct tags.
 - DCO: every commit needs `Signed-off-by` (`git commit -s`); see `CONTRIBUTING.md`.
 
-## When editing CI / Make
+## When editing CI / Make / deploy
 
 - Reuse Makefile targets from workflows instead of inlining divergent commands.
-- UI workflow should only gate on `ui/web/**` and verify committed dist matches a fresh `pnpm` build.
+- Go CI runs Postgres 19 and Postgres 16 service containers with `POSTKEEP_REQUIRE_POSTGRES=1`, and enables `POSTKEEP_STATIC_BINARY_TEST=1` on pushes to `main` and `v*` releases (unset on PRs).
+- UI workflow gates on `ui/web/**` and `.gitea/workflows/ui.yml`, running `lint`, `typecheck`, `test`, `format:check`, `build`, and verifying committed `ui/web/dist` matches a fresh build.
+- Manifest invariant tests: `go test ./deploy/k3s ./deploy/flux`.
 - Race tests: prefer `make test`; ARM runners may fall back to `make test-norace` as documented in `CONTRIBUTING.md`.
 
 ## golangci
 
 - After changing `.golangci.yml`, run `golangci-lint config verify` and `make lint`.
-- Put formatting/syntax enforcement in the linter config, not in always-on Cursor rules.
+- Put formatting/syntax/import-boundary enforcement in the linter config, not in always-on agent rules.
 
 ## Verify
 

@@ -1,5 +1,5 @@
 ---
-description: React functional components, strict TypeScript, and pnpm rules
+description: React functional components, strict TypeScript, API/Zod client, and pnpm rules
 globs: ui/web/**/*.ts,ui/web/**/*.tsx,ui/web/package.json
 alwaysApply: false
 ---
@@ -8,27 +8,23 @@ alwaysApply: false
 
 ## Package manager
 
-- Use `pnpm --dir ui/web` (or `cd ui/web && pnpm ...`) only.
-- Never run `npm` or `yarn` in this tree.
-- Prefer `make ui` for install + production build into `ui/web/dist`.
+- Use `pnpm --dir ui/web` (or `cd ui/web && pnpm ...`) only — never `npm` or `yarn`.
+- Use `make ui` to install and build into `ui/web/dist`.
 
-## TypeScript
+## TypeScript & lint
 
-- Desired policy: enable `"strict": true` in `ui/web/tsconfig.app.json` (app sources; not yet enabled). Prefer tightening that file over assuming root `tsconfig.json` is the app config.
-- No `any`, no non-null assertions (`!`), no barrel `index.ts` re-export files.
+- `"strict": true` (`ui/web/tsconfig.app.json`), `@typescript-eslint/no-explicit-any`, `@typescript-eslint/no-non-null-assertion` (`ui/web/eslint.config.js`), and Prettier (`.gitea/workflows/ui.yml`) are enforced mechanically — do not weaken or bypass them.
 
-## React
+## React & data fetching
 
-- Functional components only; extract reusable logic into custom hooks.
-- Isolate API calls under hooks (e.g. `src/hooks/`) with `AbortController` cleanup on unmount.
-- Treat API responses as untrusted when rendering (XSS-safe encoding).
+- Functional components only; keep reusable non-API UI hooks under `src/hooks/`.
+- Route all HTTP requests through `src/api/client.ts` (Zod response validation in `src/api/schemas.ts`, automatic `X-Postkeep-Request: 1` CSRF header on mutating methods, `cache: "no-cache"` on GETs for ETag/304 revalidation) and TanStack Query hooks/keys in `src/api/query.ts` (`retryUnlessClientError`, 5s polling disabled in tests).
+- Treat API responses as untrusted when rendering.
 
 ## HTTP / DTO contracts
 
-- Do not treat `store/types.go`, `routing.go`, or `sources.go` as UI wire contracts. Domain models in `store/types.go` have no JSON tags; `sources.go` is source registration/lifecycle; `EventArgs` in `routing.go` is a routed job payload, not a general UI API DTO.
-- Client types must follow the actual HTTP handler/DTO contract (serializer + response shape) once defined. Until an endpoint contract exists, define one explicitly — do not infer wire formats from those files.
-- When adding endpoints later: trace client payloads to the serializer and test serialized responses against client fixtures. Do not invent endpoint implementations from this rule alone.
+- Keep `src/api/schemas.ts` aligned with `cmd/postkeepd` JSON handlers/serializers (`cmd/postkeepd/{api,timeline,replay,csrf,etag}.go`). Do not infer wire formats from `store/types.go`, `routing.go`, or `sources.go`.
 
 ## Verify
 
-`pnpm --dir ui/web lint && pnpm --dir ui/web typecheck` (once those scripts exist); always `make ui` before committing UI changes so `ui/web/dist` matches source.
+`pnpm --dir ui/web lint && pnpm --dir ui/web typecheck && pnpm --dir ui/web test && pnpm --dir ui/web format:check`; run `make ui` and commit rebuilt `ui/web/dist` whenever UI sources change.

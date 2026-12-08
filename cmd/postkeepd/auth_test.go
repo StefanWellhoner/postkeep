@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -91,7 +92,7 @@ func TestAuthConfigValidate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.cfg.validate(); got != tt.want {
+			if got := tt.cfg.validate(); !errors.Is(got, tt.want) {
 				t.Fatalf("validate() = %v, want %v", got, tt.want)
 			}
 		})

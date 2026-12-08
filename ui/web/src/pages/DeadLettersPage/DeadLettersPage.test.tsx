@@ -52,7 +52,9 @@ describe("DeadLettersPage", () => {
     expect(screen.getByText("1/5")).toBeTruthy();
     expect(screen.getByText("HTTP 502 from orders-svc")).toBeTruthy();
     expect(
-      screen.getByText(/failed for good: out of retries, a permanent error, or an expired lease/),
+      screen.getByText(
+        /failed for good: out of retries, a permanent error, or an expired lease/,
+      ),
     ).toBeTruthy();
     expect(
       screen.getByText(/They also show under Failed in Jobs/),

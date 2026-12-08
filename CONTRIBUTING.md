@@ -49,13 +49,13 @@ The k3s manifests are [`deploy/k3s`](deploy/k3s). `go test ./deploy/k3s` checks 
 
 ### sqlc
 
-When you change SQL under `store/sqlite/queries/`, regenerate before committing:
+When you change SQL under `store/sqlite/queries/` or `store/postgres/queries/`, regenerate before testing and committing:
 
 ```sh
 make generate
 ```
 
-That runs `sqlc generate` in `store/sqlite` (skipped until query files exist). CI fails if generated Go under `store/sqlite/` drifts (`make generate-check`).
+That runs `sqlc generate` in `store/sqlite` and `store/postgres`. CI fails if generated Go under either driver drifts (`make generate-check`).
 
 ### UI (`make ui`)
 

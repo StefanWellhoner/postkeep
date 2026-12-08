@@ -1,0 +1,11 @@
+{
+  "name": "harness-steward",
+  "displayName": "Harness Steward",
+  "version": "1.0.0",
+  "description": "Project-agnostic harness auditor subagent (read-only by convention) for evolving a repository's linters, tests, CI, agent rules, skills, and durable docs.",
+  "suggestedPrompts": [
+    "Audit my current branch diff for harness drift",
+    "Audit this repository's agent rules against the codebase for drift and linter promotions",
+    "Evaluate whether this convention belongs in this repository's harness"
+  ]
+}

@@ -1,5 +1,5 @@
 ---
-description: Go embed.FS and SPA fallback rules for serving ui/web/dist
+description: Go embed.FS, preloaded gzip serving, CSP, and SPA fallback rules for ui/
 globs: ui/*.go
 alwaysApply: false
 ---
@@ -12,25 +12,18 @@ alwaysApply: false
 
 - Embedding Go files stay in `ui/` (directly above `web/`).
 - Use `//go:embed web/dist` (or equivalent under `web/dist`) — no `../` parent traversal, no `**` globs.
-- Unwrap before serving:
 
-```go
-subFS, err := fs.Sub(embeddedFS, "web/dist")
-// then http.FileServer(http.FS(subFS))
-```
+## Handler invariants (`ui/handler.go`)
 
-## SPA handler
+- `loadHandler` preloads embedded files into an in-memory map at init with precomputed best-compression gzip (`Vary: Accept-Encoding`).
+- Every response sets `X-Content-Type-Options: nosniff` and strict CSP (`script-src 'self'`); theme boot script must remain in external `ui/web/public/theme.js` (never inline `<script>`).
+- Allow `GET` and `HEAD` only (`405` with `Allow: GET, HEAD` otherwise).
+- Sanitize request paths (`requestPath`), block NUL/traversal, and disable directory listings.
+- Reserved daemon prefixes (`/api`, `/in`, `/healthz`, `/readyz`, `/metrics`) must 404 so the SPA fallback never shadows daemon routes.
+- Missing extensioned paths (`isStaticAsset`) must 404; extensionless unknown paths fall back to `index.html`.
+- Cache headers: hashed `assets/*` get `private, max-age=31536000, immutable`; `index.html`, `/theme.js`, favicons, and SPA fallbacks get `private, no-cache`.
 
-- Sanitize request paths; block traversal (`G703`-class issues).
-- If the path exists in `subFS`, serve the file.
-- If missing, fall back to `index.html` for client routes.
-- Do not enable directory listings.
+## Build order & Verify
 
-## Build order
-
-- `make ui` (or `pnpm --dir ui/web build`) must refresh `ui/web/dist` before relying on embed contents.
-- `make build` assumes a committed/prebuilt dist when Node is unavailable.
-
-## Verify
-
-`go test ./ui/...`
+- Refresh `ui/web/dist` via `make ui` before relying on embedded assets (`make build` assumes a prebuilt `dist`).
+- Verify with `go test -race ./ui/...`.

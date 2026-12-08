@@ -35,7 +35,7 @@ Keep Open defaults aligned with tests in `sqlite_test.go`:
 ## sqlc and migrations
 
 - Schema: `migrations/*.sql`; queries: `queries/*.sql`.
-- After SQL changes: `make generate`, commit generated Go, pass `make generate-check`.
+- After SQL changes: run `make generate` before testing, commit generated Go, and pass `make generate-check`.
 - Hand-written wrappers map sqlc rows to `store` domain types — do not leak sqlc types outside this package.
 
 ## Conformance

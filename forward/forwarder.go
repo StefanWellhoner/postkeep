@@ -205,7 +205,7 @@ func (e *redactedError) Unwrap() error { return e.err }
 // the cause wrapped for errors.Is/As.
 func stripURL(err error) error {
 	var ue *url.Error
-	if errors.As(err, &ue) && err == error(ue) {
+	if errors.As(err, &ue) && err == error(ue) { //nolint:errorlint // intentionally matches only an unwrapped top-level *url.Error
 		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
 	}
 	return err
