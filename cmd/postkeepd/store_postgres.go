@@ -132,7 +132,8 @@ func openPostgresStore(ctx context.Context, log zerolog.Logger, cfg Config, targ
 	// postgres.CheckSchemaVersion reads the schema version (the same check
 	// OpenDB runs with SkipMigrate; PR 95 comment 810 and review 156):
 	//   - behind: refuse to start, with the D6 message;
-	//   - ahead: log a warning and continue (rolling deploy);
+	//   - ahead: continue; NewPostgres logs the one ahead warning through the
+	//     library (PR 97 comment 847), so postkeepd does not log it again;
 	//   - equal: continue.
 	// NewPostgres below then opens with SkipMigrate and repeats that same
 	// check on the same pool, so the version is read twice at startup.
@@ -144,16 +145,15 @@ func openPostgresStore(ctx context.Context, log zerolog.Logger, cfg Config, targ
 			}
 			return nil, fmt.Errorf("postkeepd: check postgres schema version: %w", redactError(err, rawURL))
 		}
-		if st.Ahead() {
-			log.Warn().Str("schema", st.Schema).Int64("database_version", st.Current).Int64("binary_version", st.Latest).
-				Msg("database schema is newer than this postkeepd knows; continuing, so an older replica keeps running during a rolling deploy")
-		}
 	}
 
 	pg, err := postkeep.NewPostgres(ctx, "", opts...)
 	if err != nil {
 		if errors.Is(err, postgres.ErrMigrationsPending) {
-			return nil, schemaPendingError(postgres.SchemaStatus{Schema: info.schema})
+			// The schema fell behind between the explicit check above
+			// and this open. The library error names the versions, so
+			// wrap it instead of printing a zero SchemaStatus.
+			return nil, schemaPendingRaceError(redactError(err, rawURL))
 		}
 		return nil, fmt.Errorf("postkeepd: open store: %w", redactError(err, rawURL))
 	}
@@ -174,6 +174,14 @@ func openPostgresStore(ctx context.Context, log zerolog.Logger, cfg Config, targ
 func schemaPendingError(st postgres.SchemaStatus) error {
 	return fmt.Errorf("postkeepd: database schema is at version %d, this postkeepd needs %d; "+
 		`run "postkeepd migrate up" or set database.migrate=true: %w`, st.Current, st.Latest, postgres.ErrMigrationsPending)
+}
+
+// schemaPendingRaceError is the D6 startup message for the rare case where
+// NewPostgres reports a pending schema after the explicit check passed. The
+// wrapped library error carries the current and wanted versions.
+func schemaPendingRaceError(err error) error {
+	return fmt.Errorf("postkeepd: database schema is behind this postkeepd; "+
+		`run "postkeepd migrate up" or set database.migrate=true: %w`, err)
 }
 
 // postgresMaxConns applies ADR-0008 D2: database.max_conns, else

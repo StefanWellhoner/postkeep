@@ -187,9 +187,9 @@ func redactSecrets(msg, rawURL string) string {
 	return msg
 }
 
-// urlPasswords returns the password components of a Postgres URL: the
-// userinfo password and password/sslpassword query parameters, raw and
-// decoded.
+// urlPasswords returns the decoded password components of a Postgres URL:
+// the userinfo password and the password/sslpassword query parameters.
+// Percent-encoded spellings are covered by replacing the whole raw URL.
 func urlPasswords(rawURL string) []string {
 	var out []string
 	u, err := url.Parse(rawURL)

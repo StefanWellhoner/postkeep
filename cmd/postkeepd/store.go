@@ -69,14 +69,20 @@ type retryPolicy struct {
 }
 
 // retryConnect calls ping until it succeeds, ctx is done, or the window has
-// passed since the first attempt. Each failed attempt is logged as a
+// passed since the first attempt. Each attempt gets a deadline at the end of
+// the window. Each failed attempt is logged as a
 // warning, with secrets removed from the error. The returned error is the
 // last ping error, redacted.
 func retryConnect(ctx context.Context, log zerolog.Logger, p retryPolicy, rawURL string, ping func(context.Context) error) error {
 	start := p.now()
 	backoff := p.initial
 	for attempt := 1; ; attempt++ {
-		err := ping(ctx)
+		// Cap each attempt to the time left in the window, so one hung
+		// connect (pgx sets no connect timeout by default) cannot push
+		// startup past the window.
+		attemptCtx, cancel := context.WithTimeout(ctx, max(p.window-p.now().Sub(start), 0))
+		err := ping(attemptCtx)
+		cancel()
 		if err == nil {
 			if attempt > 1 {
 				log.Info().Int("attempt", attempt).Msg("connected to postgres")

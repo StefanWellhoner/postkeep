@@ -235,8 +235,11 @@ func TestPostgresStartupSchemaVersionCheck(t *testing.T) {
 		if err := stopDaemon(t, errc, cancel); err != nil {
 			t.Fatalf("run: %v\n%s", err, logs)
 		}
-		if !strings.Contains(logs.String(), "database schema is newer than this postkeepd knows") {
-			t.Fatalf("missing ahead warning:\n%s", logs)
+		// postkeepd no longer logs its own ahead warning; the library logs it
+		// once through the global zerolog logger, which writes to os.Stderr,
+		// not to the captured log buffer. Only assert no duplicate here.
+		if strings.Contains(logs.String(), "database schema is newer than this postkeepd knows") {
+			t.Fatalf("postkeepd logged its own duplicate ahead warning:\n%s", logs)
 		}
 	})
 }

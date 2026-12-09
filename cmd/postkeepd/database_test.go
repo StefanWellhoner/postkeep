@@ -288,6 +288,42 @@ func TestRetryConnect(t *testing.T) {
 	})
 }
 
+func TestRetryConnectCapsHungPing(t *testing.T) {
+	p := retryPolicy{
+		window:  300 * time.Millisecond,
+		initial: 50 * time.Millisecond,
+		max:     100 * time.Millisecond,
+		now:     time.Now,
+		sleep:   func(context.Context, time.Duration) error { return nil },
+	}
+	rawURL := "postgres://u:" + dbSecret + "@h/db"
+	calls := 0
+	start := time.Now()
+	err := retryConnect(context.Background(), zerolog.Nop(), p, rawURL, func(ctx context.Context) error {
+		calls++
+		// A ping that hangs until its context ends, like a TCP connect to a
+		// host that drops packets.
+		<-ctx.Done()
+		return fmt.Errorf("dial tcp: %w", ctx.Err())
+	})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("want error")
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (the first attempt uses up the window)", calls)
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("hung ping took %s, want it capped to the %s window", elapsed, p.window)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want wrapped context.DeadlineExceeded", err)
+	}
+	if !strings.Contains(err.Error(), "not reachable after 300ms") {
+		t.Fatalf("err = %v, want the retry-window message", err)
+	}
+}
+
 func TestRedactSecrets(t *testing.T) {
 	raw := "postgres://u:" + dbSecret + "@h/db?sslpassword=ssl" + dbSecret
 	msg := "failed to connect to `user=u password=" + dbSecret + "`: " + raw
