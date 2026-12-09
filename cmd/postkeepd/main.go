@@ -30,7 +30,6 @@ import (
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/forward"
 	"gitea.wellhoner.com/stefan.wellhoner/postkeep/source/webhook"
-	"gitea.wellhoner.com/stefan.wellhoner/postkeep/store/sqlite"
 )
 
 func main() {
@@ -54,6 +53,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	}
 	if *showVersion {
 		fmt.Fprintf(stderr, "postkeepd %s (commit %s, built %s)\n", version, commit, date)
+		fmt.Fprintf(stderr, "drivers: %s\n", compiledDrivers)
 		return nil
 	}
 	cfg, err := loadConfig(*cfgPath)
@@ -66,11 +66,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	}
 	log := zerolog.New(stderr).Level(level).With().Timestamp().Str("service", "postkeepd").Logger()
 
-	db, err := sqlite.OpenDB(ctx, cfg.DB, storeOptions(cfg))
+	db, err := openStore(ctx, log, cfg)
 	if err != nil {
-		return fmt.Errorf("postkeepd: open store: %w", err)
+		return err
 	}
-	defer func() { _ = db.Close() }()
+	defer func() { _ = db.close() }()
 
 	metrics, err := newMetricsExporter()
 	if err != nil {
@@ -78,7 +78,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	}
 	defer func() { _ = metrics.provider.Shutdown(context.Background()) }()
 
-	client, err := postkeep.New(db, postkeep.Options{Logger: log, MeterProvider: metrics.provider})
+	client, err := postkeep.New(db.store, postkeep.Options{Logger: log, MeterProvider: metrics.provider})
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	srv.jobs = client
 	srv.replay = client
 	srv.log = log
-	srv.ready = db.Ready
+	srv.ready = db.ready
 	srv.metrics = metrics.handler
 	srv.redact = cfg.redactor()
 	if len(cfg.RedactHeaders) > 0 {
@@ -162,7 +162,13 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 		}
 		ev.Msg("webhook endpoint ready")
 	}
-	log.Info().Str("addr", ln.Addr().String()).Str("db", cfg.DB).Msg("postkeepd listening")
+	listening := log.Info().Str("addr", ln.Addr().String())
+	if db.sqlitePath != "" {
+		listening = listening.Str("db", db.sqlitePath)
+	} else {
+		listening = listening.Str("driver", "postgres")
+	}
+	listening.Msg("postkeepd listening")
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
@@ -178,11 +184,4 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	defer cancel()
 	stopErr := client.Stop(sctx)
 	return errors.Join(serveErr, stopErr)
-}
-
-// storeOptions maps process config onto sqlite.Options. MaxHeaderBytes is
-// left at zero so OpenDB applies the 64 KiB default; there is no postkeepd
-// config key for it (PK-79).
-func storeOptions(cfg Config) sqlite.Options {
-	return sqlite.Options{MaxBodyBytes: cfg.Webhook.MaxBodyBytes}
 }

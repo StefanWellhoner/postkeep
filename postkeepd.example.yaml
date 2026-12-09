@@ -8,6 +8,21 @@
 
 listen: ":8080"          # one HTTP server; webhooks at /in/{name}, plus /healthz, /readyz, /metrics
 db: "postkeep.db"        # SQLite file (created if missing)
+
+# Database URL (ADR-0008). When database.url is set it wins and db is ignored.
+# The scheme picks the driver: postgres:// or postgresql:// for Postgres (only
+# in a postkeepd built with -tags postgres, as the official image and release
+# binaries are), sqlite:<path> or sqlite:///abs/path for SQLite. Other schemes
+# and key/value DSNs are refused. The URL may hold a password: it is never
+# logged. Env: POSTKEEP_DATABASE_URL, or POSTKEEP_DATABASE_URL_FILE for a file
+# (same rules as secret_file; set url or url_file, not both).
+# database:
+#   url: "postgres://postkeep@db.example.com:5432/app?sslmode=verify-full"
+#   # url_file: "/etc/postkeepd/secrets/database-url"
+#   schema: "postkeep"   # Postgres schema for Postkeep's tables (POSTKEEP_DATABASE_SCHEMA)
+#   max_conns: 0         # Postgres pool size; 0 = pool_max_conns from the URL, else 4
+#   listen: true         # Postgres LISTEN connection; false behind a transaction-mode pooler
+#   migrate: true        # run Postgres migrations on start; false = no DDL, check the schema version
 log_level: "info"        # zerolog level: debug, info, warn, error
 shutdown_timeout: "10s"  # graceful stop on SIGINT/SIGTERM
 
