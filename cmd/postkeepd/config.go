@@ -247,9 +247,11 @@ func isPlaceholderSecret(s string) bool {
 	return false
 }
 
-// loadConfig reads the config file at path (required) and applies
-// defaults and environment overrides.
-func loadConfig(path string) (Config, error) {
+// newConfigViper returns a Viper with every postkeepd default registered and
+// the POSTKEEP_* environment overrides bound. Registering a default is what
+// makes a key's environment override apply, so loadConfig and
+// loadMigrateConfig share it.
+func newConfigViper() *viper.Viper {
 	v := viper.New()
 	v.SetDefault("listen", ":8080")
 	v.SetDefault("db", "postkeep.db")
@@ -265,6 +267,8 @@ func loadConfig(path string) (Config, error) {
 	// POSTKEEP_DATABASE_* environment overrides apply.
 	v.SetDefault("database.url", "")
 	v.SetDefault("database.url_file", "")
+	v.SetDefault("database.migrate_url", "")
+	v.SetDefault("database.migrate_url_file", "")
 	v.SetDefault("database.schema", "")
 	v.SetDefault("database.max_conns", 0)
 	v.SetDefault("database.listen", true)
@@ -272,6 +276,13 @@ func loadConfig(path string) (Config, error) {
 	v.SetEnvPrefix(envPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
+	return v
+}
+
+// loadConfig reads the config file at path (required) and applies
+// defaults and environment overrides.
+func loadConfig(path string) (Config, error) {
+	v := newConfigViper()
 
 	if path == "" {
 		return Config{}, errors.New("postkeepd: config file required (-config or POSTKEEP_CONFIG)")

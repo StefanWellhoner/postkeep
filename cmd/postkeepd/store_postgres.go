@@ -74,29 +74,9 @@ var connectRetry = defaultRetryPolicy()
 // check, then opens the store through postkeep.NewPostgres.
 func openPostgresStore(ctx context.Context, log zerolog.Logger, cfg Config, target databaseTarget) (*openedStore, error) {
 	rawURL := target.postgresURL
-	// pgx.ParseConfig keeps pool_* parameters in RuntimeParams; read
-	// pool_max_conns before pgxpool.ParseConfig consumes it.
-	connCfg, err := pgx.ParseConfig(rawURL)
-	if err != nil {
-		return nil, errInvalidPostgresURL
-	}
-	maxConns, err := postgresMaxConns(cfg.Database.MaxConns, connCfg)
+	pool, info, maxConns, err := newPostgresPool(ctx, cfg, rawURL, postgresApplicationName, defaultPostgresMaxConns)
 	if err != nil {
 		return nil, err
-	}
-	poolCfg, err := pgxpool.ParseConfig(rawURL)
-	if err != nil {
-		return nil, errInvalidPostgresURL
-	}
-	poolCfg.MaxConns = maxConns
-	info := describePostgres(poolCfg.ConnConfig, rawURL, cfg.Database.Schema)
-	if _, ok := poolCfg.ConnConfig.RuntimeParams["application_name"]; !ok {
-		poolCfg.ConnConfig.RuntimeParams["application_name"] = postgresApplicationName
-	}
-
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		return nil, fmt.Errorf("postkeepd: open postgres pool: %w", redactError(err, rawURL))
 	}
 	ok := false
 	defer func() {
@@ -169,6 +149,120 @@ func openPostgresStore(ctx context.Context, log zerolog.Logger, cfg Config, targ
 	}, nil
 }
 
+// newPostgresPool parses rawURL and builds (without connecting) the pool for
+// it: max connections from database.max_conns, else pool_max_conns in the
+// URL, else defaultMax, and application_name set to appName when the URL does
+// not set one. The URL goes to pgx unchanged otherwise. It also returns the
+// loggable description of the connection. Errors never contain the URL.
+func newPostgresPool(ctx context.Context, cfg Config, rawURL, appName string, defaultMax int32) (*pgxpool.Pool, postgresInfo, int32, error) {
+	// pgx.ParseConfig keeps pool_* parameters in RuntimeParams; read
+	// pool_max_conns before pgxpool.ParseConfig consumes it.
+	connCfg, err := pgx.ParseConfig(rawURL)
+	if err != nil {
+		return nil, postgresInfo{}, 0, errInvalidPostgresURL
+	}
+	maxConns, err := postgresMaxConnsOr(cfg.Database.MaxConns, connCfg, defaultMax)
+	if err != nil {
+		return nil, postgresInfo{}, 0, err
+	}
+	poolCfg, err := pgxpool.ParseConfig(rawURL)
+	if err != nil {
+		return nil, postgresInfo{}, 0, errInvalidPostgresURL
+	}
+	poolCfg.MaxConns = maxConns
+	info := describePostgres(poolCfg.ConnConfig, rawURL, cfg.Database.Schema)
+	if _, ok := poolCfg.ConnConfig.RuntimeParams["application_name"]; !ok {
+		poolCfg.ConnConfig.RuntimeParams["application_name"] = appName
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		return nil, postgresInfo{}, 0, fmt.Errorf("postkeepd: open postgres pool: %w", redactError(err, rawURL))
+	}
+	return pool, info, maxConns, nil
+}
+
+// postgresMigrateApplicationName is set as application_name for
+// "postkeepd migrate" when the URL does not set one (ADR-0008 D2).
+const postgresMigrateApplicationName = "postkeepd-migrate"
+
+// defaultMigrateMaxConns is the pool size of "postkeepd migrate" when neither
+// database.max_conns nor pool_max_conns is set. Migrations run one at a time,
+// so it needs far fewer connections than the daemon, and a shared database
+// may have few to give.
+const defaultMigrateMaxConns int32 = 2
+
+// postgresMigrator is the Postgres implementation of "postkeepd migrate",
+// through the library's exported helpers (postkeep.MigratePostgres and
+// postkeep.PostgresMigrationStatus), the same ones embedders use.
+type postgresMigrator struct {
+	pool   *pgxpool.Pool
+	opts   []postkeep.PostgresOption
+	rawURL string
+}
+
+// openPostgresMigrator connects to the resolved Postgres target for
+// "postkeepd migrate", with the same startup connect retry and TLS warning as
+// the daemon. It runs no DDL.
+func openPostgresMigrator(ctx context.Context, log zerolog.Logger, cfg Config, target databaseTarget) (migrator, error) {
+	rawURL := target.postgresURL
+	pool, info, maxConns, err := newPostgresPool(ctx, cfg, rawURL, postgresMigrateApplicationName, defaultMigrateMaxConns)
+	if err != nil {
+		return nil, err
+	}
+	log.Info().Str("driver", "postgres").Str("host", info.host()).Uint16("port", info.port).
+		Str("database", info.db).Str("schema", info.schema).Str("sslmode", info.sslmode).
+		Int32("max_conns", maxConns).Msg("database configured")
+	if tlsWarningNeeded(info) {
+		log.Warn().Str("host", info.host()).Str("sslmode", info.sslmode).
+			Msg("postgres connection may be unencrypted: sslmode is disable, allow or prefer and the host is not loopback or a Unix socket; consider sslmode=verify-full")
+	}
+	if err := retryConnect(ctx, log, connectRetry, rawURL, pool.Ping); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	opts := []postkeep.PostgresOption{postkeep.WithPostgresPool(pool)}
+	if cfg.Database.Schema != "" {
+		opts = append(opts, postkeep.WithPostgresSchema(cfg.Database.Schema))
+	}
+	return &postgresMigrator{pool: pool, opts: opts, rawURL: rawURL}, nil
+}
+
+func (m *postgresMigrator) close() { m.pool.Close() }
+
+func (m *postgresMigrator) up(ctx context.Context) (migrateReport, error) {
+	rep, err := postkeep.MigratePostgres(ctx, "", m.opts...)
+	if err != nil {
+		return migrateReport{}, fmt.Errorf("postkeepd: migrate up: %w", redactError(err, m.rawURL))
+	}
+	return migrateReport{Schema: rep.Schema, Applied: toMigrationInfos(rep.Applied)}, nil
+}
+
+func (m *postgresMigrator) status(ctx context.Context) (schemaState, error) {
+	st, err := postkeep.PostgresMigrationStatus(ctx, "", m.opts...)
+	if err != nil {
+		err = redactError(err, m.rawURL)
+		if errors.Is(err, postkeep.ErrPostgresSchemaTooNew) {
+			return schemaState{}, fmt.Errorf("postkeepd: migrate status: the database schema is newer than this postkeepd knows; run a newer postkeepd: %w", err)
+		}
+		return schemaState{}, fmt.Errorf("postkeepd: migrate status: %w", err)
+	}
+	return schemaState{
+		Schema:       st.Schema,
+		SchemaExists: st.SchemaExists,
+		Current:      st.Current,
+		Latest:       st.Latest,
+		Pending:      toMigrationInfos(st.Pending),
+	}, nil
+}
+
+func toMigrationInfos(in []postkeep.PostgresMigration) []migrationInfo {
+	out := make([]migrationInfo, len(in))
+	for i, m := range in {
+		out[i] = migrationInfo{Version: m.Version, Name: m.Name}
+	}
+	return out
+}
+
 // schemaPendingError is the ADR-0008 D6 startup message for a schema that is
 // behind this binary.
 func schemaPendingError(st postgres.SchemaStatus) error {
@@ -188,6 +282,11 @@ func schemaPendingRaceError(err error) error {
 // pool_max_conns from the URL, else 4. pgx keeps pool_max_conns in
 // RuntimeParams until pgxpool.ParseConfig consumes it, so read it there.
 func postgresMaxConns(configured int32, cc *pgx.ConnConfig) (int32, error) {
+	return postgresMaxConnsOr(configured, cc, defaultPostgresMaxConns)
+}
+
+// postgresMaxConnsOr is postgresMaxConns with another default.
+func postgresMaxConnsOr(configured int32, cc *pgx.ConnConfig, def int32) (int32, error) {
 	if configured < 0 {
 		return 0, errors.New("postkeepd: database.max_conns must be >= 0")
 	}
@@ -201,7 +300,7 @@ func postgresMaxConns(configured int32, cc *pgx.ConnConfig) (int32, error) {
 		}
 		return int32(n), nil
 	}
-	return defaultPostgresMaxConns, nil
+	return def, nil
 }
 
 // postgresInfo is the redacted description of a Postgres connection for the

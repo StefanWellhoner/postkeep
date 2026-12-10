@@ -25,6 +25,14 @@ type DatabaseConfig struct {
 	// stripped, empty is an error, and setting both url and url_file is an
 	// error.
 	URLFile string `mapstructure:"url_file"`
+	// MigrateURL is the connection "postkeepd migrate" uses (ADR-0008 D6),
+	// so the owner role of a role split can run DDL while the daemon
+	// connects as the runtime role through URL. Empty falls back to URL.
+	// Only "postkeepd migrate" reads it: the daemon ignores it, even with
+	// migrate=true. It is never logged and never echoed in errors.
+	MigrateURL string `mapstructure:"migrate_url"`
+	// MigrateURLFile is to MigrateURL what URLFile is to URL.
+	MigrateURLFile string `mapstructure:"migrate_url_file"`
 	// Schema is the Postgres schema for every Postkeep object. Empty means
 	// "postkeep". Ignored for SQLite.
 	Schema string `mapstructure:"schema"`
@@ -72,6 +80,9 @@ var (
 	// errURLAndURLFile is returned when database.url and database.url_file
 	// are both set.
 	errURLAndURLFile = errors.New("set database.url or database.url_file, not both")
+	// errMigrateURLAndURLFile is the same for database.migrate_url and
+	// database.migrate_url_file.
+	errMigrateURLAndURLFile = errors.New("set database.migrate_url or database.migrate_url_file, not both")
 	// errEmptyURLFile is returned when database.url_file is empty after
 	// stripping one trailing newline and surrounding whitespace.
 	errEmptyURLFile = errors.New("database URL file is empty")
@@ -98,22 +109,35 @@ func trimOneTrailingNewline(s string) string {
 	return strings.TrimSuffix(s, "\n")
 }
 
-// loadDatabaseURLFile resolves database.url_file into Database.URL.
-func (c *Config) loadDatabaseURLFile() error {
-	if c.Database.URLFile == "" {
-		return nil
+// readURLFile resolves a url_file setting into its URL. key is the URL
+// setting's name (database.url), file the url_file setting's value and both
+// the error for setting url and url_file together. It returns url unchanged
+// when file is empty. Errors name the setting and the file path, never the
+// file contents.
+func readURLFile(key, url, file string, both error) (string, error) {
+	if file == "" {
+		return url, nil
 	}
-	if c.Database.URL != "" {
-		return fmt.Errorf("postkeepd: database.url_file: %w", errURLAndURLFile)
+	if url != "" {
+		return "", fmt.Errorf("postkeepd: %s_file: %w", key, both)
 	}
-	raw, err := os.ReadFile(c.Database.URLFile)
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		// The *PathError carries the path and the OS reason only.
-		return fmt.Errorf("postkeepd: database.url_file: read URL file: %w", err)
+		return "", fmt.Errorf("postkeepd: %s_file: read URL file: %w", key, err)
 	}
 	u := trimOneTrailingNewline(string(raw))
 	if strings.TrimSpace(u) == "" {
-		return fmt.Errorf("postkeepd: database.url_file: %s: %w", c.Database.URLFile, errEmptyURLFile)
+		return "", fmt.Errorf("postkeepd: %s_file: %s: %w", key, file, errEmptyURLFile)
+	}
+	return u, nil
+}
+
+// loadDatabaseURLFile resolves database.url_file into Database.URL.
+func (c *Config) loadDatabaseURLFile() error {
+	u, err := readURLFile("database.url", c.Database.URL, c.Database.URLFile, errURLAndURLFile)
+	if err != nil {
+		return err
 	}
 	c.Database.URL = u
 	return nil
