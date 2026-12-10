@@ -18,9 +18,20 @@ db: "postkeep.db"        # SQLite file (created if missing)
 # fragment), so set db instead for a SQLite file whose name contains "#".
 # Env: POSTKEEP_DATABASE_URL, or POSTKEEP_DATABASE_URL_FILE for a file
 # (same rules as secret_file; set url or url_file, not both).
+#
+# Migrations: "postkeepd migrate up" applies pending Postgres migrations and
+# "postkeepd migrate status" reports them (exit 0 current, 3 pending, 1 error).
+# Neither needs this whole file: the environment is enough, and -config (or
+# POSTKEEP_CONFIG) is only read when given. migrate_url is the connection
+# migrate uses, falling back to url: put the owner role there when the daemon
+# connects as a runtime role with migrate: false. The daemon ignores
+# migrate_url. Env: POSTKEEP_DATABASE_MIGRATE_URL, or
+# POSTKEEP_DATABASE_MIGRATE_URL_FILE (set one, not both).
 # database:
 #   url: "postgres://postkeep@db.example.com:5432/app?sslmode=verify-full"
 #   # url_file: "/etc/postkeepd/secrets/database-url"
+#   # migrate_url: "postgres://postkeep_owner@db.example.com:5432/app?sslmode=verify-full"
+#   # migrate_url_file: "/etc/postkeepd/secrets/database-migrate-url"
 #   schema: "postkeep"   # Postgres schema for Postkeep's tables (POSTKEEP_DATABASE_SCHEMA)
 #   max_conns: 0         # Postgres pool size; 0 = pool_max_conns from the URL, else 4
 #   listen: true         # Postgres LISTEN connection; false behind a transaction-mode pooler
