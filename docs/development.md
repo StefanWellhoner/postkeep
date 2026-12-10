@@ -3,8 +3,10 @@
 `postkeepd` is a single `CGO_ENABLED=0` static binary (modernc SQLite) that embeds the web UI, so `go build` / `go get` need no C compiler or Node. The same binary is built for linux/amd64 (laptops and servers) and linux/arm64 (Raspberry Pi):
 
 ```sh
-make build                 # host arch, into bin/postkeepd
-make build-linux           # linux/amd64 and linux/arm64
+make build                 # host arch, into bin/postkeepd (SQLite only, like `go install`)
+make build-postgres        # host arch with -tags postgres, into bin/postkeepd-postgres
+make build-linux           # linux/amd64 and linux/arm64, with -tags postgres (the image input)
+make size-check            # binary-size budget (see below)
 make image                 # docker buildx for linux/arm64 and linux/amd64 (no push)
 make release-snapshot      # GoReleaser snapshot archives in dist/ (needs goreleaser)
 ./bin/postkeepd -version   # stamped by the Makefile or GoReleaser
@@ -12,7 +14,11 @@ make release-snapshot      # GoReleaser snapshot archives in dist/ (needs gorele
 
 `TestLinuxStaticBinaries` cross-compiles those two Linux binaries and checks they are statically linked. It is skipped unless `POSTKEEP_STATIC_BINARY_TEST=1` is set, so a normal `go test` stays fast. CI enables it on pushes to `main` and on `v*` releases; run it locally with `POSTKEEP_STATIC_BINARY_TEST=1 go test ./cmd/postkeepd -run TestLinuxStaticBinaries`.
 
-[`.goreleaser.yml`](../.goreleaser.yml) produces the two Linux archives plus checksums, and builds the [runtime image](container.md) with `skip_push: true`. Pushes to `main` publish the multi-arch image to the Gitea registry as `gitea.wellhoner.com/stefan.wellhoner/postkeep:<commit SHA>` (and `:main`), and `v*` tags run GoReleaser to publish a release and the versioned image ([`.gitea/workflows/publish.yml`](../.gitea/workflows/publish.yml), PK-46). The workflow needs the `REGISTRY_USERNAME` and `REGISTRY_TOKEN` Actions secrets.
+**Build tag.** `postkeepd` links the Postgres driver only when built with `-tags postgres` ([ADR-0008](adr/0008-postgres-packaging-and-operations.md) D1). Plain `go install` and `make build` are SQLite-only. The official artifacts (the image, `make build-linux`, and every GoReleaser archive) are built with the tag; `./bin/postkeepd -version` prints `drivers: sqlite, postgres` for them. `make vet` and `make lint` run once without and once with the tag, and CI also runs `go test -tags postgres ./cmd/postkeepd`.
+
+**Size budget.** `make size-check` (and a CI step) builds the stripped, `-trimpath` linux/arm64 binary with and without the tag and fails if either is over its ceiling in [`scripts/size-budget.env`](../scripts/size-budget.env): 17,000,000 bytes for the default build (ADR-0006's 16.5 MB plus 0.5 MB) and 21,000,000 for the Postgres build. It also checks that the default binary links no pgx symbols. Raising a ceiling is a reviewed change to that file.
+
+[`.goreleaser.yml`](../.goreleaser.yml) produces the Linux and macOS (darwin) archives for amd64 and arm64, all with `-tags postgres`, plus checksums, and builds the [runtime image](container.md) with `skip_push: true`. Pushes to `main` publish the multi-arch image to the Gitea registry as `gitea.wellhoner.com/stefan.wellhoner/postkeep:<commit SHA>` (and `:main`), and `v*` tags run GoReleaser to publish a release and the versioned image ([`.gitea/workflows/publish.yml`](../.gitea/workflows/publish.yml), PK-46). The workflow needs the `REGISTRY_USERNAME` and `REGISTRY_TOKEN` Actions secrets.
 
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+). Local builds can set `GOTOOLCHAIN=go1.27.4` or rely on the `toolchain go1.27.4` line in `go.mod`.
 
