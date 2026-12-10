@@ -126,6 +126,8 @@ jobs:
       - name: gofmt
         run: bash scripts/ci-time.sh run gofmt make fmt-check
 
+      # ADR-0008 D1: make vet and make lint each run twice, without and with
+      # -tags postgres, so the tagged postkeepd files cannot rot.
       - name: go vet
         run: bash scripts/ci-time.sh run go-vet make vet
 
@@ -212,6 +214,29 @@ jobs:
           SCRIPT
           )"
 
+      # PK-101 / ADR-0008 D1: postkeepd tests with the Postgres driver linked,
+      # against the same service as the step above (the default pass above
+      # covers the SQLite-only build).
+      - name: go test postkeepd (-tags postgres)
+        env:
+          POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres:5432/postkeep_test?sslmode=disable
+          POSTKEEP_REQUIRE_POSTGRES: "1"
+        run: |
+          bash scripts/ci-time.sh run go-test-postkeepd-postgres bash -c "$(cat <<'SCRIPT'
+          set -euo pipefail
+          race=""
+          if [ -x /tmp/postkeep-race-probe ] && /tmp/postkeep-race-probe -test.run='^$' >/dev/null 2>&1; then
+            race="-race"
+          fi
+          go test $race -tags postgres -count=1 ./cmd/postkeepd
+          SCRIPT
+          )"
+
+      # PK-101 / ADR-0008 D1: the default (SQLite-only) and -tags postgres
+      # linux/arm64 binaries must stay inside scripts/size-budget.env.
+      - name: Binary size budget
+        run: bash scripts/ci-time.sh run size-check make size-check
+
       - name: Install govulncheck
         run: bash scripts/ci-time.sh run install-govulncheck go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
 
@@ -239,8 +264,17 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      # Official artifacts include Postgres (ADR-0008 D1): make build-linux
+      # passes -tags postgres, and the image packages those binaries.
       - name: Build linux binaries
         run: make build-linux
+
+      - name: Check the binary lists the Postgres driver
+        run: |
+          set -euo pipefail
+          bin="bin/postkeepd-linux-$(go env GOARCH)"
+          "$bin" -version 2>&1 | tee /tmp/version.txt
+          grep -qx 'drivers: sqlite, postgres' /tmp/version.txt
 
       - name: docker buildx (linux/arm64, linux/amd64)
         run: bash scripts/build-image.sh postkeep:ci
