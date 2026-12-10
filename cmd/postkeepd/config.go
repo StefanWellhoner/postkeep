@@ -35,6 +35,7 @@ type Config struct {
 	// always redacted. Names match case-insensitively. Loaded from
 	// redact_headers (a list) or POSTKEEP_REDACT_HEADERS (comma-separated).
 	RedactHeaders []string       `mapstructure:"redact_headers"`
+	Database      DatabaseConfig `mapstructure:"database"`
 	Webhook       WebhookConfig  `mapstructure:"webhook"`
 	Routing       RoutingConfig  `mapstructure:"routing"`
 	Targets       []TargetConfig `mapstructure:"targets"`
@@ -260,6 +261,14 @@ func loadConfig(path string) (Config, error) {
 	v.SetDefault("auth.disabled", false)
 	v.SetDefault("auth.username", "")
 	v.SetDefault("auth.password", "")
+	// database.* (ADR-0008). Defaults register the keys so the
+	// POSTKEEP_DATABASE_* environment overrides apply.
+	v.SetDefault("database.url", "")
+	v.SetDefault("database.url_file", "")
+	v.SetDefault("database.schema", "")
+	v.SetDefault("database.max_conns", 0)
+	v.SetDefault("database.listen", true)
+	v.SetDefault("database.migrate", true)
 	v.SetEnvPrefix(envPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
@@ -276,6 +285,9 @@ func loadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("postkeepd: parse config: %w", err)
 	}
 	if err := cfg.loadSecretFiles(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.loadDatabaseURLFile(); err != nil {
 		return Config{}, err
 	}
 	if err := cfg.normalizeRedactHeaders(); err != nil {
