@@ -22,19 +22,30 @@ func TestLinuxStaticBinaries(t *testing.T) {
 		t.Skip("go toolchain not on PATH")
 	}
 
+	// The default build and the -tags postgres build (the release and image
+	// variant, ADR-0008 D1) must both be static.
 	tests := []struct {
 		goarch  string
 		machine elf.Machine
+		tags    string
 	}{
 		{goarch: "amd64", machine: elf.EM_X86_64},
 		{goarch: "arm64", machine: elf.EM_AARCH64},
+		{goarch: "amd64", machine: elf.EM_X86_64, tags: "postgres"},
+		{goarch: "arm64", machine: elf.EM_AARCH64, tags: "postgres"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.goarch, func(t *testing.T) {
+		name := tt.goarch
+		args := []string{"build", "-trimpath"}
+		if tt.tags != "" {
+			name += "-" + tt.tags
+			args = append(args, "-tags", tt.tags)
+		}
+		t.Run(name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "postkeepd")
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", out, ".")
+			cmd := exec.CommandContext(ctx, "go", append(args, "-o", out, ".")...)
 			cmd.Env = linuxBuildEnv(tt.goarch)
 			if outBytes, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("go build linux/%s: %v\n%s", tt.goarch, err, outBytes)

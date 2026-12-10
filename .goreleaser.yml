@@ -1,6 +1,8 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
-# postkeepd static binaries and runtime images for linux/amd64 and
-# linux/arm64 (PK-45, PK-48, PK-46). Snapshots (`make release-snapshot`) never
+# postkeepd static binaries for linux and darwin (amd64, arm64) and runtime
+# images for linux/amd64 and linux/arm64 (PK-45, PK-48, PK-46). Every official
+# artifact is built with -tags postgres, so it runs on SQLite or Postgres
+# (ADR-0008 D1, PK-101). Snapshots (`make release-snapshot`) never
 # push. Tag releases (.gitea/workflows/publish.yml) push the images to the
 # Gitea registry and publish a Gitea release.
 version: 2
@@ -19,11 +21,14 @@ builds:
       - CGO_ENABLED=0
     goos:
       - linux
+      - darwin
     goarch:
       - amd64
       - arm64
     flags:
       - -trimpath
+    tags:
+      - postgres
     ldflags:
       - -s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.Date}}
 
