@@ -42,3 +42,29 @@ func TestD3ErrorWithoutPostgresTag(t *testing.T) {
 		})
 	}
 }
+
+// TestMigrateD3ErrorWithoutPostgresTag runs the real subcommand path: "postkeepd
+// migrate" against a Postgres URL stops with the D3 message before opening
+// anything, whichever setting carries the URL.
+func TestMigrateD3ErrorWithoutPostgresTag(t *testing.T) {
+	for _, action := range []string{"up", "status"} {
+		for _, key := range []string{"POSTKEEP_DATABASE_URL", "POSTKEEP_DATABASE_MIGRATE_URL"} {
+			t.Run(action+"/"+key, func(t *testing.T) {
+				clearMigrateEnv(t)
+				t.Setenv(key, "postgresql://u:"+dbSecret+"@127.0.0.1:1/db?sslmode=disable")
+				var stdout, stderr bytes.Buffer
+				err := execute(context.Background(), []string{"migrate", action}, &stdout, &stderr)
+				if err == nil || err.Error() != wantD3 {
+					t.Fatalf("err = %v, want the D3 message", err)
+				}
+				var fin bytes.Buffer
+				if code := finish(err, &fin); code != 1 {
+					t.Errorf("exit code = %d, want 1", code)
+				}
+				if all := stdout.String() + stderr.String() + fin.String(); strings.Contains(all, dbSecret) || strings.Contains(all, "postgresql://") {
+					t.Fatalf("output leaks the URL or password:\n%s", all)
+				}
+			})
+		}
+	}
+}

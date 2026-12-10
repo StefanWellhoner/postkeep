@@ -11,6 +11,9 @@
 // the list, counts and queue pause/resume APIs (PK-73), and the embedded
 // web UI (PK-43). Configuration comes from a file
 // read with Viper (see postkeepd.example.yaml).
+//
+// "postkeepd migrate [up|status]" applies or reports the Postgres migrations
+// without starting the daemon (ADR-0008 D6, PK-101).
 package main
 
 import (
@@ -35,10 +38,19 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stderr, nil); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	if code := finish(execute(ctx, os.Args[1:], os.Stdout, os.Stderr), os.Stderr); code != 0 {
+		os.Exit(code)
 	}
+}
+
+// execute runs the daemon, or the migrate subcommand when it is the first
+// argument ("postkeepd migrate [-config path] [up|status]", ADR-0008 D6).
+// stdout is only used by migrate; the daemon logs to stderr.
+func execute(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "migrate" {
+		return runMigrate(ctx, args[1:], stdout, stderr)
+	}
+	return run(ctx, args, stderr, nil)
 }
 
 // run starts postkeepd and blocks until ctx is done or the server fails.
@@ -55,6 +67,12 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 		fmt.Fprintf(stderr, "postkeepd %s (commit %s, built %s)\n", version, commit, date)
 		fmt.Fprintf(stderr, "drivers: %s\n", compiledDrivers)
 		return nil
+	}
+	if fs.NArg() > 0 {
+		// The daemon takes no arguments. Refusing them stops
+		// "postkeepd -config x migrate up" from starting the daemon
+		// instead of migrating.
+		return fmt.Errorf("postkeepd: unexpected argument %q (the daemon takes flags only; the one subcommand is migrate, and it must come first: postkeepd migrate [-config path] [up|status])", fs.Arg(0))
 	}
 	cfg, err := loadConfig(*cfgPath)
 	if err != nil {

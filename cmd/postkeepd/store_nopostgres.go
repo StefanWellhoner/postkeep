@@ -22,3 +22,10 @@ const compiledDrivers = "sqlite"
 func openPostgresStore(_ context.Context, _ zerolog.Logger, _ Config, _ databaseTarget) (*openedStore, error) {
 	return nil, errNoPostgresSupport
 }
+
+// openPostgresMigrator is never reached without Postgres support:
+// "postkeepd migrate" returns the D3 error first. Like openPostgresStore it
+// references nothing from the Postgres driver.
+func openPostgresMigrator(_ context.Context, _ zerolog.Logger, _ Config, _ databaseTarget) (migrator, error) {
+	return nil, errNoPostgresSupport
+}
