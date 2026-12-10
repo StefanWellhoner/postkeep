@@ -124,7 +124,7 @@ func TestMigratePostgresSchemaAhead(t *testing.T) {
 			if code != 1 || !errors.Is(err, postkeep.ErrPostgresSchemaTooNew) {
 				t.Fatalf("code %d, err %v, want 1 and ErrPostgresSchemaTooNew\n%s\n%s", code, err, out, errs)
 			}
-			if action == "status" && !strings.Contains(errs, "newer than this postkeepd knows") {
+			if !strings.Contains(errs, "postkeepd: migrate "+action+": "+schemaAheadText) {
 				t.Errorf("stderr lacks the plain-language message:\n%s", errs)
 			}
 		})

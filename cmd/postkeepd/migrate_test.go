@@ -425,13 +425,21 @@ func TestMigrateConnectionSelection(t *testing.T) {
 
 func TestMigrateRefusesSQLite(t *testing.T) {
 	tests := []struct {
-		name string
-		env  map[string]string
+		name     string
+		env      map[string]string
+		fileYAML string
+		want     error
+		wantMsg  string
 	}{
-		{"nothing set", nil},
-		{"db file", map[string]string{"POSTKEEP_DB": "x.db"}},
-		{"sqlite url", map[string]string{"POSTKEEP_DATABASE_URL": "sqlite:x.db"}},
-		{"sqlite migrate_url", map[string]string{"POSTKEEP_DATABASE_URL": pgURL, "POSTKEEP_DATABASE_MIGRATE_URL": "sqlite:x.db"}},
+		// Nothing configured: the default db (postkeep.db) is not a choice the
+		// user made, so say which setting is missing (PR 98 review 164).
+		{name: "nothing set", want: errMigrateNoDatabase, wantMsg: "no database.url or database.migrate_url set"},
+		{name: "db set to the default", env: map[string]string{"POSTKEEP_DB": "postkeep.db"}, want: errMigrateNoDatabase, wantMsg: "no database.url or database.migrate_url set"},
+		{name: "config file without a database", fileYAML: "log_level: info\n", want: errMigrateNoDatabase, wantMsg: "no database.url or database.migrate_url set"},
+		{name: "db file", env: map[string]string{"POSTKEEP_DB": "x.db"}, want: errMigrateSQLite, wantMsg: "which migrates on start"},
+		{name: "sqlite url", env: map[string]string{"POSTKEEP_DATABASE_URL": "sqlite:x.db"}, want: errMigrateSQLite, wantMsg: "which migrates on start"},
+		{name: "sqlite url naming the default file", env: map[string]string{"POSTKEEP_DATABASE_URL": "sqlite:postkeep.db"}, want: errMigrateSQLite, wantMsg: "which migrates on start"},
+		{name: "sqlite migrate_url", env: map[string]string{"POSTKEEP_DATABASE_URL": pgURL, "POSTKEEP_DATABASE_MIGRATE_URL": "sqlite:x.db"}, want: errMigrateSQLite, wantMsg: "which migrates on start"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -439,13 +447,17 @@ func TestMigrateRefusesSQLite(t *testing.T) {
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}
+			var args []string
+			if tt.fileYAML != "" {
+				args = append(args, "-config", writeConfig(t, "c.yaml", tt.fileYAML))
+			}
 			for _, action := range []string{"up", "status"} {
-				got := runMigrateWith(t, &fakeMigrator{}, true, action)
-				if !errors.Is(got.err, errMigrateSQLite) {
-					t.Fatalf("%s: err = %v, want errMigrateSQLite", action, got.err)
+				got := runMigrateWith(t, &fakeMigrator{}, true, append(args, action)...)
+				if !errors.Is(got.err, tt.want) {
+					t.Fatalf("%s: err = %v, want %v", action, got.err, tt.want)
 				}
-				if !strings.Contains(got.err.Error(), "which migrates on start") {
-					t.Errorf("%s: message does not say it migrates on start: %v", action, got.err)
+				if !strings.Contains(got.err.Error(), tt.wantMsg) {
+					t.Errorf("%s: message does not contain %q: %v", action, tt.wantMsg, got.err)
 				}
 				if got.opened != 0 {
 					t.Errorf("%s: opened a store", action)
@@ -456,6 +468,22 @@ func TestMigrateRefusesSQLite(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMigrateSchemaAheadWordingIsShared(t *testing.T) {
+	// "migrate up" and "migrate status" use the same plain-language wording
+	// for a schema newer than this binary (PR 98 review 164).
+	lib := errors.New("migrate: database at version 999: migrate: database has unknown newer version")
+	for _, action := range []string{"up", "status"} {
+		got := migrateSchemaAheadError(action, lib).Error()
+		want := "postkeepd: migrate " + action + ": the database schema is newer than this postkeepd knows; run a newer postkeepd: " + lib.Error()
+		if got != want {
+			t.Errorf("%s: %q, want %q", action, got, want)
+		}
+		if !errors.Is(migrateSchemaAheadError(action, lib), lib) {
+			t.Errorf("%s: does not wrap the library error", action)
+		}
 	}
 }
 
@@ -526,8 +554,8 @@ func TestExecuteRoutesMigrate(t *testing.T) {
 	// No database set, so migrate refuses with the SQLite message instead of
 	// starting the daemon, which would fail on its missing config.
 	err := execute(context.Background(), []string{"migrate", "status"}, &stdout, &stderr)
-	if !errors.Is(err, errMigrateSQLite) {
-		t.Fatalf("err = %v, want errMigrateSQLite", err)
+	if !errors.Is(err, errMigrateNoDatabase) {
+		t.Fatalf("err = %v, want errMigrateNoDatabase", err)
 	}
 	err = execute(context.Background(), []string{"-version"}, &stdout, &stderr)
 	if err != nil || !strings.Contains(stderr.String(), "postkeepd ") {
