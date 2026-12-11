@@ -36,10 +36,12 @@ jobs:
   go:
     name: Go checks
     runs-on: ubuntu-latest
-    # PK-50 / ADR-0006 D6: store/postgres tests run against these throwaway
-    # services (Postgres 19 and 16) in the same required job. Steps reach them
-    # as postgres:5432 and postgres16:5432 (Percy's spike, run 547: service
-    # DNS works, localhost does not). The credentials are disposable CI-only values, not secrets. Data sits on
+    # PK-50 / ADR-0006 D6, ADR-0008 D8: the Postgres tests run against these
+    # throwaway services, the newest (19) and the oldest (15) supported major,
+    # in the same required job. Steps reach them as postgres:5432 and
+    # postgres15:5432 (Percy's spike, run 547: service DNS works, localhost
+    # does not). The middle majors (16 to 18) run in postgres-versions.yml.
+    # When upstream moves, change the image lines here (ADR-0008 D8 says when). The credentials are disposable CI-only values, not secrets. Data sits on
     # tmpfs and durability is off because nothing here needs to survive.
     services:
       postgres:
@@ -68,11 +70,13 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      # The oldest supported major (ADR-0006: Postgres 16 or newer), with the
-      # same throwaway settings. Steps reach it as postgres16:5432.
-      postgres16:
-        # postgres:16.16-alpine (multi-arch index digest, 2026-11-22).
-        image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+      # The oldest supported major (ADR-0008 D8: Postgres 15, end of life
+      # 2027-11-11), with the same throwaway settings. It replaces the
+      # Postgres 16 container, so peak runner RAM does not grow. Steps reach
+      # it as postgres15:5432.
+      postgres15:
+        # postgres:15.20-alpine (multi-arch index digest, 2026-12-11).
+        image: postgres:15.20-alpine@sha256:d8b7ec839863b06e7767043b78fe457abac4a467d515669f33db72fa6a232f0d
         env:
           POSTGRES_USER: postkeep
           POSTGRES_PASSWORD: postkeep-ci
@@ -196,28 +200,31 @@ jobs:
           SCRIPT
           )"
 
-      # PK-50: run store/postgres again against the oldest supported major.
-      # The rest of the module does not touch Postgres, so it runs once above.
-      - name: go test store/postgres (Postgres 16)
+      # PK-50 / PK-101 slice 6 (ADR-0008 D8): run the Postgres-backed packages
+      # again against the oldest supported major (15). store/postgres is the
+      # driver suite, cmd/postkeepd (-tags postgres) covers migrate, the
+      # startup version check and the daemon. The rest of the module does not
+      # touch Postgres, so it runs once above against the newest (19).
+      - name: go test -tags postgres (Postgres 15)
         env:
-          POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres16:5432/postkeep_test?sslmode=disable
+          POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres15:5432/postkeep_test?sslmode=disable
           POSTKEEP_REQUIRE_POSTGRES: "1"
         run: |
-          bash scripts/ci-time.sh run go-test-postgres16 bash -c "$(cat <<'SCRIPT'
+          bash scripts/ci-time.sh run go-test-postgres15 bash -c "$(cat <<'SCRIPT'
           set -euo pipefail
           # Reuse the race probe from the go test step.
           race=""
           if [ -x /tmp/postkeep-race-probe ] && /tmp/postkeep-race-probe -test.run='^$' >/dev/null 2>&1; then
             race="-race"
           fi
-          go test $race -count=1 ./store/postgres/
+          go test $race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
           SCRIPT
           )"
 
       # PK-101 / ADR-0008 D1: postkeepd tests with the Postgres driver linked,
       # against the same service as the step above (the default pass above
       # covers the SQLite-only build).
-      - name: go test postkeepd (-tags postgres)
+      - name: go test postkeepd (-tags postgres, Postgres 19)
         env:
           POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres:5432/postkeep_test?sslmode=disable
           POSTKEEP_REQUIRE_POSTGRES: "1"
@@ -236,6 +243,14 @@ jobs:
       # linux/arm64 binaries must stay inside scripts/size-budget.env.
       - name: Binary size budget
         run: bash scripts/ci-time.sh run size-check make size-check
+
+      # Parker's PR 99 review (nit 1): GoReleaser cross-builds darwin only on a
+      # v* tag, so build it here too. Nothing runs the result; it only keeps a
+      # darwin-only break from first showing up mid-release.
+      - name: Cross-build darwin (-tags postgres)
+        run: |
+          bash scripts/ci-time.sh run darwin-build env CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
+            go build -trimpath -tags postgres -o /dev/null ./cmd/postkeepd
 
       - name: Install govulncheck
         run: bash scripts/ci-time.sh run install-govulncheck go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
