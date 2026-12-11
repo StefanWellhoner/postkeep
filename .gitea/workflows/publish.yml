@@ -27,7 +27,7 @@ concurrency:
 
 env:
   GOFLAGS: -p=2
-  GOTOOLCHAIN: go1.27.4
+  GOTOOLCHAIN: go1.27.5
   GORELEASER_VERSION: v2.13.0
 
 jobs:
