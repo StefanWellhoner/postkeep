@@ -95,6 +95,26 @@ type migrateCommand struct {
 // errMigrateSQLite is returned when the database to migrate is SQLite.
 var errMigrateSQLite = errors.New(`postkeepd: migrate: the database is SQLite, which migrates on start; "postkeepd migrate" only applies to Postgres (set database.url, or database.migrate_url, to a postgres:// URL)`)
 
+// errMigrateNoDatabase is returned when no database is configured at all:
+// neither database.migrate_url nor database.url is set and db is still the
+// default SQLite file. Saying "the database is SQLite" there would mislead an
+// init container whose URL secret is missing (PR 98 review 164).
+var errMigrateNoDatabase = errors.New("postkeepd: migrate: no database.url or database.migrate_url set")
+
+// defaultSQLiteDB is the default of the db setting (see newConfigViper).
+const defaultSQLiteDB = "postkeep.db"
+
+// schemaAheadText is the plain-language wording for a database schema that is
+// newer than this binary knows, shared by "migrate up" and "migrate status"
+// (PR 98 review 164).
+const schemaAheadText = "the database schema is newer than this postkeepd knows; run a newer postkeepd"
+
+// migrateSchemaAheadError words an ahead-schema error from "migrate up" or
+// "migrate status".
+func migrateSchemaAheadError(action string, err error) error {
+	return fmt.Errorf("postkeepd: migrate %s: %s: %w", action, schemaAheadText, err)
+}
+
 const migrateUsage = `usage: postkeepd migrate [-config path] [up|status]
 
   up      apply pending Postgres migrations and print each version applied
@@ -141,6 +161,9 @@ func (mc migrateCommand) run(ctx context.Context, args []string, stdout, stderr 
 		return err
 	}
 	if target.kind != driverPostgres {
+		if source == "db" && cfg.DB == defaultSQLiteDB {
+			return errMigrateNoDatabase
+		}
 		return errMigrateSQLite
 	}
 	if !mc.hasPostgres {

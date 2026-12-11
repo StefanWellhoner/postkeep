@@ -254,7 +254,7 @@ func isPlaceholderSecret(s string) bool {
 func newConfigViper() *viper.Viper {
 	v := viper.New()
 	v.SetDefault("listen", ":8080")
-	v.SetDefault("db", "postkeep.db")
+	v.SetDefault("db", defaultSQLiteDB)
 	v.SetDefault("log_level", "info")
 	v.SetDefault("shutdown_timeout", 10*time.Second)
 	v.SetDefault("redact_headers", []string{}) // registers the key so POSTKEEP_REDACT_HEADERS applies

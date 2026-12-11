@@ -232,7 +232,11 @@ func (m *postgresMigrator) close() { m.pool.Close() }
 func (m *postgresMigrator) up(ctx context.Context) (migrateReport, error) {
 	rep, err := postkeep.MigratePostgres(ctx, "", m.opts...)
 	if err != nil {
-		return migrateReport{}, fmt.Errorf("postkeepd: migrate up: %w", redactError(err, m.rawURL))
+		err = redactError(err, m.rawURL)
+		if errors.Is(err, postkeep.ErrPostgresSchemaTooNew) {
+			return migrateReport{}, migrateSchemaAheadError("up", err)
+		}
+		return migrateReport{}, fmt.Errorf("postkeepd: migrate up: %w", err)
 	}
 	return migrateReport{Schema: rep.Schema, Applied: toMigrationInfos(rep.Applied)}, nil
 }
@@ -242,7 +246,7 @@ func (m *postgresMigrator) status(ctx context.Context) (schemaState, error) {
 	if err != nil {
 		err = redactError(err, m.rawURL)
 		if errors.Is(err, postkeep.ErrPostgresSchemaTooNew) {
-			return schemaState{}, fmt.Errorf("postkeepd: migrate status: the database schema is newer than this postkeepd knows; run a newer postkeepd: %w", err)
+			return schemaState{}, migrateSchemaAheadError("status", err)
 		}
 		return schemaState{}, fmt.Errorf("postkeepd: migrate status: %w", err)
 	}
