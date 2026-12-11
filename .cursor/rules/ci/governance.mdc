@@ -18,7 +18,7 @@ Load when changing workflows, linters, Make targets, deploy manifests, or daemon
 ## When editing CI / Make / deploy
 
 - Reuse Makefile targets from workflows instead of inlining divergent commands.
-- Go CI runs Postgres 19 and Postgres 16 service containers with `POSTKEEP_REQUIRE_POSTGRES=1`, and enables `POSTKEEP_STATIC_BINARY_TEST=1` on pushes to `main` and `v*` releases (unset on PRs).
+- Go CI runs Postgres 19 (newest) and Postgres 15 (oldest) service containers, and `postgres-versions.yml` covers 16 to 18 weekly (not required), all with `POSTKEEP_REQUIRE_POSTGRES=1`, and enables `POSTKEEP_STATIC_BINARY_TEST=1` on pushes to `main` and `v*` releases (unset on PRs).
 - UI workflow gates on `ui/web/**` and `.gitea/workflows/ui.yml`, running `lint`, `typecheck`, `test`, `format:check`, `build`, and verifying committed `ui/web/dist` matches a fresh build.
 - Manifest invariant tests: `go test ./deploy/k3s ./deploy/flux`.
 - Race tests: prefer `make test`; ARM runners may fall back to `make test-norace` as documented in `CONTRIBUTING.md`.
