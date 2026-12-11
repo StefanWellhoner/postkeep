@@ -1,6 +1,6 @@
 # Container image
 
-The [Dockerfile](../Dockerfile) packages the pre-built static `postkeepd` binary on `gcr.io/distroless/static-debian12:nonroot`. It runs as uid 65532 (`nonroot`), listens on 8080, and stores the SQLite database on a `/data` volume (`POSTKEEP_DB=/data/postkeep.db`). There is no Go or Node build stage — the UI is already embedded in the binary.
+The [Dockerfile](../Dockerfile) packages the pre-built static `postkeepd` binary on `gcr.io/distroless/static-debian12:nonroot`. It runs as uid 65532 (`nonroot`), listens on 8080, and stores the SQLite database on a `/data` volume (`POSTKEEP_DB=/data/postkeep.db`). There is no Go or Node build stage — the UI is already embedded in the binary. The binary it packages is built with `-tags postgres` (`make build-linux`, GoReleaser), so the image runs on SQLite or Postgres; `postkeepd -version` inside it prints `drivers: sqlite, postgres`.
 
 ```sh
 make build-linux
