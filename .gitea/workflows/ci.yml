@@ -193,7 +193,8 @@ jobs:
           if go test -race -c -o /tmp/postkeep-race-probe ./internal/migrate                >/tmp/race-build.log 2>&1              && /tmp/postkeep-race-probe -test.run='^$'                >/tmp/race-run.log 2>&1; then
             make test
           else
-            echo "::warning::go test -race unsupported on this runner (TSAN VMA); falling back to go test without -race"
+            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
+            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
             tail -n 20 /tmp/race-run.log /tmp/race-build.log 2>/dev/null || true
             make test-norace
           fi
@@ -216,6 +217,9 @@ jobs:
           race=""
           if [ -x /tmp/postkeep-race-probe ] && /tmp/postkeep-race-probe -test.run='^$' >/dev/null 2>&1; then
             race="-race"
+          else
+            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
+            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
           fi
           go test $race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
           SCRIPT
@@ -234,6 +238,9 @@ jobs:
           race=""
           if [ -x /tmp/postkeep-race-probe ] && /tmp/postkeep-race-probe -test.run='^$' >/dev/null 2>&1; then
             race="-race"
+          else
+            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
+            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
           fi
           go test $race -tags postgres -count=1 ./cmd/postkeepd
           SCRIPT

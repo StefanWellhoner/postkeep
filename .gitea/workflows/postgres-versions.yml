@@ -100,7 +100,8 @@ jobs:
               && /tmp/postkeep-race-probe -test.run='^$' >/tmp/race-run.log 2>&1; then
             race="-race"
           else
-            echo "::warning::go test -race unsupported on this runner (TSAN VMA); running without -race"
+            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
+            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
           fi
           go test $race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
           SCRIPT
