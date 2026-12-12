@@ -82,7 +82,12 @@ function BulkReplayAction({ input, received, hasFailedJobs }: Props) {
     } catch (error) {
       pushToast({
         title: bulkReplayCopy.failedTitle,
-        message: errorMessage(error, bulkReplayCopy.network),
+        message:
+          error instanceof APIError
+            ? error.status === 409
+              ? bulkReplayCopy.alreadyRunning
+              : error.message
+            : bulkReplayCopy.runNetwork,
         color: error instanceof APIError ? "danger" : "neutral",
         role: "alert",
         duration: null,

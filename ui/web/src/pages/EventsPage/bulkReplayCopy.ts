@@ -12,7 +12,13 @@ export const bulkReplayCopy = {
   countFailed: "Couldn’t count the matching events.",
   successTitle: "Bulk replay done",
   failedTitle: "Bulk replay failed",
+  /** Dry run only: a dry run changes nothing. */
   network: "Couldn’t reach the API. Nothing was replayed.",
+  /** Confirmed run: it is detached from the connection and may go on. */
+  runNetwork:
+    "Lost contact with postkeepd. The replay may still be running or may have partly completed. Check Jobs before you replay again.",
+  alreadyRunning:
+    "Another bulk replay is already running. Wait for it to finish, then try again.",
 } as const;
 
 function events(n: number): string {

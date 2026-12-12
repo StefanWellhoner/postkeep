@@ -142,4 +142,69 @@ describe("BulkReplayAction", () => {
     ).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+
+  it("does not claim nothing was replayed when the connection drops on confirm", async () => {
+    stubApi({
+      bulkReplay: () => ({ data: result({ matched: 3 }) }),
+      bulkReplayNetworkError: true,
+    });
+    renderWithProviders(<EventsPage />, { route: "/events" });
+    const dialog = await openDialog();
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Replay 3 events" }),
+    );
+    expect(
+      await screen.findByText(
+        "Lost contact with postkeepd. The replay may still be running or may have partly completed. Check Jobs before you replay again.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Nothing was replayed/)).toBeNull();
+  });
+
+  it("shows the partial counts when a run fails partway", async () => {
+    stubApi({
+      bulkReplay: (body) =>
+        body.dry_run
+          ? { data: result({ matched: 3 }) }
+          : {
+              data: {
+                error: "bulk replay failed after replaying 2 events",
+                replayed: 2,
+                jobs: 2,
+                skipped: 0,
+              },
+              status: 500,
+            },
+    });
+    renderWithProviders(<EventsPage />, { route: "/events" });
+    const dialog = await openDialog();
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Replay 3 events" }),
+    );
+    expect(
+      await screen.findByText("bulk replay failed after replaying 2 events"),
+    ).toBeTruthy();
+  });
+
+  it("says another bulk replay is running on 409", async () => {
+    stubApi({
+      bulkReplay: (body) =>
+        body.dry_run
+          ? { data: result({ matched: 3 }) }
+          : {
+              data: { error: "a bulk replay is already running" },
+              status: 409,
+            },
+    });
+    renderWithProviders(<EventsPage />, { route: "/events" });
+    const dialog = await openDialog();
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Replay 3 events" }),
+    );
+    expect(
+      await screen.findByText(
+        "Another bulk replay is already running. Wait for it to finish, then try again.",
+      ),
+    ).toBeTruthy();
+  });
 });

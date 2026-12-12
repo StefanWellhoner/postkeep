@@ -62,6 +62,8 @@ export type ApiStub = {
     data: unknown;
     status?: number;
   };
+  /** POST /api/events/replay fails at the network level for real runs. */
+  bulkReplayNetworkError?: boolean;
 };
 
 export function defaultApiData() {
@@ -135,6 +137,12 @@ export function stubApi(data: ApiStub = {}): ReturnType<typeof vi.fn> {
     if (method === "POST" && /^\/api\/events\/replay(?:\?|$)/.test(url)) {
       const body: unknown =
         typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      if (
+        data.bulkReplayNetworkError &&
+        !(body as Record<string, unknown>).dry_run
+      ) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
       const res = data.bulkReplay?.(body as Record<string, unknown>) ?? {
         data: { error: "not stubbed" },
         status: 500,
