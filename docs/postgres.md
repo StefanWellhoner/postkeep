@@ -1,8 +1,8 @@
 # Using Postgres from the library
 
-Postkeep's library can store events, jobs and queues in Postgres 16 or newer instead of SQLite ([ADR-0006](adr/0006-postgres-storage-driver.md), PK-50). Use it when several processes share one queue, or when you want to enqueue jobs inside your application's own transactions.
+Postkeep's library can store events, jobs and queues in Postgres 15 or newer instead of SQLite ([ADR-0006](adr/0006-postgres-storage-driver.md), PK-50). Use it when several processes share one queue, or when you want to enqueue jobs inside your application's own transactions.
 
-`postkeepd`, the standalone server, stays SQLite-only in v0.2. Running it on Postgres is tracked in PK-101.
+`postkeepd`, the standalone server, also runs on Postgres ([ADR-0008](adr/0008-postgres-packaging-and-operations.md)): set `database.url` (or `POSTKEEP_DATABASE_URL`) to a `postgres://` URL. This needs a binary built with `-tags postgres`, as the official image and release binaries are; `postkeepd -version` lists the compiled-in drivers.
 
 ## Open a store
 
@@ -106,3 +106,25 @@ Expect about 200–350 MB RSS under light load. Each Postkeep process adds about
 ## Tests
 
 To run the Postgres tests, see [Development: Postgres driver tests](development.md#postgres-driver-tests).
+
+## `postkeepd migrate`
+
+`postkeepd migrate [-config path] [up|status]` applies or reports the Postgres migrations of a `postkeepd` database ([ADR-0008](adr/0008-postgres-packaging-and-operations.md) D6). It needs a binary built with `-tags postgres`, as the official image and release binaries are.
+
+* `up` (the default) applies pending migrations and prints each version it applied. It is safe to repeat and to run from several pods at once, so it works as an init container or a pre-deploy job.
+* `status` prints the applied version, the newest version this binary knows and the pending migrations, without running any DDL. It exits 0 when the schema is current and 3 when migrations are pending.
+
+The connection is `database.migrate_url` (`POSTKEEP_DATABASE_MIGRATE_URL`, or `POSTKEEP_DATABASE_MIGRATE_URL_FILE`), falling back to `database.url`. A config file is optional: `-config` is read only when given, and otherwise `POSTKEEP_CONFIG` is used if set.
+
+Exit codes:
+
+| Situation | `up` | `status` |
+|---|---|---|
+| Schema is current | 0 | 0 |
+| Migrations are pending | 0 (it applies them) | 3 |
+| The database schema is newer than this binary knows | 1 | 1 |
+| Any other error | 1 | 1 |
+
+When the database records a migration version newer than this binary knows, both actions change nothing, print `postkeepd: migrate <up|status>: the database schema is newer than this postkeepd knows; run a newer postkeepd` and exit 1. This differs from the daemon with `database.migrate=false`, which logs a warning and keeps running when the schema is ahead.
+
+With SQLite the command exits 1 and says that SQLite migrates on start.
