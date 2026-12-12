@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -611,5 +612,139 @@ func TestRescueExpiredBatches(t *testing.T) {
 		if j.State != store.JobStatePending || !j.ScheduledAt.Equal(at) || !j.UpdatedAt.Equal(at) {
 			t.Errorf("job %d = %s scheduled %v updated %v, want pending at %v", j.ID, j.State, j.ScheduledAt, j.UpdatedAt, at)
 		}
+	}
+}
+
+// TestClaimJobsNeverOverClaims has several claimers, each asking for one job,
+// race for a queue that holds more jobs than there are claimers, many times
+// over. Every claimer must get at most its limit and no job may go to two
+// claimers. The claim is one UPDATE over a SKIP LOCKED subquery; a plan that
+// re-runs that subquery per candidate row can hand one claimer extra rows,
+// which delivers a job twice (PK-106). The over-claim is rare, so the test
+// repeats the race instead of relying on one run.
+func TestClaimJobsNeverOverClaims(t *testing.T) {
+	tests := []struct {
+		name       string
+		claimers   int
+		jobs       int
+		limit      int
+		iterations int
+	}{
+		{name: "limit 1 with spare jobs", claimers: 8, jobs: 16, limit: 1, iterations: 60},
+		{name: "limit 1 with fewer jobs than claimers", claimers: 8, jobs: 5, limit: 1, iterations: 60},
+		{name: "limit 3", claimers: 6, jobs: 12, limit: 3, iterations: 30},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openFresh(t, postgres.Options{MaxConns: int32(tt.claimers)})
+			ctx := t.Context()
+			// The first enqueue creates the queue row; the rest of each
+			// round is bulk-inserted to keep the test quick.
+			if _, err := db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", MaxAttempts: 1, ScheduledAt: time.Now().Add(-time.Hour)}); err != nil {
+				t.Fatal(err)
+			}
+			for it := range tt.iterations {
+				if _, err := db.Pool().Exec(ctx, `DELETE FROM postkeep.jobs`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Pool().Exec(ctx, `INSERT INTO postkeep.jobs
+					(queue, kind, args, state, attempt, max_attempts, original_max_attempts, scheduled_at, created_at, updated_at)
+					SELECT 'q', 'k', '{}', 'pending', 0, 1, 1, now() - interval '1 hour' + n * interval '1 millisecond', now(), now()
+					FROM generate_series(1, $1) AS n`, tt.jobs); err != nil {
+					t.Fatal(err)
+				}
+				var (
+					mu    sync.Mutex
+					owner = map[int64]int{}
+					wg    sync.WaitGroup
+					start = make(chan struct{})
+				)
+				for c := range tt.claimers {
+					wg.Go(func() {
+						<-start
+						js, err := db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: fmt.Sprintf("w%d", c), Lease: time.Minute, Limit: tt.limit})
+						if err != nil {
+							t.Errorf("iteration %d: claimer %d: %v", it, c, err)
+							return
+						}
+						if len(js) > tt.limit {
+							t.Errorf("iteration %d: claimer %d got %d jobs (%v), limit is %d", it, c, len(js), jobIDs(js), tt.limit)
+						}
+						mu.Lock()
+						defer mu.Unlock()
+						for _, j := range js {
+							if prev, dup := owner[j.ID]; dup {
+								t.Errorf("iteration %d: job %d claimed by claimers %d and %d", it, j.ID, prev, c)
+							}
+							owner[j.ID] = c
+						}
+					})
+				}
+				close(start)
+				wg.Wait()
+				if t.Failed() {
+					return
+				}
+			}
+		})
+	}
+}
+
+func jobIDs(js []store.Job) []int64 {
+	ids := make([]int64, len(js))
+	for i, j := range js {
+		ids[i] = j.ID
+	}
+	return ids
+}
+
+// TestClaimJobsHonoursLimitUnderNestedLoopPlan pins the plan that over-claimed
+// (PK-106). Written as WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED),
+// the claim can be planned as a nested-loop semi join that re-runs the
+// subquery for every row of the outer scan. Within one statement the rows it
+// already updated are no longer pending, so each re-run picks the next job
+// and the UPDATE claims far more than n. Which plan the planner picks depends
+// on table statistics, which is why the concurrent test above hit it only
+// now and then. Here the connection's planner settings take away the
+// alternatives, so the old query over-claims every time on every supported
+// Postgres major, while the current one must still return exactly the limit.
+func TestClaimJobsHonoursLimitUnderNestedLoopPlan(t *testing.T) {
+	requirePG(t)
+	u, err := url.Parse(dsnFor(createDB(t, pg.template)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("options", "-c enable_hashagg=off -c enable_hashjoin=off -c enable_mergejoin=off -c enable_material=off -c enable_sort=off -c enable_seqscan=off")
+	// pgx reads a "+" in the query as a literal plus, not a space.
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
+	db, err := postgres.OpenDB(t.Context(), u.String(), postgres.Options{})
+	if err != nil {
+		t.Fatalf("OpenDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	ctx := t.Context()
+	past := time.Now().Add(-time.Hour)
+	for i := range 6 {
+		if _, err := db.EnqueueJob(ctx, store.NewJob{Queue: "q", Kind: "k", MaxAttempts: 1, ScheduledAt: past.Add(time.Duration(i) * time.Millisecond)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, limit := range []int{1, 2} {
+		js, err := db.ClaimJobs(ctx, store.ClaimOpts{Queue: "q", WorkerID: "w", Lease: time.Minute, Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(js) != limit {
+			t.Fatalf("ClaimJobs(limit %d) returned %d jobs %v, want exactly %d", limit, len(js), jobIDs(js), limit)
+		}
+	}
+	c, err := db.CountJobs(ctx, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Running != 3 || c.Available != 3 {
+		t.Fatalf("counts = %+v, want 3 running and 3 available", c)
 	}
 }
