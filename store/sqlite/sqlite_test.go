@@ -642,6 +642,63 @@ func TestClaimRaceNoDoubleClaim(t *testing.T) {
 	}
 }
 
+// TestClaimNeverExceedsLimit is the SQLite twin of the Postgres over-claim
+// regression test (PK-106): racing claimers that each ask for a few jobs must
+// get at most that many, with no job handed to two of them. SQLite evaluates
+// the claim's uncorrelated IN subquery once, before the UPDATE changes any
+// row, and runs writers one at a time, so this is expected to hold.
+func TestClaimNeverExceedsLimit(t *testing.T) {
+	ctx := context.Background()
+	const (
+		claimers = 6
+		rounds   = 8
+	)
+	for _, limit := range []int{1, 2} {
+		t.Run(fmt.Sprintf("limit %d", limit), func(t *testing.T) {
+			db, _ := openTest(t, sqlite.Options{})
+			for round := range rounds {
+				// A fresh queue per round, so earlier rounds' running jobs do not matter.
+				queue := fmt.Sprintf("cap-%d", round)
+				for range claimers * limit {
+					must(db.EnqueueJob(ctx, store.NewJob{Queue: queue, Kind: "k", MaxAttempts: 1})).get(t)
+				}
+				var (
+					mu    sync.Mutex
+					owner = map[int64]int{}
+					wg    sync.WaitGroup
+					start = make(chan struct{})
+				)
+				for c := range claimers {
+					wg.Go(func() {
+						<-start
+						got, err := db.ClaimJobs(ctx, store.ClaimOpts{Queue: queue, WorkerID: fmt.Sprintf("w%d", c), Lease: time.Minute, Limit: limit})
+						if err != nil {
+							t.Errorf("round %d: claimer %d: %v", round, c, err)
+							return
+						}
+						if len(got) > limit {
+							t.Errorf("round %d: claimer %d got %d jobs, limit is %d", round, c, len(got), limit)
+						}
+						mu.Lock()
+						defer mu.Unlock()
+						for _, j := range got {
+							if prev, dup := owner[j.ID]; dup {
+								t.Errorf("round %d: job %d claimed by claimers %d and %d", round, j.ID, prev, c)
+							}
+							owner[j.ID] = c
+						}
+					})
+				}
+				close(start)
+				wg.Wait()
+				if t.Failed() {
+					return
+				}
+			}
+		})
+	}
+}
+
 func TestRescueExpired(t *testing.T) {
 	ctx := context.Background()
 	db, c := newTestDB(t)
