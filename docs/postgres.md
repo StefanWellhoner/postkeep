@@ -2,7 +2,7 @@
 
 Postkeep's library can store events, jobs and queues in Postgres 15 or newer instead of SQLite ([ADR-0006](adr/0006-postgres-storage-driver.md), PK-50). Use it when several processes share one queue, or when you want to enqueue jobs inside your application's own transactions.
 
-`postkeepd`, the standalone server, stays SQLite-only in v0.2. Running it on Postgres is tracked in PK-101.
+`postkeepd`, the standalone server, also runs on Postgres ([ADR-0008](adr/0008-postgres-packaging-and-operations.md)): set `database.url` (or `POSTKEEP_DATABASE_URL`) to a `postgres://` URL. This needs a binary built with `-tags postgres`, as the official image and release binaries are; `postkeepd -version` lists the compiled-in drivers.
 
 ## Open a store
 
