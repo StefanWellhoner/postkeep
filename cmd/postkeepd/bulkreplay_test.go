@@ -22,7 +22,7 @@ func bulkReplayMux(r bulkReplayer, limit int) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle(timelinePattern, timelineHandler{log: zerolog.Nop()})
 	mux.Handle(replayPattern, replayHandler{log: zerolog.Nop()})
-	mux.Handle(bulkReplayPattern, bulkReplayHandler{replay: r, max: limit, log: zerolog.Nop()})
+	mux.Handle(bulkReplayPattern, newBulkReplayHandler(r, limit, zerolog.Nop()))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
 	return requireAPICSRF(mux)
 }
@@ -32,11 +32,80 @@ type recordingBulk struct {
 	got postkeep.ReplayMatchingOpts
 	res postkeep.ReplayMatchingResult
 	err error
+	// block, when set, holds a real run until it is closed; entered
+	// receives once the run has started.
+	block   chan struct{}
+	entered chan struct{}
 }
 
 func (b *recordingBulk) ReplayMatching(_ context.Context, opts postkeep.ReplayMatchingOpts) (postkeep.ReplayMatchingResult, error) {
 	b.got = opts
+	if b.block != nil && !opts.DryRun {
+		b.entered <- struct{}{}
+		<-b.block
+	}
 	return b.res, b.err
+}
+
+// TestBulkReplayHandlerPartialFailure checks the 500 body of a run that
+// failed partway carries the counts that committed (review B1a).
+func TestBulkReplayHandlerPartialFailure(t *testing.T) {
+	rec := &recordingBulk{
+		res: postkeep.ReplayMatchingResult{Matched: 10, Max: 10000, Events: 4, Jobs: 6, Skipped: 1},
+		err: errors.New("disk on fire"),
+	}
+	rr := doAPIBody(bulkReplayMux(rec, 0), http.MethodPost, "/api/events/replay", "application/json", "{}", true)
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body.Bytes())
+	}
+	var got struct {
+		Error    string `json:"error"`
+		Replayed int    `json:"replayed"`
+		Jobs     int    `json:"jobs"`
+		Skipped  int    `json:"skipped"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Error != "bulk replay failed after replaying 4 events" || got.Replayed != 4 || got.Jobs != 6 || got.Skipped != 1 {
+		t.Fatalf("body = %+v", got)
+	}
+	if strings.Contains(rr.Body.String(), "disk on fire") {
+		t.Fatal("internal error leaked to the client")
+	}
+}
+
+// TestBulkReplayHandlerConcurrent checks a second real run gets 409 while
+// one is running, dry runs still work, and the guard clears afterwards.
+func TestBulkReplayHandlerConcurrent(t *testing.T) {
+	rec := &recordingBulk{
+		res:     postkeep.ReplayMatchingResult{Max: 10000},
+		block:   make(chan struct{}),
+		entered: make(chan struct{}, 1),
+	}
+	h := bulkReplayMux(rec, 0)
+	first := make(chan int, 1)
+	go func() {
+		first <- doAPIBody(h, http.MethodPost, "/api/events/replay", "application/json", "{}", true).Code
+	}()
+	<-rec.entered
+
+	rr := doAPIBody(h, http.MethodPost, "/api/events/replay", "application/json", "{}", true)
+	if rr.Code != http.StatusConflict || decodeError(t, rr) != "a bulk replay is already running" {
+		t.Fatalf("concurrent run: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	rr = doAPIBody(h, http.MethodPost, "/api/events/replay", "application/json", `{"dry_run":true}`, true)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("dry run during a run: %d %s", rr.Code, rr.Body.Bytes())
+	}
+	close(rec.block)
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("first run: %d", code)
+	}
+	rr = doAPIBody(h, http.MethodPost, "/api/events/replay", "application/json", "{}", true)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("run after the first finished: %d %s", rr.Code, rr.Body.Bytes())
+	}
 }
 
 func TestBulkReplayHandlerRequest(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -54,6 +55,16 @@ type bulkReplayResponseJSON struct {
 	Skipped   int   `json:"skipped"`
 }
 
+// bulkReplayFailureJSON is the 500 body when a run fails. It carries the
+// counts of what committed before the failure, so the caller knows a retry
+// could replay those events again.
+type bulkReplayFailureJSON struct {
+	Error    string `json:"error"`
+	Replayed int    `json:"replayed"`
+	Jobs     int    `json:"jobs"`
+	Skipped  int    `json:"skipped"`
+}
+
 type bulkReplayLimitJSON struct {
 	Error   string `json:"error"`
 	Matched int64  `json:"matched"`
@@ -70,6 +81,14 @@ type bulkReplayHandler struct {
 	replay bulkReplayer
 	max    int // <= 0 means postkeep.DefaultMaxReplayEvents
 	log    zerolog.Logger
+	// running is shared by every copy of the handler and admits one real
+	// run at a time; a second run gets 409.
+	running *atomic.Bool
+}
+
+// newBulkReplayHandler builds the handler with its own run guard.
+func newBulkReplayHandler(replay bulkReplayer, limit int, log zerolog.Logger) bulkReplayHandler {
+	return bulkReplayHandler{replay: replay, max: limit, log: log, running: &atomic.Bool{}}
 }
 
 func (h bulkReplayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +113,13 @@ func (h bulkReplayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if !req.DryRun && h.running != nil {
+		if !h.running.CompareAndSwap(false, true) {
+			writeJSONError(w, http.StatusConflict, "a bulk replay is already running")
+			return
+		}
+		defer h.running.Store(false)
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), bulkReplayTimeout)
 	defer cancel()
 	if !req.DryRun {
@@ -113,7 +139,13 @@ func (h bulkReplayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.log.Error().Err(err).Str("route", r.Method+" "+r.URL.Path).Int("status", http.StatusInternalServerError).
 			Int("replayed", res.Events).Int("jobs", res.Jobs).Msg(op)
-		writeJSONError(w, http.StatusInternalServerError, op)
+		msg := op
+		if res.Events > 0 {
+			msg = fmt.Sprintf("%s after replaying %d events", op, res.Events)
+		}
+		writeJSON(w, http.StatusInternalServerError, bulkReplayFailureJSON{
+			Error: msg, Replayed: res.Events, Jobs: res.Jobs, Skipped: res.Skipped,
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, bulkReplayResponseJSON{
