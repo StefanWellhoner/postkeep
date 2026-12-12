@@ -1,0 +1,112 @@
+# Postgres middle majors (PK-101 slice 6, ADR-0008 D8).
+#
+# The required "Go checks" job in ci.yml tests the oldest (15) and the newest
+# (19) supported Postgres on every PR. This workflow runs the same Postgres-backed
+# packages against the majors in between, one container at a time (max-parallel
+# 1), so the Pi runner never holds more than one extra database. It is not a
+# required check.
+#
+# Runs weekly, on demand, and on a PR that edits this file (so a change to it is
+# exercised before it merges). It is not a release gate yet; see PK-101.
+name: Postgres versions
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.gitea/workflows/postgres-versions.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgversions-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOFLAGS: -p=2
+  GOTOOLCHAIN: go1.27.5
+
+jobs:
+  postgres:
+    name: Postgres ${{ matrix.major }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          # Multi-arch index digests, 2026-12-11.
+          - major: '16'
+            image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+          - major: '17'
+            image: postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+          - major: '18'
+            image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    # Same throwaway server settings as ci.yml: CI-only credentials, tmpfs data,
+    # durability off. Steps reach the service as postgres:5432.
+    services:
+      postgres:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_USER: postkeep
+          POSTGRES_PASSWORD: postkeep-ci
+          POSTGRES_DB: postkeep_test
+        cmd:
+          - postgres
+          - -c
+          - fsync=off
+          - -c
+          - synchronous_commit=off
+          - -c
+          - full_page_writes=off
+          - -c
+          - shared_buffers=64MB
+          - -c
+          - max_connections=40
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -U postkeep -d postkeep_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Start step timing
+        run: bash scripts/ci-time.sh start
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: go test -tags postgres (Postgres ${{ matrix.major }})
+        env:
+          POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres:5432/postkeep_test?sslmode=disable
+          POSTKEEP_REQUIRE_POSTGRES: "1"
+        run: |
+          bash scripts/ci-time.sh run go-test-postgres bash -c "$(cat <<'SCRIPT'
+          set -euo pipefail
+          # Race (TSAN) needs 48-bit VMA; probe as ci.yml does.
+          race=""
+          if go test -race -c -o /tmp/postkeep-race-probe ./internal/migrate >/tmp/race-build.log 2>&1 \
+              && /tmp/postkeep-race-probe -test.run='^$' >/tmp/race-run.log 2>&1; then
+            race="-race"
+          else
+            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
+            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
+          fi
+          go test $race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
+          SCRIPT
+          )"
+
+      - name: Timing summary
+        if: always()
+        run: bash scripts/ci-time.sh summary
