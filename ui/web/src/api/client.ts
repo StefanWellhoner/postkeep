@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import {
+  bulkReplayResultSchema,
   countsSchema,
   deadLettersListSchema,
   eventTimelineSchema,
@@ -9,6 +10,7 @@ import {
   queueSchema,
   queuesListSchema,
   requeueResultSchema,
+  type BulkReplayResult,
   type Counts,
   type DeadLettersList,
   type DisplayState,
@@ -219,6 +221,35 @@ export async function requeueDeadLetters(
     body: JSON.stringify({ ids }),
   });
   return parse(requeueResultSchema, result, path);
+}
+
+/** Filters for a bulk replay, in GET /api/events terms. Times are ISO
+ * instants fixed when the dialog opens, so the dry run and the confirmed
+ * run cover the same window. */
+export type BulkReplayFilter = {
+  input?: string;
+  receivedAfter?: string;
+  receivedBefore?: string;
+  hasFailedJobs?: boolean;
+};
+
+export async function bulkReplay(
+  filter: BulkReplayFilter,
+  dryRun: boolean,
+): Promise<BulkReplayResult> {
+  const path = "/api/events/replay";
+  const result = await request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      input: filter.input || undefined,
+      received_after: filter.receivedAfter,
+      received_before: filter.receivedBefore,
+      has_failed_jobs: filter.hasFailedJobs || undefined,
+      dry_run: dryRun,
+    }),
+  });
+  return parse(bulkReplayResultSchema, result, path);
 }
 
 export async function fetchQueues(

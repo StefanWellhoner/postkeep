@@ -32,6 +32,7 @@ import { formatCount, formatRange, formatTimestamp } from "../../lib/format";
 import { PAGE_FETCH_LIMIT, PAGE_SIZE, paginate } from "../../lib/page";
 import { eventOutcomeColors, eventOutcomeLabels } from "../../lib/status";
 import { useCursorPages } from "../../lib/useCursorPages";
+import BulkReplayAction from "./BulkReplayAction";
 import "../listPage.css";
 
 const SAMPLE_BODY = '{"hello":"postkeep"}';
@@ -246,6 +247,11 @@ function EventsPage() {
               </span>
             ) : null}
           </button>
+          <BulkReplayAction
+            input={input}
+            received={received}
+            hasFailedJobs={hasFailedJobs}
+          />
           {metaReady ? (
             <p className="list-page__filters-count">
               {eventsMetaLine(metaCount ?? 0, hasFilters)}

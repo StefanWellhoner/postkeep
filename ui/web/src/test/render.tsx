@@ -57,6 +57,11 @@ export type ApiStub = {
   replayWait?: Promise<void>;
   replayNetworkError?: boolean;
   onReplay?: () => void;
+  /** POST /api/events/replay: gets the parsed body, returns the response. */
+  bulkReplay?: (body: Record<string, unknown>) => {
+    data: unknown;
+    status?: number;
+  };
 };
 
 export function defaultApiData() {
@@ -126,6 +131,15 @@ export function stubApi(data: ApiStub = {}): ReturnType<typeof vi.fn> {
         );
       };
       return data.replayWait ? data.replayWait.then(respond) : respond();
+    }
+    if (method === "POST" && /^\/api\/events\/replay(?:\?|$)/.test(url)) {
+      const body: unknown =
+        typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      const res = data.bulkReplay?.(body as Record<string, unknown>) ?? {
+        data: { error: "not stubbed" },
+        status: 500,
+      };
+      return jsonResponse(res.data, res.status ?? 200);
     }
     if (url.startsWith("/api/dead-letters/requeue")) {
       data.onRequeue?.(
