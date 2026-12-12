@@ -12,11 +12,12 @@ RETURNING *;
 SELECT * FROM events WHERE id = ?;
 
 -- name: ListEvents :many
--- Empty input / zero time bounds / empty has_failed_jobs match everything.
+-- Empty input / source / zero time bounds / empty has_failed_jobs match everything.
 SELECT events.id, events.created_at, events.source, events.endpoint,
        events.content_type, events.headers, events.dedupe_key, events.duplicate_count
 FROM events
 WHERE (CAST(sqlc.arg(input) AS TEXT) = '' OR events.endpoint = sqlc.arg(input))
+  AND (CAST(sqlc.arg(source) AS TEXT) = '' OR events.source = sqlc.arg(source))
   AND (sqlc.arg(received_after) = 0 OR events.created_at >= sqlc.arg(received_after))
   AND (sqlc.arg(received_before) = 0 OR events.created_at < sqlc.arg(received_before))
   AND (
@@ -34,6 +35,7 @@ SELECT events.id, events.created_at, events.source, events.endpoint,
        events.content_type, events.headers, events.dedupe_key, events.duplicate_count
 FROM events
 WHERE (CAST(sqlc.arg(input) AS TEXT) = '' OR events.endpoint = sqlc.arg(input))
+  AND (CAST(sqlc.arg(source) AS TEXT) = '' OR events.source = sqlc.arg(source))
   AND (sqlc.arg(received_after) = 0 OR events.created_at >= sqlc.arg(received_after))
   AND (sqlc.arg(received_before) = 0 OR events.created_at < sqlc.arg(received_before))
   AND (
@@ -75,6 +77,7 @@ SELECT COUNT(*) FROM events WHERE created_at >= sqlc.arg(since);
 -- name: CountEventsMatching :one
 SELECT COUNT(*) FROM events
 WHERE (CAST(sqlc.arg(input) AS TEXT) = '' OR events.endpoint = sqlc.arg(input))
+  AND (CAST(sqlc.arg(source) AS TEXT) = '' OR events.source = sqlc.arg(source))
   AND (sqlc.arg(received_after) = 0 OR events.created_at >= sqlc.arg(received_after))
   AND (sqlc.arg(received_before) = 0 OR events.created_at < sqlc.arg(received_before))
   AND (

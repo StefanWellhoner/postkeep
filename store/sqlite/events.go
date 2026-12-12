@@ -62,10 +62,11 @@ func (s *session) GetEvent(ctx context.Context, id int64) (store.Event, error) {
 // Listed rows omit Body; callers that need the payload should use GetEvent.
 func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]store.Event, error) {
 	limit := listLimit(opts.Limit)
-	input, after, before, hasFailed := eventListFilter(opts)
+	input, source, after, before, hasFailed := eventListFilter(opts)
 	if c := opts.Before; c != nil {
 		rs, err := s.read().ListEventsBefore(ctx, ListEventsBeforeParams{
 			Input:           input,
+			Source:          source,
 			ReceivedAfter:   after,
 			ReceivedBefore:  before,
 			HasFailedJobs:   hasFailed,
@@ -88,6 +89,7 @@ func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]
 	}
 	rs, err := s.read().ListEvents(ctx, ListEventsParams{
 		Input:          input,
+		Source:         source,
 		ReceivedAfter:  after,
 		ReceivedBefore: before,
 		HasFailedJobs:  hasFailed,
@@ -179,8 +181,9 @@ func (s *session) CountEvents(ctx context.Context, since time.Time) (int64, erro
 	return n, nil
 }
 
-func eventListFilter(opts store.ListEventsOpts) (input string, after, before int64, hasFailed string) {
+func eventListFilter(opts store.ListEventsOpts) (input, source string, after, before int64, hasFailed string) {
 	input = opts.Input
+	source = opts.Source
 	if !opts.ReceivedAfter.IsZero() {
 		after = toNanos(opts.ReceivedAfter)
 	}
@@ -195,9 +198,10 @@ func eventListFilter(opts store.ListEventsOpts) (input string, after, before int
 
 // CountEventsMatching implements store.EventStore. Limit and Before are ignored.
 func (s *session) CountEventsMatching(ctx context.Context, opts store.ListEventsOpts) (int64, error) {
-	input, after, before, hasFailed := eventListFilter(opts)
+	input, source, after, before, hasFailed := eventListFilter(opts)
 	n, err := s.read().CountEventsMatching(ctx, CountEventsMatchingParams{
 		Input:          input,
+		Source:         source,
 		ReceivedAfter:  after,
 		ReceivedBefore: before,
 		HasFailedJobs:  hasFailed,

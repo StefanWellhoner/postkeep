@@ -18,6 +18,7 @@ var eventCases = []testCase{
 	{"CountEvents", testEventCounts},
 	{"ListOmitsBody", testEventListOmitsBody},
 	{"ListAndCountFilters", testEventListFilters},
+	{"ListAndCountSourceFilter", testEventListSourceFilter},
 }
 
 func testEventsEmpty(t *testing.T, s store.Store) {
@@ -313,5 +314,47 @@ func testEventListFilters(t *testing.T, s store.Store) {
 	names := must(s.ListEventEndpoints(ctx(t))).get(t)
 	if want := []string{"github", "shop-orders", "stripe"}; !slices.Equal(names, want) {
 		t.Fatalf("ListEventEndpoints = %v, want %v", names, want)
+	}
+}
+
+// testEventListSourceFilter covers ListEventsOpts.Source (PK-52): an exact
+// match on Event.Source that combines with the other filters.
+func testEventListSourceFilter(t *testing.T, s store.Store) {
+	base := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	insert := func(source, endpoint string, at time.Time) store.Event {
+		t.Helper()
+		in := newEvent(endpoint)
+		in.Source = source
+		in.CreatedAt = at
+		return must(s.InsertEvent(ctx(t), in)).get(t)
+	}
+	hookGitHub := insert("webhook", "github", base)
+	cronGitHub := insert("cron", "github", base.Add(time.Minute))
+	cronNightly := insert("cron", "nightly", base.Add(2*time.Minute))
+
+	tests := []struct {
+		name string
+		opts store.ListEventsOpts
+		want []int64
+	}{
+		{"any source", store.ListEventsOpts{}, []int64{cronNightly.ID, cronGitHub.ID, hookGitHub.ID}},
+		{"source only", store.ListEventsOpts{Source: "cron"}, []int64{cronNightly.ID, cronGitHub.ID}},
+		{"source and input", store.ListEventsOpts{Source: "cron", Input: "github"}, []int64{cronGitHub.ID}},
+		{"source and time", store.ListEventsOpts{Source: "cron", ReceivedBefore: base.Add(90 * time.Second)}, []int64{cronGitHub.ID}},
+		{"unknown source", store.ListEventsOpts{Source: "nope"}, []int64{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := eventIDs(must(s.ListEvents(ctx(t), tt.opts)).get(t))
+			if got == nil {
+				got = []int64{}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("ListEvents = %v, want %v", got, tt.want)
+			}
+			if n := must(s.CountEventsMatching(ctx(t), tt.opts)).get(t); n != int64(len(tt.want)) {
+				t.Fatalf("CountEventsMatching = %d, want %d", n, len(tt.want))
+			}
+		})
 	}
 }
