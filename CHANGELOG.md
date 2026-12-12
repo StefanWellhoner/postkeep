@@ -50,6 +50,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Postgres `ClaimJobs` could return more jobs than its limit, so a job could run twice (PK-106). The claim was `UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)`; when the planner ran it as a nested-loop semi join it re-ran the subquery for every row of the outer scan, and each re-run picked the next pending job. The ids are now picked once in a `MATERIALIZED` CTE and the UPDATE joins to it, with the same ordering and result; the Postgres floor of 15 supports it. No schema change and nothing to do on upgrade. The SQLite claim is not affected: its subquery is evaluated once and writers are serialised. Regression tests cover both drivers.
 - `GET /api/jobs` and `GET /api/events` now reject text filters (`queue`, `kind`, and `input`) that contain a NUL byte or invalid UTF-8 with 400, instead of letting them reach the store where Postgres could return 500 (PK-50 follow-up).
 - Overview shows the same first-load error banner as the other pages when none of its queries have data, and the Live chip stays visible in its Offline state until a later poll succeeds (PK-99). If any query already has data, it uses the existing stale banner so the copy stays in sync with Stale · retrying. Widgets keep their current empty or placeholder look under the banner.
 - The timeline API no longer returns a routing rule's header match values in clear text in `matches` and in the match entries; secret header values in a rule are redacted like event headers (PK-74).
