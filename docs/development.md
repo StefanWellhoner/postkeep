@@ -20,6 +20,12 @@ make release-snapshot      # GoReleaser snapshot archives in dist/ (needs gorele
 
 [`.goreleaser.yml`](../.goreleaser.yml) produces the Linux and macOS (darwin) archives for amd64 and arm64, all with `-tags postgres`, plus checksums, and builds the [runtime image](container.md) with `skip_push: true`. Pushes to `main` publish the multi-arch image to the Gitea registry as `gitea.wellhoner.com/stefan.wellhoner/postkeep:<commit SHA>` (and `:main`), and `v*` tags run GoReleaser to publish a release and the versioned image ([`.gitea/workflows/publish.yml`](../.gitea/workflows/publish.yml), PK-46). The workflow needs the `REGISTRY_USERNAME` and `REGISTRY_TOKEN` Actions secrets.
 
+**macOS downloads.** The darwin binaries in the release archives are not signed or notarised, so macOS may quarantine a downloaded `postkeepd` and refuse to run it. Remove the quarantine attribute after unpacking the archive:
+
+```sh
+xattr -d com.apple.quarantine ./postkeepd
+```
+
 Module path: `gitea.wellhoner.com/stefan.wellhoner/postkeep` (Go 1.27+). Local builds can set `GOTOOLCHAIN=go1.27.5` or rely on the `toolchain go1.27.5` line in `go.mod`.
 
 `go get` / `go build ./...` need no Node — the built-in web UI is prebuilt and committed, then embedded in `postkeepd`.
