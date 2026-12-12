@@ -32,7 +32,7 @@ Workflows live in [`.gitea/workflows`](../.gitea/workflows): [`ci.yml`](../.gite
 
 ## Postgres driver tests
 
-`store/postgres` (PK-50, [ADR-0006](adr/0006-postgres-storage-driver.md)) is tested against a real Postgres 16 or newer. Point `POSTKEEP_TEST_POSTGRES_URL` at a `postgres://` URL for a role that can create and drop databases. The tests migrate one template database per run, give every test its own copy (`CREATE DATABASE … TEMPLATE`), and drop it afterwards, so a shared development server is left as it was:
+`store/postgres` (PK-50, [ADR-0006](adr/0006-postgres-storage-driver.md)) is tested against a real Postgres 15 or newer. Point `POSTKEEP_TEST_POSTGRES_URL` at a `postgres://` URL for a role that can create and drop databases. The tests migrate one template database per run, give every test its own copy (`CREATE DATABASE … TEMPLATE`), and drop it afterwards, so a shared development server is left as it was:
 
 ```sh
 POSTKEEP_TEST_POSTGRES_URL='postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable' \

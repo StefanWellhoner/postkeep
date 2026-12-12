@@ -1,6 +1,6 @@
 # Using Postgres from the library
 
-Postkeep's library can store events, jobs and queues in Postgres 16 or newer instead of SQLite ([ADR-0006](adr/0006-postgres-storage-driver.md), PK-50). Use it when several processes share one queue, or when you want to enqueue jobs inside your application's own transactions.
+Postkeep's library can store events, jobs and queues in Postgres 15 or newer instead of SQLite ([ADR-0006](adr/0006-postgres-storage-driver.md), PK-50). Use it when several processes share one queue, or when you want to enqueue jobs inside your application's own transactions.
 
 `postkeepd`, the standalone server, stays SQLite-only in v0.2. Running it on Postgres is tracked in PK-101.
 
