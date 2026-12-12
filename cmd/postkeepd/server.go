@@ -27,6 +27,8 @@ type httpSource struct {
 	errc    chan error // receives a non-shutdown Serve error
 	tl      timelineLoader
 	replay  eventReplayer
+	bulk    bulkReplayer
+	bulkMax int // bulk replay cap (replay.max_events)
 	store   apiStore
 	jobs    jobActions
 	log     zerolog.Logger
@@ -105,6 +107,7 @@ func (s *httpSource) mux(in source.Ingester) *http.ServeMux {
 	}
 	mux.Handle(timelinePattern, withETag(timelineHandler{load: s.tl, log: s.log, redact: s.redact}))
 	mux.Handle(replayPattern, replayHandler{replay: s.replay, log: s.log, now: s.now})
+	mux.Handle(bulkReplayPattern, bulkReplayHandler{replay: s.bulk, max: s.bulkMax, log: s.log})
 	apiHandler{store: s.store, jobs: s.jobs, log: s.log, now: s.now, extras: s.extras}.register(mux)
 	uih, err := ui.Handler()
 	if err != nil {

@@ -439,6 +439,10 @@ func parseEventListFilters(q url.Values, opts *store.ListEventsOpts) string {
 	if err := store.CheckText("input", opts.Input); err != nil {
 		return "invalid input"
 	}
+	opts.Source = q.Get("source")
+	if err := store.CheckText("source", opts.Source); err != nil {
+		return "invalid source"
+	}
 	if raw := q.Get("received_after"); raw != "" {
 		t, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
