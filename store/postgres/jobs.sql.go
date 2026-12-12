@@ -49,14 +49,7 @@ func (q *Queries) CancelJob(ctx context.Context, arg CancelJobParams) (PostkeepJ
 }
 
 const claimJobs = `-- name: ClaimJobs :many
-UPDATE postkeep.jobs AS j
-SET state            = 'running',
-    lease_owner      = $1,
-    lease_expires_at = $2::timestamptz,
-    attempt          = j.attempt + 1,
-    attempted_at     = $3::timestamptz,
-    updated_at       = $3::timestamptz
-WHERE j.id IN (
+WITH picked AS MATERIALIZED (
     SELECT c.id FROM postkeep.jobs AS c
     WHERE c.queue = $4
       AND c.state = 'pending'
@@ -66,6 +59,15 @@ WHERE j.id IN (
     LIMIT $5
     FOR UPDATE OF c SKIP LOCKED
 )
+UPDATE postkeep.jobs AS j
+SET state            = 'running',
+    lease_owner      = $1,
+    lease_expires_at = $2::timestamptz,
+    attempt          = j.attempt + 1,
+    attempted_at     = $3::timestamptz,
+    updated_at       = $3::timestamptz
+FROM picked
+WHERE j.id = picked.id
 RETURNING j.id, j.queue, j.kind, j.args, j.state, j.event_id, j.attempt, j.max_attempts, j.original_max_attempts, j.scheduled_at, j.lease_owner, j.lease_expires_at, j.attempted_at, j.last_error, j.created_at, j.updated_at
 `
 
@@ -81,6 +83,13 @@ type ClaimJobsParams struct {
 // skipping rows another claimer holds, and move them to running under a new
 // lease with the attempt counter bumped. Concurrent claimers never block
 // each other or take the same job.
+//
+// The ids are picked in a MATERIALIZED CTE so the LIMIT ... FOR UPDATE SKIP
+// LOCKED runs exactly once. Written as WHERE id IN (SELECT ... LIMIT n ...),
+// the planner may run that subquery again for each row of the outer scan,
+// and because the rows the UPDATE already changed are no longer pending, each
+// run picks the next job: the statement then claims more than row_limit
+// (PK-106). Keep the pick in a materialized CTE.
 func (q *Queries) ClaimJobs(ctx context.Context, arg ClaimJobsParams) ([]PostkeepJob, error) {
 	rows, err := q.db.Query(ctx, claimJobs,
 		arg.WorkerID,
