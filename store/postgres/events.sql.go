@@ -26,15 +26,17 @@ func (q *Queries) CountEvents(ctx context.Context, since *time.Time) (int64, err
 const countEventsMatching = `-- name: CountEventsMatching :one
 SELECT count(*) FROM postkeep.events AS e
 WHERE ($1::text = '' OR e.endpoint = $1::text)
-  AND ($2::timestamptz IS NULL OR e.created_at >= $2::timestamptz)
-  AND ($3::timestamptz IS NULL OR e.created_at < $3::timestamptz)
-  AND (NOT $4::boolean OR EXISTS (
+  AND ($2::text = '' OR e.source = $2::text)
+  AND ($3::timestamptz IS NULL OR e.created_at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR e.created_at < $4::timestamptz)
+  AND (NOT $5::boolean OR EXISTS (
         SELECT 1 FROM postkeep.jobs AS j
         WHERE j.event_id = e.id AND j.state = 'failed'))
 `
 
 type CountEventsMatchingParams struct {
 	Input          string
+	Source         string
 	ReceivedAfter  *time.Time
 	ReceivedBefore *time.Time
 	HasFailedJobs  bool
@@ -43,6 +45,7 @@ type CountEventsMatchingParams struct {
 func (q *Queries) CountEventsMatching(ctx context.Context, arg CountEventsMatchingParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countEventsMatching,
 		arg.Input,
+		arg.Source,
 		arg.ReceivedAfter,
 		arg.ReceivedBefore,
 		arg.HasFailedJobs,
@@ -173,19 +176,21 @@ const listEvents = `-- name: ListEvents :many
 SELECT e.id, e.created_at, e.source, e.endpoint, e.content_type, e.headers, e.dedupe_key, e.duplicate_count
 FROM postkeep.events AS e
 WHERE ($1::text = '' OR e.endpoint = $1::text)
-  AND ($2::timestamptz IS NULL OR e.created_at >= $2::timestamptz)
-  AND ($3::timestamptz IS NULL OR e.created_at < $3::timestamptz)
-  AND (NOT $4::boolean OR EXISTS (
+  AND ($2::text = '' OR e.source = $2::text)
+  AND ($3::timestamptz IS NULL OR e.created_at >= $3::timestamptz)
+  AND ($4::timestamptz IS NULL OR e.created_at < $4::timestamptz)
+  AND (NOT $5::boolean OR EXISTS (
         SELECT 1 FROM postkeep.jobs AS j
         WHERE j.event_id = e.id AND j.state = 'failed'))
-  AND ($5::timestamptz IS NULL
-       OR (e.created_at, e.id) < ($5::timestamptz, $6::bigint))
+  AND ($6::timestamptz IS NULL
+       OR (e.created_at, e.id) < ($6::timestamptz, $7::bigint))
 ORDER BY e.created_at DESC, e.id DESC
-LIMIT $7
+LIMIT $8
 `
 
 type ListEventsParams struct {
 	Input           string
+	Source          string
 	ReceivedAfter   *time.Time
 	ReceivedBefore  *time.Time
 	HasFailedJobs   bool
@@ -205,13 +210,14 @@ type ListEventsRow struct {
 	DuplicateCount int32
 }
 
-// Filters are optional: an empty input, a NULL time bound, or a false
+// Filters are optional: an empty input or source, a NULL time bound, or a false
 // has_failed_jobs matches every row. The optional cursor continues strictly
 // after (cursor_created_at, cursor_id) in newest-first order. Body is not
 // selected so listings never read TOASTed payloads.
 func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ListEventsRow, error) {
 	rows, err := q.db.Query(ctx, listEvents,
 		arg.Input,
+		arg.Source,
 		arg.ReceivedAfter,
 		arg.ReceivedBefore,
 		arg.HasFailedJobs,

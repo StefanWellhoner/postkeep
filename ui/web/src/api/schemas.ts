@@ -92,6 +92,17 @@ export const deadLettersListSchema = z.object({
 
 // The skip reason stays a plain string so a reason added by a newer server
 // cannot turn a successful re-queue into a validation error.
+/** POST /api/events/replay (PK-52): a dry run or a finished bulk replay. */
+export const bulkReplayResultSchema = z.object({
+  dry_run: z.boolean(),
+  matched: z.number().int().nonnegative(),
+  max: z.number().int().positive(),
+  over_limit: z.boolean(),
+  replayed: z.number().int().nonnegative(),
+  jobs: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+});
+
 export const requeueSkipSchema = z.object({
   id: z.number().int().positive(),
   reason: z.string(),
@@ -252,6 +263,7 @@ export type JobsList = z.infer<typeof jobsListSchema>;
 export type FailureReason = z.infer<typeof failureReasonSchema>;
 export type DeadLetterItem = z.infer<typeof deadLetterItemSchema>;
 export type DeadLettersList = z.infer<typeof deadLettersListSchema>;
+export type BulkReplayResult = z.infer<typeof bulkReplayResultSchema>;
 export type RequeueSkip = z.infer<typeof requeueSkipSchema>;
 export type RequeueResult = z.infer<typeof requeueResultSchema>;
 export type QueueListItem = z.infer<typeof queueListItemSchema>;

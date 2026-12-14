@@ -55,6 +55,7 @@ type ListEventsOpts struct {
 	Before         *EventCursor // nil = start from newest
 	Limit          int
 	Input          string    // exact event Endpoint match; empty = any
+	Source         string    // exact event Source match (e.g. "webhook"); empty = any
 	ReceivedAfter  time.Time // inclusive lower bound on CreatedAt; zero = none
 	ReceivedBefore time.Time // exclusive upper bound on CreatedAt; zero = none
 	HasFailedJobs  bool      // when true, only events with at least one failed job

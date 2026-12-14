@@ -40,6 +40,15 @@ type Config struct {
 	Routing       RoutingConfig  `mapstructure:"routing"`
 	Targets       []TargetConfig `mapstructure:"targets"`
 	Auth          AuthConfig     `mapstructure:"auth"`
+	Replay        ReplayConfig   `mapstructure:"replay"`
+}
+
+// ReplayConfig controls bulk replay (PK-52).
+type ReplayConfig struct {
+	// MaxEvents caps how many events one bulk replay may replay; a request
+	// that matches more is rejected. Default postkeep.DefaultMaxReplayEvents
+	// (10,000). POSTKEEP_REPLAY_MAX_EVENTS overrides it.
+	MaxEvents int `mapstructure:"max_events"`
 }
 
 // TargetConfig is one HTTP forwarding target (PK-34). postkeepd registers a
@@ -273,6 +282,7 @@ func newConfigViper() *viper.Viper {
 	v.SetDefault("database.max_conns", 0)
 	v.SetDefault("database.listen", true)
 	v.SetDefault("database.migrate", true)
+	v.SetDefault("replay.max_events", postkeep.DefaultMaxReplayEvents)
 	v.SetEnvPrefix(envPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
@@ -319,6 +329,9 @@ func (c Config) validate() error {
 	}
 	if len(c.Webhook.Endpoints) == 0 {
 		return errNoEndpoints
+	}
+	if c.Replay.MaxEvents < 1 {
+		return errors.New("postkeepd: replay.max_events must be >= 1")
 	}
 	if c.Webhook.MaxBodyBytes < 0 {
 		return errors.New("postkeepd: webhook.max_body_bytes must be >= 0")

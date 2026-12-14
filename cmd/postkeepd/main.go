@@ -7,7 +7,8 @@
 // added with AddRule before Start, and every configured HTTP target (targets)
 // gets a built-in forwarding worker under kind "forward.<name>" (PK-34).
 // The same listener also serves GET /api/events/{id}/timeline (PK-39),
-// POST /api/events/{id}/replay (PK-38),
+// POST /api/events/{id}/replay (PK-38), POST /api/events/replay (bulk
+// replay with a dry run and a cap, PK-52),
 // the list, counts and queue pause/resume APIs (PK-73), and the embedded
 // web UI (PK-43). Configuration comes from a file
 // read with Viper (see postkeepd.example.yaml).
@@ -149,6 +150,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, ready func(addr s
 	srv.store = client.Store()
 	srv.jobs = client
 	srv.replay = client
+	srv.bulk = client
+	srv.bulkMax = cfg.Replay.MaxEvents
 	srv.log = log
 	srv.ready = db.ready
 	srv.metrics = metrics.handler

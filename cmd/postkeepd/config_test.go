@@ -160,6 +160,22 @@ func TestLoadConfig(t *testing.T) {
 		{name: "target duplicate name", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: https://h.example/x\n  - name: x\n    url: https://h.example/y\n", wantErr: "duplicate target"},
 		{name: "target timeout above lease", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\ntargets:\n  - name: x\n    url: https://h.example/x\n    timeout: 10m\n", wantErr: "below the job lease"},
 		{name: "rule forwards to unknown target", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\nrouting:\n  rules:\n    - source: webhook\n      kind: forward.nope\n", wantErr: "no configured target"},
+		{name: "replay max_events default", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\n", check: func(t *testing.T, c Config) {
+			if c.Replay.MaxEvents != 10000 {
+				t.Fatalf("replay.max_events = %d, want 10000", c.Replay.MaxEvents)
+			}
+		}},
+		{name: "replay max_events from file", file: "c.yaml", body: "replay:\n  max_events: 500\nwebhook:\n  endpoints:\n    - name: a\n", check: func(t *testing.T, c Config) {
+			if c.Replay.MaxEvents != 500 {
+				t.Fatalf("replay.max_events = %d, want 500", c.Replay.MaxEvents)
+			}
+		}},
+		{name: "replay max_events from env", file: "c.yaml", body: "webhook:\n  endpoints:\n    - name: a\n", env: map[string]string{"POSTKEEP_REPLAY_MAX_EVENTS": "25"}, check: func(t *testing.T, c Config) {
+			if c.Replay.MaxEvents != 25 {
+				t.Fatalf("replay.max_events = %d, want 25", c.Replay.MaxEvents)
+			}
+		}},
+		{name: "replay max_events zero", file: "c.yaml", body: "replay:\n  max_events: 0\nwebhook:\n  endpoints:\n    - name: a\n", wantErr: "replay.max_events"},
 		{name: "negative max_body_bytes", file: "c.yaml", body: "webhook:\n  max_body_bytes: -1\n  endpoints:\n    - name: a\n", wantErr: "max_body_bytes"},
 		{name: "negative signature_tolerance", file: "c.yaml", body: "webhook:\n  signature_tolerance: -1s\n  endpoints:\n    - name: a\n", wantErr: "signature_tolerance"},
 		{name: "zero endpoints refused", file: "c.yaml", body: "listen: :1\n", wantErr: "no webhook endpoints"},

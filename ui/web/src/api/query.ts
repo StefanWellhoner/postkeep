@@ -14,6 +14,8 @@ import {
   fetchQueues,
   pauseQueue,
   replayEvent,
+  bulkReplay,
+  type BulkReplayFilter,
   requeueDeadLetters,
   resumeQueue,
   retryJob,
@@ -187,6 +189,23 @@ export function useRequeueDeadLettersMutation() {
           queryClient.invalidateQueries({ queryKey }),
         ),
       );
+    },
+  });
+}
+
+/** Counts what a bulk replay would do; changes nothing, so no invalidation. */
+export function useBulkReplayDryRunMutation() {
+  return useMutation({
+    mutationFn: (filter: BulkReplayFilter) => bulkReplay(filter, true),
+  });
+}
+
+export function useBulkReplayMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (filter: BulkReplayFilter) => bulkReplay(filter, false),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
     },
   });
 }

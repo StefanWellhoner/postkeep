@@ -23,10 +23,11 @@ func (q *Queries) CountEvents(ctx context.Context) (int64, error) {
 const countEventsMatching = `-- name: CountEventsMatching :one
 SELECT COUNT(*) FROM events
 WHERE (CAST(?1 AS TEXT) = '' OR events.endpoint = ?1)
-  AND (?2 = 0 OR events.created_at >= ?2)
-  AND (?3 = 0 OR events.created_at < ?3)
+  AND (CAST(?2 AS TEXT) = '' OR events.source = ?2)
+  AND (?3 = 0 OR events.created_at >= ?3)
+  AND (?4 = 0 OR events.created_at < ?4)
   AND (
-        CAST(?4 AS TEXT) = ''
+        CAST(?5 AS TEXT) = ''
         OR EXISTS (
             SELECT 1 FROM jobs
             WHERE jobs.event_id = events.id AND jobs.state = 'failed'
@@ -36,6 +37,7 @@ WHERE (CAST(?1 AS TEXT) = '' OR events.endpoint = ?1)
 
 type CountEventsMatchingParams struct {
 	Input          string
+	Source         string
 	ReceivedAfter  interface{}
 	ReceivedBefore interface{}
 	HasFailedJobs  string
@@ -44,6 +46,7 @@ type CountEventsMatchingParams struct {
 func (q *Queries) CountEventsMatching(ctx context.Context, arg CountEventsMatchingParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countEventsMatching,
 		arg.Input,
+		arg.Source,
 		arg.ReceivedAfter,
 		arg.ReceivedBefore,
 		arg.HasFailedJobs,
@@ -167,21 +170,23 @@ SELECT events.id, events.created_at, events.source, events.endpoint,
        events.content_type, events.headers, events.dedupe_key, events.duplicate_count
 FROM events
 WHERE (CAST(?1 AS TEXT) = '' OR events.endpoint = ?1)
-  AND (?2 = 0 OR events.created_at >= ?2)
-  AND (?3 = 0 OR events.created_at < ?3)
+  AND (CAST(?2 AS TEXT) = '' OR events.source = ?2)
+  AND (?3 = 0 OR events.created_at >= ?3)
+  AND (?4 = 0 OR events.created_at < ?4)
   AND (
-        CAST(?4 AS TEXT) = ''
+        CAST(?5 AS TEXT) = ''
         OR EXISTS (
             SELECT 1 FROM jobs
             WHERE jobs.event_id = events.id AND jobs.state = 'failed'
         )
       )
 ORDER BY events.created_at DESC, events.id DESC
-LIMIT ?5
+LIMIT ?6
 `
 
 type ListEventsParams struct {
 	Input          string
+	Source         string
 	ReceivedAfter  interface{}
 	ReceivedBefore interface{}
 	HasFailedJobs  string
@@ -199,10 +204,11 @@ type ListEventsRow struct {
 	DuplicateCount int64
 }
 
-// Empty input / zero time bounds / empty has_failed_jobs match everything.
+// Empty input / source / zero time bounds / empty has_failed_jobs match everything.
 func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ListEventsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEvents,
 		arg.Input,
+		arg.Source,
 		arg.ReceivedAfter,
 		arg.ReceivedBefore,
 		arg.HasFailedJobs,
@@ -243,23 +249,25 @@ SELECT events.id, events.created_at, events.source, events.endpoint,
        events.content_type, events.headers, events.dedupe_key, events.duplicate_count
 FROM events
 WHERE (CAST(?1 AS TEXT) = '' OR events.endpoint = ?1)
-  AND (?2 = 0 OR events.created_at >= ?2)
-  AND (?3 = 0 OR events.created_at < ?3)
+  AND (CAST(?2 AS TEXT) = '' OR events.source = ?2)
+  AND (?3 = 0 OR events.created_at >= ?3)
+  AND (?4 = 0 OR events.created_at < ?4)
   AND (
-        CAST(?4 AS TEXT) = ''
+        CAST(?5 AS TEXT) = ''
         OR EXISTS (
             SELECT 1 FROM jobs
             WHERE jobs.event_id = events.id AND jobs.state = 'failed'
         )
       )
-  AND (events.created_at < ?5
-       OR (events.created_at = ?5 AND events.id < ?6))
+  AND (events.created_at < ?6
+       OR (events.created_at = ?6 AND events.id < ?7))
 ORDER BY events.created_at DESC, events.id DESC
-LIMIT ?7
+LIMIT ?8
 `
 
 type ListEventsBeforeParams struct {
 	Input           string
+	Source          string
 	ReceivedAfter   interface{}
 	ReceivedBefore  interface{}
 	HasFailedJobs   string
@@ -282,6 +290,7 @@ type ListEventsBeforeRow struct {
 func (q *Queries) ListEventsBefore(ctx context.Context, arg ListEventsBeforeParams) ([]ListEventsBeforeRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEventsBefore,
 		arg.Input,
+		arg.Source,
 		arg.ReceivedAfter,
 		arg.ReceivedBefore,
 		arg.HasFailedJobs,

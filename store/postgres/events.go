@@ -74,6 +74,7 @@ func (s *session) GetEvent(ctx context.Context, id int64) (store.Event, error) {
 func (s *session) ListEvents(ctx context.Context, opts store.ListEventsOpts) ([]store.Event, error) {
 	p := ListEventsParams{
 		Input:          opts.Input,
+		Source:         opts.Source,
 		ReceivedAfter:  optBound(opts.ReceivedAfter),
 		ReceivedBefore: optBound(opts.ReceivedBefore),
 		HasFailedJobs:  opts.HasFailedJobs,
@@ -113,6 +114,7 @@ func (s *session) CountEvents(ctx context.Context, since time.Time) (int64, erro
 func (s *session) CountEventsMatching(ctx context.Context, opts store.ListEventsOpts) (int64, error) {
 	n, err := s.q.CountEventsMatching(ctx, CountEventsMatchingParams{
 		Input:          opts.Input,
+		Source:         opts.Source,
 		ReceivedAfter:  optBound(opts.ReceivedAfter),
 		ReceivedBefore: optBound(opts.ReceivedBefore),
 		HasFailedJobs:  opts.HasFailedJobs,

@@ -15,13 +15,14 @@ RETURNING *;
 SELECT * FROM postkeep.events WHERE id = $1;
 
 -- name: ListEvents :many
--- Filters are optional: an empty input, a NULL time bound, or a false
+-- Filters are optional: an empty input or source, a NULL time bound, or a false
 -- has_failed_jobs matches every row. The optional cursor continues strictly
 -- after (cursor_created_at, cursor_id) in newest-first order. Body is not
 -- selected so listings never read TOASTed payloads.
 SELECT e.id, e.created_at, e.source, e.endpoint, e.content_type, e.headers, e.dedupe_key, e.duplicate_count
 FROM postkeep.events AS e
 WHERE (sqlc.arg(input)::text = '' OR e.endpoint = sqlc.arg(input)::text)
+  AND (sqlc.arg(source)::text = '' OR e.source = sqlc.arg(source)::text)
   AND (sqlc.narg(received_after)::timestamptz IS NULL OR e.created_at >= sqlc.narg(received_after)::timestamptz)
   AND (sqlc.narg(received_before)::timestamptz IS NULL OR e.created_at < sqlc.narg(received_before)::timestamptz)
   AND (NOT sqlc.arg(has_failed_jobs)::boolean OR EXISTS (
@@ -35,6 +36,7 @@ LIMIT sqlc.arg(row_limit);
 -- name: CountEventsMatching :one
 SELECT count(*) FROM postkeep.events AS e
 WHERE (sqlc.arg(input)::text = '' OR e.endpoint = sqlc.arg(input)::text)
+  AND (sqlc.arg(source)::text = '' OR e.source = sqlc.arg(source)::text)
   AND (sqlc.narg(received_after)::timestamptz IS NULL OR e.created_at >= sqlc.narg(received_after)::timestamptz)
   AND (sqlc.narg(received_before)::timestamptz IS NULL OR e.created_at < sqlc.narg(received_before)::timestamptz)
   AND (NOT sqlc.arg(has_failed_jobs)::boolean OR EXISTS (

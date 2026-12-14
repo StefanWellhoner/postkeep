@@ -1,0 +1,20 @@
+.bulk-replay__copy {
+  margin: 0;
+}
+
+.bulk-replay__hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.bulk-replay__progress {
+  width: 100%;
+  accent-color: var(--color-primary);
+}
+
+.bulk-replay__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
