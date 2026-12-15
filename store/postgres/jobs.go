@@ -74,8 +74,10 @@ const maxInt32 = 1<<31 - 1
 // ClaimJobs implements store.JobStore. One short transaction reads the
 // queue (unknown: empty result; paused: ErrQueuePaused) and claims up to
 // Limit due pending jobs, oldest scheduled first, with one
-// UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED). Concurrent
-// claimers skip each other's rows instead of waiting, and never share a job.
+// UPDATE ... FROM a MATERIALIZED CTE that picks the ids with LIMIT ... FOR
+// UPDATE SKIP LOCKED (an IN subquery can be re-run and over-claim, PK-106).
+// Concurrent claimers skip each other's rows instead of waiting, and never
+// share a job.
 func (s *session) ClaimJobs(ctx context.Context, opts store.ClaimOpts) ([]store.Job, error) {
 	if opts.WorkerID == "" {
 		return nil, errors.New("postgres: claim jobs: worker id is required")

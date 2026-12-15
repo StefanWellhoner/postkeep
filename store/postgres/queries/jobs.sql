@@ -30,14 +30,14 @@ SELECT id FROM postkeep.events WHERE id = $1 FOR KEY SHARE;
 -- skipping rows another claimer holds, and move them to running under a new
 -- lease with the attempt counter bumped. Concurrent claimers never block
 -- each other or take the same job.
-UPDATE postkeep.jobs AS j
-SET state            = 'running',
-    lease_owner      = sqlc.arg(worker_id),
-    lease_expires_at = sqlc.arg(lease_expires_at)::timestamptz,
-    attempt          = j.attempt + 1,
-    attempted_at     = sqlc.arg(now)::timestamptz,
-    updated_at       = sqlc.arg(now)::timestamptz
-WHERE j.id IN (
+--
+-- The ids are picked in a MATERIALIZED CTE so the LIMIT ... FOR UPDATE SKIP
+-- LOCKED runs exactly once. Written as WHERE id IN (SELECT ... LIMIT n ...),
+-- the planner may run that subquery again for each row of the outer scan,
+-- and because the rows the UPDATE already changed are no longer pending, each
+-- run picks the next job: the statement then claims more than row_limit
+-- (PK-106). Keep the pick in a materialized CTE.
+WITH picked AS MATERIALIZED (
     SELECT c.id FROM postkeep.jobs AS c
     WHERE c.queue = sqlc.arg(queue)
       AND c.state = 'pending'
@@ -47,6 +47,15 @@ WHERE j.id IN (
     LIMIT sqlc.arg(row_limit)
     FOR UPDATE OF c SKIP LOCKED
 )
+UPDATE postkeep.jobs AS j
+SET state            = 'running',
+    lease_owner      = sqlc.arg(worker_id),
+    lease_expires_at = sqlc.arg(lease_expires_at)::timestamptz,
+    attempt          = j.attempt + 1,
+    attempted_at     = sqlc.arg(now)::timestamptz,
+    updated_at       = sqlc.arg(now)::timestamptz
+FROM picked
+WHERE j.id = picked.id
 RETURNING j.*;
 
 -- name: ExtendLease :one

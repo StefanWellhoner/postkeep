@@ -11,6 +11,11 @@ SELECT * FROM jobs WHERE id = ?;
 -- name: ClaimJobs :many
 -- Atomic claim: one UPDATE...RETURNING flips due pending jobs on an unpaused
 -- queue to running under a fresh lease and bumps the attempt counter.
+--
+-- Unlike the Postgres claim, the IN subquery with LIMIT is safe here: it is
+-- uncorrelated, so SQLite evaluates it once into a temporary list before the
+-- UPDATE changes any row (EXPLAIN QUERY PLAN shows "LIST SUBQUERY"), and the
+-- single BEGIN IMMEDIATE writer means no other claim runs meanwhile (PK-106).
 UPDATE jobs
 SET state            = 'running',
     lease_owner      = sqlc.arg(worker_id),
