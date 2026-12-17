@@ -118,6 +118,7 @@ It never falls back to SQLite, because that would silently start an empty second
 * **Not auto-detected.** Detecting a pooler from the server is unreliable, and a wrong guess is worse than a documented switch.
 * **Migrations and the migrate command** should use a direct connection (D6), even though the lock is transaction-scoped and works through a pooler.
 * **Claim made only when tested.** The docs say "works with PgBouncer in transaction mode" only after the scheduled pooler test (PgBouncer in front of the newest Postgres, `drivertest` with `database.listen=false` and `default_query_exec_mode=exec`) is green. Until then they say "should work, not yet verified".
+* **Note, 2026-12-17 (PK-105).** The documented pooled recipe is now `default_query_exec_mode=cache_describe`, not `exec`. When the pooler test was written it showed that `exec`, like `simple_protocol`, fails: pgx sends `[]byte` parameters as bytea text, which the `jsonb` headers column rejects, and this happens on a direct connection too. `cache_describe` uses unnamed statements and passes the conformance suite through PgBouncer in transaction mode with `max_prepared_statements=0`, including with `-race`; `describe_exec` passes too. The docs and the pooler test use `cache_describe`. This note is pending Parker's sign-off on the PR.
 
 ### D6: Migrations: on by default, switchable, a separate command, one lock
 

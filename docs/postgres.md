@@ -1,6 +1,6 @@
 # Using Postgres from the library
 
-Postkeep's library can store events, jobs and queues in Postgres 15 or newer instead of SQLite ([ADR-0006](adr/0006-postgres-storage-driver.md), PK-50). Use it when several processes share one queue, or when you want to enqueue jobs inside your application's own transactions.
+Postkeep's library can store events, jobs and queues in Postgres 15 or newer instead of SQLite ([ADR-0006](adr/0006-postgres-storage-driver.md), PK-50). [What Postkeep supports](support.md) lists the supported Postgres majors (every major upstream supports), poolers and platforms, and how CI tests each. Use it when several processes share one queue, or when you want to enqueue jobs inside your application's own transactions.
 
 `postkeepd`, the standalone server, also runs on Postgres ([ADR-0008](adr/0008-postgres-packaging-and-operations.md)): set `database.url` (or `POSTKEEP_DATABASE_URL`) to a `postgres://` URL. This needs a binary built with `-tags postgres`, as the official image and release binaries are; `postkeepd -version` lists the compiled-in drivers.
 
@@ -70,7 +70,16 @@ return tx.Commit(ctx)
 
 ## Poolers and LISTEN
 
-Wake-ups use `pg_notify` inside the transaction, received on one LISTEN connection per process. PgBouncer and other poolers in **transaction mode** can't hold LISTEN. Behind one, use `WithPostgresListen(false)`. Wake-ups then stay within the process, and the Client's `PollInterval` (1 s by default) finds work from other processes. Session-mode pooling and direct connections support LISTEN.
+Wake-ups use `pg_notify` inside the transaction, received on one LISTEN connection per process. Session-mode pooling and direct connections support LISTEN and need no changes.
+
+PgBouncer in **transaction mode** works with two settings ([ADR-0008](adr/0008-postgres-packaging-and-operations.md) D5):
+
+1. **LISTEN off.** A transaction pooler can't hold LISTEN. Use `WithPostgresListen(false)` in the library, or `database.listen: false` (`POSTKEEP_DATABASE_LISTEN=false`) in `postkeepd`. Wake-ups then stay within the process, and the Client's `PollInterval` (1 s by default) finds work from other processes. An app calling `EnqueueTx` and `postkeepd` are separate processes, so this costs up to one poll interval of latency, not correctness.
+2. **`default_query_exec_mode=cache_describe` in the URL**, for example `postgres://postkeep@pgbouncer:6432/app?sslmode=verify-full&default_query_exec_mode=cache_describe`. pgx's default mode keeps named prepared statements on the server connection, which a transaction pooler may hand to another client. `cache_describe` uses unnamed statements and caches only their parameter types on the client. Postkeep passes the parameter through to pgx and adds no setting of its own. Don't use `exec` or `simple_protocol`: in those modes pgx sends byte-slice parameters as `bytea` text, which Postkeep's `jsonb` headers column rejects. If you share your own `*pgxpool.Pool` with `Options.Pool`, set the mode on that pool's config.
+
+This recipe is tested: CI runs the shared store conformance suite through PgBouncer 1.26 in transaction mode, with `max_prepared_statements = 0`, in front of the newest supported Postgres, weekly and as part of the release gate, and the release gate also runs the release `postkeepd` binary through it. Other transaction-mode poolers, such as the pooled endpoints of Neon or Supabase, should work with the same recipe but are not yet verified.
+
+Run migrations on a direct connection, not through the pooler: point `database.migrate_url` (or `postkeepd migrate`) at the server itself, and run the daemon with `database.migrate: false` when only the pooled URL is in `database.url`.
 
 The Client always bounds its waits with `PollInterval`. If you call `Store.Wait` yourself, always give it a deadline: notifications can be missed while the LISTEN connection is reconnecting, and jobs scheduled for later send none.
 
