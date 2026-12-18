@@ -3,7 +3,11 @@
 # - push to main: build linux/amd64 + linux/arm64 and push
 #   <registry>/<repo>:<full commit SHA> and :main.
 # - push of a v* tag: GoReleaser release (archives, checksums, Gitea release,
-#   and the multi-arch image tagged with the version).
+#   and the multi-arch image tagged with the version), behind a release gate
+#   (PK-105, ADR-0008 D8): the postgres-gate job runs the Postgres versions
+#   matrix (16 to 18, and PgBouncer in front of 19), and the release job builds
+#   everything with --skip=publish and runs scripts/release-smoke.sh on the
+#   Postgres-tagged binaries and images before it publishes anything.
 #
 # Secrets (set by the repo owner in Gitea; this file only references names):
 #   REGISTRY_USERNAME  Gitea user that owns the token below
@@ -78,10 +82,185 @@ jobs:
           image="${host}/${GITHUB_REPOSITORY}"
           PUSH=1 bash scripts/build-image.sh "${image}:${GITHUB_SHA}" "${image}:main"
 
+  # Release gate, part 1 (PK-105, ADR-0008 D8): the same matrix as
+  # postgres-versions.yml. Postgres 15 and 19 already passed the required
+  # Go checks job on main.
+  postgres-gate:
+    name: Release gate (Postgres ${{ matrix.major }}${{ matrix.pooler && ' + PgBouncer' || '' }})
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          # Multi-arch index digests, 2026-12-11. The middle majors run the
+          # Postgres-backed packages; the newest (19, already tested on every
+          # PR) runs the PgBouncer test instead. scripts/check-postgres-support.sh
+          # checks these majors against docs/support.md. Keep this matrix in
+          # sync with postgres-versions.yml.
+          - major: '16'
+            image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+            pooler: ''
+          - major: '17'
+            image: postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+            pooler: ''
+          - major: '18'
+            image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+            pooler: ''
+          # postgres:19.0-alpine, the same digest as ci.yml.
+          - major: '19'
+            image: postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+            pooler: pgbouncer
+    # Same throwaway server settings as ci.yml: CI-only credentials, tmpfs data,
+    # durability off. Steps reach the service as postgres:5432.
+    services:
+      postgres:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_USER: postkeep
+          POSTGRES_PASSWORD: postkeep-ci
+          POSTGRES_DB: postkeep_test
+        cmd:
+          - postgres
+          - -c
+          - fsync=off
+          - -c
+          - synchronous_commit=off
+          - -c
+          - full_page_writes=off
+          - -c
+          - shared_buffers=64MB
+          - -c
+          - max_connections=40
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -U postkeep -d postkeep_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      # PgBouncer in transaction mode in front of the service above (ADR-0008
+      # D5), reached as pgbouncer:5432. It routes every database name to
+      # postgres:5432, so each test's fresh database is reachable through it.
+      # max_prepared_statements=0 turns off PgBouncer's prepared-statement
+      # support, so the test proves the documented recipe does not need it.
+      # It is a few MB of RAM, so every matrix entry gets it; only the
+      # pooler entry uses it.
+      pgbouncer:
+        # edoburu/pgbouncer:v1.26.1-p1 (PgBouncer 1.26.1, multi-arch index digest, 2026-12-17).
+        image: edoburu/pgbouncer:v1.26.1-p1@sha256:9a5a4be613e56b8f6aebe3af91bab83b730108832fa902b82e4c3ff534842680
+        env:
+          DB_HOST: postgres
+          DB_USER: postkeep
+          DB_PASSWORD: postkeep-ci
+          AUTH_TYPE: scram-sha-256
+          POOL_MODE: transaction
+          MAX_PREPARED_STATEMENTS: '0'
+          ADMIN_USERS: postkeep
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Start step timing
+        run: bash scripts/ci-time.sh start
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: go test -tags postgres (Postgres ${{ matrix.major }})
+        if: matrix.pooler == ''
+        env:
+          POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres:5432/postkeep_test?sslmode=disable
+          POSTKEEP_REQUIRE_POSTGRES: "1"
+        run: |
+          bash scripts/ci-time.sh run go-test-postgres bash -c "$(cat <<'SCRIPT'
+          set -euo pipefail
+          # Race (TSAN) needs 48-bit VMA; probe as ci.yml does.
+          race=""
+          if go test -race -c -o /tmp/postkeep-race-probe ./internal/migrate >/tmp/race-build.log 2>&1 \
+              && /tmp/postkeep-race-probe -test.run='^$' >/tmp/race-run.log 2>&1; then
+            race="-race"
+          else
+            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
+            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
+          fi
+          go test $race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
+          SCRIPT
+          )"
+
+      # ADR-0008 D5: the store conformance suite through PgBouncer in
+      # transaction mode, with LISTEN off and default_query_exec_mode=cache_describe
+      # (see docs/postgres.md#poolers-and-listen). Databases are created and
+      # migrated over the direct URL.
+      - name: go test PgBouncer transaction mode (Postgres ${{ matrix.major }})
+        if: matrix.pooler == 'pgbouncer'
+        env:
+          POSTKEEP_TEST_POSTGRES_URL: postgres://postkeep:postkeep-ci@postgres:5432/postkeep_test?sslmode=disable
+          POSTKEEP_TEST_PGBOUNCER_URL: postgres://postkeep:postkeep-ci@pgbouncer:5432/postkeep_test?sslmode=disable&default_query_exec_mode=cache_describe
+          POSTKEEP_REQUIRE_POSTGRES: "1"
+          POSTKEEP_REQUIRE_PGBOUNCER: "1"
+        run: |
+          bash scripts/ci-time.sh run go-test-pgbouncer bash -c "$(cat <<'SCRIPT'
+          set -euo pipefail
+          # The PgBouncer service has no health check; wait for its port.
+          for _ in $(seq 1 30); do
+            if (exec 3<>/dev/tcp/pgbouncer/5432) 2>/dev/null; then break; fi
+            sleep 2
+          done
+          go test -tags postgres -count=1 -run '^TestPgBouncerTransactionModeDriverSuite$' -v ./store/postgres/ \
+            | grep -vE '^\s*(=== RUN|--- PASS)'
+          SCRIPT
+          )"
+
+      - name: Timing summary
+        if: always()
+        run: bash scripts/ci-time.sh summary
+
   release:
     name: Release (tag)
     if: github.ref_type == 'tag'
+    needs: postgres-gate
     runs-on: ubuntu-latest
+    # Release gate, part 2: release-smoke.sh runs the built binary against the
+    # newest Postgres, directly and through PgBouncer in transaction mode. Same
+    # throwaway settings as postgres-gate; not secrets.
+    services:
+      postgres:
+        # postgres:19.0-alpine, the same digest as ci.yml.
+        image: postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+        env:
+          POSTGRES_USER: postkeep
+          POSTGRES_PASSWORD: postkeep-ci
+          POSTGRES_DB: postkeep_test
+        cmd:
+          - postgres
+          - -c
+          - fsync=off
+          - -c
+          - shared_buffers=64MB
+          - -c
+          - max_connections=40
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -U postkeep -d postkeep_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      pgbouncer:
+        # edoburu/pgbouncer:v1.26.1-p1, the same digest as postgres-gate.
+        image: edoburu/pgbouncer:v1.26.1-p1@sha256:9a5a4be613e56b8f6aebe3af91bab83b730108832fa902b82e4c3ff534842680
+        env:
+          DB_HOST: postgres
+          DB_USER: postkeep
+          DB_PASSWORD: postkeep-ci
+          AUTH_TYPE: scram-sha-256
+          POOL_MODE: transaction
+          MAX_PREPARED_STATEMENTS: '0'
+          ADMIN_USERS: postkeep
     env:
       REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
       REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
@@ -122,8 +301,27 @@ jobs:
           docker buildx use postkeep
           docker buildx inspect --bootstrap
 
-      - name: GoReleaser
+      - name: Check Postgres support file
+        run: bash scripts/check-postgres-support.sh
+
+      - name: Install GoReleaser
+        run: go install "github.com/goreleaser/goreleaser/v2@${GORELEASER_VERSION}"
+
+      # Build every archive and image exactly as the release does, without
+      # publishing, so the smoke test below checks the real artifacts.
+      - name: GoReleaser build (no publish)
         run: |
           set -euo pipefail
-          go install "github.com/goreleaser/goreleaser/v2@${GORELEASER_VERSION}"
+          "$(go env GOPATH)/bin/goreleaser" release --clean --skip=publish
+
+      - name: Release smoke test (Postgres-tagged binaries and images)
+        env:
+          POSTKEEP_SMOKE_DATABASE_URL: postgres://postkeep:postkeep-ci@postgres:5432/postkeep_test?sslmode=disable
+          POSTKEEP_SMOKE_PGBOUNCER_URL: postgres://postkeep:postkeep-ci@pgbouncer:5432/postkeep_test?sslmode=disable&default_query_exec_mode=cache_describe
+          POSTKEEP_SMOKE_REQUIRE_DOCKER: "1"
+        run: bash scripts/release-smoke.sh dist
+
+      - name: GoReleaser release
+        run: |
+          set -euo pipefail
           "$(go env GOPATH)/bin/goreleaser" release --clean
