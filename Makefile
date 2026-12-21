@@ -14,7 +14,7 @@ PG_TAGS ?= postgres
 LDFLAGS ?= -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
 .PHONY: all build build-postgres test run generate ui lint lint-postgres \
-	fmt-check vet vet-postgres test-postgres-cmd size-check \
+	support-check fmt-check vet vet-postgres test-postgres-cmd size-check \
 	vuln generate-check check ci test-norace \
 	build-linux build-linux-amd64 build-linux-arm64 \
 	image release-snapshot clean help
@@ -78,6 +78,10 @@ vet-postgres:
 test-postgres-cmd:
 	$(GO) test -tags $(PG_TAGS) ./cmd/postkeepd
 
+# Fail if CI Postgres versions drift from docs/support.md or the table is stale.
+support-check:
+	bash scripts/check-postgres-support.sh
+
 # Fail if the default or Postgres-tagged postkeepd outgrows scripts/size-budget.env.
 size-check:
 	bash scripts/check-size.sh
@@ -93,7 +97,7 @@ generate-check: generate
 		if [ -n "$$out" ]; then echo "untracked sqlc output:"; echo "$$out"; exit 1; fi
 
 # Local equivalent of the Gitea Actions Go job (PK-70).
-check: fmt-check vet lint test test-postgres-cmd size-check vuln generate-check
+check: support-check fmt-check vet lint test test-postgres-cmd size-check vuln generate-check
 ci: check
 
 build-linux: build-linux-amd64 build-linux-arm64
@@ -133,6 +137,7 @@ help:
 		'ui                 pnpm install && build in ui/web → ui/web/dist' \
 		'lint               golangci-lint run ./... without and with -tags postgres' \
 		'lint-postgres      golangci-lint run --build-tags postgres ./...' \
+		'support-check      verify CI Postgres versions match docs/support.md and freshness' \
 		'fmt-check          fail if gofmt -l is non-empty' \
 		'vet                go vet ./... without and with -tags postgres' \
 		'vet-postgres       go vet -tags postgres ./...' \
@@ -140,7 +145,7 @@ help:
 		'size-check         check the default and postgres linux/arm64 binary sizes against scripts/size-budget.env' \
 		'vuln               govulncheck ./...' \
 		'generate-check     make generate and fail on store/sqlite or store/postgres drift' \
-		'check / ci         fmt-check vet lint test test-postgres-cmd size-check vuln generate-check' \
+		'check / ci         support-check fmt-check vet lint test test-postgres-cmd size-check vuln generate-check' \
 		'build-linux        cross-build linux/amd64 and linux/arm64 with -tags postgres (image input)' \
 		'build-linux-amd64  cross-build linux/amd64' \
 		'build-linux-arm64  cross-build linux/arm64' \

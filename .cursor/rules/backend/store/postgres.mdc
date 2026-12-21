@@ -17,8 +17,9 @@ Implements `store.Store` using native `pgx/v5` + `pgxpool` (`sql_package: pgx/v5
 
 - `WithTx` uses `READ COMMITTED` with savepoints on nested calls.
 - Timestamps are `timestamptz` (microsecond precision): truncate written timestamps to µs and use Go's clock (`Options.Now`), not server `now()`.
-- Claims run in one short transaction using `FOR UPDATE SKIP LOCKED`.
+- Claims run in one short transaction using a `MATERIALIZED` CTE (`WITH picked AS MATERIALIZED (... FOR UPDATE SKIP LOCKED) UPDATE ... FROM picked`) — never an uncorrelated `IN (SELECT ... LIMIT ... FOR UPDATE SKIP LOCKED)`, which can re-evaluate per outer row under nested-loop plans and over-claim past `LIMIT` (PK-106).
 - Wake-ups use `pg_notify` on `postkeep_jobs` inside the tx plus a dedicated LISTEN connection (`Options.DisableListen` disables LISTEN behind transaction-mode poolers).
+- Transaction-mode poolers (PgBouncer, ADR-0008 D5): use `default_query_exec_mode=cache_describe` in the DSN (no new Postkeep config key; `exec`/`simple_protocol` fail on `jsonb` `[]byte` params), set `Options.DisableListen`, and run migrations/DDL on a direct connection. Pooler coverage lives in `store/postgres/pgbouncer_test.go` (`POSTKEEP_TEST_PGBOUNCER_URL`).
 
 ## sqlc and migrations
 

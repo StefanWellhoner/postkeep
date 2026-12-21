@@ -23,7 +23,7 @@ alwaysApply: false
 
 ## HTTP / DTO contracts
 
-- Keep `src/api/schemas.ts` aligned with `cmd/postkeepd` JSON handlers/serializers (`cmd/postkeepd/{api,timeline,replay,csrf,etag}.go`). Do not infer wire formats from `store/types.go`, `routing.go`, or `sources.go`.
+- Keep `src/api/schemas.ts` aligned with `cmd/postkeepd` JSON handlers/serializers (`cmd/postkeepd/{api,timeline,replay,bulkreplay,deadletters,csrf,etag}.go`). Do not infer wire formats from `store/types.go`, `routing.go`, or `sources.go`.
 
 ## Verify
 
