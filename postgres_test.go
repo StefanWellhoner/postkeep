@@ -117,23 +117,32 @@ func TestEnqueueTx(t *testing.T) {
 
 	// Warm up: the worker's LISTEN connection starts with its first Wait.
 	// Keep committing warm-up jobs until one is handled, which proves the
-	// wake-up path is live.
+	// wake-up path is live, then wait for every warm-up job we committed
+	// so none can arrive during the rollback subtest.
 	deadline := time.After(20 * time.Second)
+	warmSent, warmGot := 0, 0
 warm:
 	for {
 		if _, err := enqueue("warm-up", true); err != nil {
 			t.Fatal(err)
 		}
+		warmSent++
 		select {
 		case <-ran:
+			warmGot++
 			break warm
 		case <-time.After(200 * time.Millisecond):
 		case <-deadline:
 			t.Fatal("worker never woke for a committed job")
 		}
 	}
-	for len(ran) > 0 {
-		<-ran
+	for warmGot < warmSent {
+		select {
+		case <-ran:
+			warmGot++
+		case <-deadline:
+			t.Fatalf("only %d of %d warm-up jobs completed before deadline", warmGot, warmSent)
+		}
 	}
 
 	tests := []struct {
