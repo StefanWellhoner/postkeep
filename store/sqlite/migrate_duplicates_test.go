@@ -338,7 +338,15 @@ func TestMigrateDuplicatesBackfillTiming(t *testing.T) {
 	// The fixed plan is ~15 ms at 10k and ~0.5 s at 200k on x86. The
 	// quadratic plan was ~8 s at 10k. Five seconds leaves a wide margin
 	// for a loaded CI runner without letting the old plan through.
-	if elapsed > 5*time.Second {
+	// Under -race the backfill is slower than this bound on the arm64 CI
+	// runner (8.17s on the Pi), so only the wall-clock assertion is skipped
+	// there; the elapsed time is still logged above. The quadratic-plan guard
+	// is TestMigrateDuplicatesBackfillUsesIndex, which checks the 0007 plan
+	// with EXPLAIN QUERY PLAN and doesn't depend on timing.
+	switch {
+	case raceEnabled:
+		t.Log("skipping the 5s backfill timing bound under -race")
+	case elapsed > 5*time.Second:
 		t.Fatalf("0007 backfill took %s, want well under 5s (quadratic plan is several seconds at 10k)", elapsed)
 	}
 
