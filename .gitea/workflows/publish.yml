@@ -171,6 +171,16 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      # PK-104: -race is mandatory. On the arm64 runner the kernel gives user
+      # space a 47-bit address space, which Go's stock linux/arm64 race runtime
+      # rejects ("Found 47 - Supported 48"). When the stock runtime fails that
+      # way, this builds it again with LLVM #220040 (accepts 47-bit) and
+      # installs it into the effective GOROOT. Other hosts keep the stock
+      # runtime. If the race detector still cannot start, the job fails.
+      # See CONTRIBUTING.md, "Race detector on the arm64 runner".
+      - name: Race runtime (linux/arm64 47-bit VMA)
+        run: bash scripts/ci-time.sh run race-runtime bash scripts/ci-race-runtime.sh
+
       - name: go test -tags postgres (Postgres ${{ matrix.major }})
         if: matrix.pooler == ''
         env:
@@ -179,16 +189,8 @@ jobs:
         run: |
           bash scripts/ci-time.sh run go-test-postgres bash -c "$(cat <<'SCRIPT'
           set -euo pipefail
-          # Race (TSAN) needs 48-bit VMA; probe as ci.yml does.
-          race=""
-          if go test -race -c -o /tmp/postkeep-race-probe ./internal/migrate >/tmp/race-build.log 2>&1 \
-              && /tmp/postkeep-race-probe -test.run='^$' >/tmp/race-run.log 2>&1; then
-            race="-race"
-          else
-            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
-            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
-          fi
-          go test $race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
+          # PK-104: -race is mandatory; there is no fallback without it.
+          go test -race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
           SCRIPT
           )"
 
