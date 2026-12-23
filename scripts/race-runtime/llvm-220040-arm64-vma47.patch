@@ -1,0 +1,29 @@
+diff --git a/compiler-rt/lib/tsan/rtl/tsan_platform.h b/compiler-rt/lib/tsan/rtl/tsan_platform.h
+index e833095c46c613..ca6bb165e65a62 100644
+--- a/compiler-rt/lib/tsan/rtl/tsan_platform.h
++++ b/compiler-rt/lib/tsan/rtl/tsan_platform.h
+@@ -624,7 +624,7 @@ struct MappingGoPPC64_47 {
+   static const uptr kShadowAdd = 0x200000000000ull;
+ };
+ 
+-/* Go on linux/aarch64 (48-bit VMA) and darwin/aarch64 (47-bit VMA)
++/* Go on linux/aarch64 (47- and 48-bit VMA) and darwin/aarch64 (47-bit VMA)
+ 0000 0000 1000 - 0000 1000 0000: executable
+ 0000 1000 0000 - 00c0 0000 0000: -
+ 00c0 0000 0000 - 00e0 0000 0000: heap
+diff --git a/compiler-rt/lib/tsan/rtl/tsan_platform_linux.cpp b/compiler-rt/lib/tsan/rtl/tsan_platform_linux.cpp
+index c7ca0eb0806841..c1d99afefeb97a 100644
+--- a/compiler-rt/lib/tsan/rtl/tsan_platform_linux.cpp
++++ b/compiler-rt/lib/tsan/rtl/tsan_platform_linux.cpp
+@@ -347,9 +347,9 @@ void InitializePlatformEarly() {
+     Die();
+   }
+ #else
+-  if (vmaSize != 48) {
++  if (vmaSize != 47 && vmaSize != 48) {
+     Printf("FATAL: ThreadSanitizer: unsupported VMA range\n");
+-    Printf("FATAL: Found %zd - Supported 48\n", vmaSize);
++    Printf("FATAL: Found %zd - Supported 47 and 48\n", vmaSize);
+     Die();
+   }
+ #    endif
