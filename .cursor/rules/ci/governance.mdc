@@ -21,7 +21,7 @@ Load when changing workflows, linters, Make targets, deploy manifests, or daemon
 - Go CI runs `make support-check` (`scripts/check-postgres-support.sh`), Postgres 19 (newest) and Postgres 15 (oldest) service containers, and `postgres-versions.yml` covers 16 to 18 plus PgBouncer in front of 19 weekly (not required), all with `POSTKEEP_REQUIRE_POSTGRES=1`. `publish.yml` gates `v*` tags with the same Postgres/PgBouncer matrix plus `scripts/release-smoke.sh`, and `POSTKEEP_STATIC_BINARY_TEST=1` is enabled on pushes to `main` and `v*` releases (unset on PRs).
 - UI workflow gates on `ui/web/**` and `.gitea/workflows/ui.yml`, running `lint`, `typecheck`, `test`, `format:check`, `build`, and verifying committed `ui/web/dist` matches a fresh build.
 - Manifest invariant tests: `go test ./deploy/k3s ./deploy/flux`.
-- Race tests: prefer `make test`; ARM runners may fall back to `make test-norace` as documented in `CONTRIBUTING.md`.
+- Race tests: always `make test` (`-race`), never `make test-norace` in CI. On the arm64 runner, `scripts/ci-race-runtime.sh` installs a patched race runtime first when the stock one rejects 47-bit VMA (PK-104; see `CONTRIBUTING.md`).
 
 ## golangci
 

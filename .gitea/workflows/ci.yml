@@ -119,6 +119,16 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      # PK-104: -race is mandatory. On the arm64 runner the kernel gives user
+      # space a 47-bit address space, which Go's stock linux/arm64 race runtime
+      # rejects ("Found 47 - Supported 48"). When the stock runtime fails that
+      # way, this builds it again with LLVM #220040 (accepts 47-bit) and
+      # installs it into the effective GOROOT. Other hosts keep the stock
+      # runtime. If the race detector still cannot start, the job fails.
+      # See CONTRIBUTING.md, "Race detector on the arm64 runner".
+      - name: Race runtime (linux/arm64 47-bit VMA)
+        run: bash scripts/ci-time.sh run race-runtime bash scripts/ci-race-runtime.sh
+
       - name: Cache golangci-lint
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -196,16 +206,8 @@ jobs:
         run: |
           bash scripts/ci-time.sh run go-test bash -c "$(cat <<'SCRIPT'
           set -euo pipefail
-          # Race (TSAN) needs 48-bit VMA. The Pi act_runner Docker jobs often
-          # report 47-bit and abort with "unsupported VMA range". Probe first.
-          if go test -race -c -o /tmp/postkeep-race-probe ./internal/migrate                >/tmp/race-build.log 2>&1              && /tmp/postkeep-race-probe -test.run='^$'                >/tmp/race-run.log 2>&1; then
-            make test
-          else
-            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
-            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
-            tail -n 20 /tmp/race-run.log /tmp/race-build.log 2>/dev/null || true
-            make test-norace
-          fi
+          # PK-104: -race is mandatory; there is no fallback without it.
+          make test
           SCRIPT
           )"
 
@@ -221,15 +223,7 @@ jobs:
         run: |
           bash scripts/ci-time.sh run go-test-postgres15 bash -c "$(cat <<'SCRIPT'
           set -euo pipefail
-          # Reuse the race probe from the go test step.
-          race=""
-          if [ -x /tmp/postkeep-race-probe ] && /tmp/postkeep-race-probe -test.run='^$' >/dev/null 2>&1; then
-            race="-race"
-          else
-            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
-            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
-          fi
-          go test $race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
+          go test -race -tags postgres -count=1 ./store/postgres/ ./cmd/postkeepd
           SCRIPT
           )"
 
@@ -243,14 +237,7 @@ jobs:
         run: |
           bash scripts/ci-time.sh run go-test-postkeepd-postgres bash -c "$(cat <<'SCRIPT'
           set -euo pipefail
-          race=""
-          if [ -x /tmp/postkeep-race-probe ] && /tmp/postkeep-race-probe -test.run='^$' >/dev/null 2>&1; then
-            race="-race"
-          else
-            echo "::warning::race detector unavailable on this runner (unsupported VMA range); running tests without -race"
-            echo "NOTICE: race detector unavailable on this runner (unsupported VMA range); running tests without -race"
-          fi
-          go test $race -tags postgres -count=1 ./cmd/postkeepd
+          go test -race -tags postgres -count=1 ./cmd/postkeepd
           SCRIPT
           )"
 

@@ -75,7 +75,7 @@ To run the same Go hygiene checks as Gitea Actions (PK-70):
 make check   # or: make ci
 ```
 
-That runs `fmt-check`, `vet`, `lint` (needs `golangci-lint` v2.15+ on your PATH), `test` (`go test -race ./...`), `vuln` (needs `govulncheck`), and `generate-check`. On the Pi act_runner, CI probes race first and falls back to `make test-norace` when ThreadSanitizer rejects the host VMA range (common with 47-bit ARM64 Docker). `TestLinuxStaticBinaries` is skipped unless `POSTKEEP_STATIC_BINARY_TEST=1` is set (it cross-compiles linux/amd64 and linux/arm64). CI sets that on pushes to `main` and in the `v*` release job; pull-request Go checks leave it unset. To run it locally: `POSTKEEP_STATIC_BINARY_TEST=1 go test ./cmd/postkeepd -run TestLinuxStaticBinaries`. Each Go checks step runs through `scripts/ci-time.sh`, which logs `TIMING <step>: <n>s` and prints a summary table (slowest first) in the last step, "Timing summary" (PK-94).
+That runs `fmt-check`, `vet`, `lint` (needs `golangci-lint` v2.15+ on your PATH), `test` (`go test -race ./...`), `vuln` (needs `govulncheck`), and `generate-check`. CI always runs the tests with `-race`; on the arm64 runner it first installs a patched race runtime if needed (see [Race detector on the arm64 runner](#race-detector-on-the-arm64-runner)). `TestLinuxStaticBinaries` is skipped unless `POSTKEEP_STATIC_BINARY_TEST=1` is set (it cross-compiles linux/amd64 and linux/arm64). CI sets that on pushes to `main` and in the `v*` release job; pull-request Go checks leave it unset. To run it locally: `POSTKEEP_STATIC_BINARY_TEST=1 go test ./cmd/postkeepd -run TestLinuxStaticBinaries`. Each Go checks step runs through `scripts/ci-time.sh`, which logs `TIMING <step>: <n>s` and prints a summary table (slowest first) in the last step, "Timing summary" (PK-94).
 
 Install helpers:
 
@@ -86,6 +86,21 @@ Install helpers:
 # before extracting (see .gitea/workflows/ci.yml).
 go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
 ```
+
+### Race detector on the arm64 runner
+
+The Pi runner's arm64 kernel gives user space a 47-bit address space. The linux/arm64 race runtime shipped with Go 1.27.5 only accepts 48-bit and aborts with `FATAL: ThreadSanitizer: unsupported VMA range / Found 47 - Supported 48`, so CI used to fall back to running tests without `-race`.
+
+[PK-104](https://pulse-engine.atlassian.net/browse/PK-104) removes that fallback. Every job that runs `-race` tests (`ci.yml` Go checks, `postgres-versions.yml`, and the release-gate jobs in `publish.yml`) first runs `scripts/ci-race-runtime.sh`, which:
+
+1. Builds a race-instrumented test binary and starts it. If the stock race detector starts, nothing changes.
+2. Only on linux/arm64, and only when the stock runtime fails with the VMA error above, downloads LLVM compiler-rt at the pinned revision [`51bfeff0e4b0757ff773da6882f4d538996c9b04`](https://github.com/llvm/llvm-project/commit/51bfeff0e4b0757ff773da6882f4d538996c9b04) (archive sha256 `50392d766c93ad7193197ae13288b26c19ef9b5d5ec66b3b8263a693696585a3`), applies Go's own `src/runtime/race/race_linux_arm64.patch` and `scripts/race-runtime/llvm-220040-arm64-vma47.patch` (LLVM [#220040](https://github.com/llvm/llvm-project/pull/220040), which makes the runtime accept 47-bit as well), and rebuilds `race_linux_arm64.syso` with the same flags Go's racebuild uses.
+3. Installs the rebuilt syso into the GOROOT that `go env GOROOT` reports. The workflows set `GOTOOLCHAIN: go1.27.5`, so that is the toolchain Go actually uses, which can be the downloaded one in the module cache.
+4. Probes again and fails the job if the race detector still cannot start. Any other probe failure also fails the job; `-race` is never skipped.
+
+This needs no runner or kernel change. The rebuilt runtime stays inside the job's toolchain.
+
+To remove the workaround once a Go release ships a linux/arm64 race runtime that accepts 47-bit VMA: bump the pinned toolchain, and if the script then logs `stock linux/arm64 race detector starts`, delete `scripts/ci-race-runtime.sh`, `scripts/race-runtime/` and the "Race runtime (linux/arm64 47-bit VMA)" steps from the three workflows.
 
 ## Pull requests
 
