@@ -133,7 +133,7 @@ jobs:
       # have been checked against the upstream versioning page in the last 60
       # days. When this fails on the date, re-check the page and update it.
       - name: Postgres support file
-        run: bash scripts/ci-time.sh run postgres-support bash scripts/check-postgres-support.sh
+        run: bash scripts/ci-time.sh run postgres-support make support-check
 
       - name: gofmt
         run: bash scripts/ci-time.sh run gofmt make fmt-check

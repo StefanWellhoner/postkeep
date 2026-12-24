@@ -35,8 +35,11 @@ checked="$(sed -nE 's/^Last checked: ([0-9]{4}-[0-9]{2}-[0-9]{2}) .*/\1/p' "$sup
 if [ -z "$checked" ]; then
 	err "no 'Last checked: YYYY-MM-DD' line in $support"
 else
+	parse_epoch() {
+		date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d' "$1" +%s
+	}
 	today="${POSTKEEP_SUPPORT_TODAY:-$(date -u +%Y-%m-%d)}"
-	age=$((($(date -u -d "$today" +%s) - $(date -u -d "$checked" +%s)) / 86400))
+	age=$((($(parse_epoch "$today") - $(parse_epoch "$checked")) / 86400))
 	if [ "$age" -gt "$max_age_days" ]; then
 		err "$support was last checked $checked, $age days ago (limit $max_age_days): re-check https://www.postgresql.org/support/versioning/ and update the table and the date"
 	fi
